@@ -16,7 +16,7 @@ function socialImages(origin = getSiteOrigin()) {
 			url: toAbsoluteUrl(site.ogImagePath, origin),
 			width: 1200,
 			height: 630,
-			alt: `${site.name} Documentation`,
+			alt: getLocalizedSite("en").title,
 		},
 	];
 }

@@ -1,15 +1,15 @@
 ---
 title: Installation, updates, and migration
-description: Choose the correct build, preserve local data, and diagnose upgrades or device changes without losing the recovery path.
+description: Find a MouliMouli build, verify the update path, and keep a recovery copy of local data.
 ---
 
 ## Choose the installation source
 
-Use the official [download section](https://astravia.dev/#download) for released installers. The open-source repository is the source for development builds; do not mix a development data directory with a production profile unless the build explicitly documents that compatibility.
+Check [MouliMouli Fork Releases](https://github.com/bimoqingshan/moulimouli-agents/releases) for an installer matching your operating system and CPU architecture. If none is listed, get the source from the [fork's `main` branch](https://github.com/bimoqingshan/moulimouli-agents/tree/main), install dependencies, and run `bun run dev` from `apps/desktop` (Bun 1.3+ and Node.js 20+). Development uses a separate data directory by default. See the [MouliMouli website](https://www.moulimouli.com) for product information.
 
-Windows x64 releases provide three formats. The Inno `.exe` installer is recommended for most users and participates in in-app updates. Use `.msi` for standard Windows Installer deployment, or extract `.zip` and run `Astravia.exe` without installing. MSI and ZIP are supplemental downloads; in-app updates still use the Inno installer.
+The Windows x64 packaging scripts support Inno `.exe`, `.msi`, and `.zip`; the ZIP entry point remains `Astravia.exe`. Inno is the format supported by the app's updater. This does not mean the fork has published installers or enabled an update feed.
 
-Linux releases currently target x64 and provide AppImage, DEB, and RPM packages. Use AppImage without installing, DEB on Debian/Ubuntu, or RPM on Fedora/RHEL-family distributions:
+The Linux x64 packaging scripts support AppImage, DEB, and RPM. These examples retain the existing filenames; use them only with a matching artifact and check its actual filename first:
 
 ```bash
 VERSION=x.y.z # Replace with the downloaded version
@@ -25,16 +25,16 @@ chmod +x "./Astravia-${VERSION}.AppImage"
 "./Astravia-${VERSION}.AppImage"
 ```
 
-The DEB and RPM files are currently distributed directly over HTTPS rather than through an APT or DNF repository. After installation, the app updater continues using the same package format.
+DEB and RPM are standalone packages, not APT or DNF repositories. When the release has a configured, verified update feed, the updater selects the package format already installed.
 
-Before upgrading, record the current Astravia version, operating system, architecture, and the location of any local projects you need to keep.
+The default MouliMouli source build does not include account login or subscriptions. Upstream commercial builds may use Astravia Serv; that does not indicate that the fork offers a commercial build.
 
 ## Update safely
 
 1. Finish or stop active tasks and wait for background work to reach a known state.
 2. Export diagnostics if you are investigating an issue.
-3. Install the new version over the existing application when the installer supports in-place updates.
-4. Reopen Astravia and verify sign-in, model configuration, one existing project, and one small read-only task.
+3. Install over an existing version only when the target build documents in-place updates. Do not assume migration from upstream Astravia to MouliMouli has been verified.
+4. Reopen MouliMouli and verify the model configuration, one existing project, and one small read-only task. Check sign-in only if your build provides it.
 
 ## Move to a new device
 

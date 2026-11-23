@@ -1,15 +1,15 @@
 <p align="center">
-  <img src="docs/assets/banner.webp" alt="Astravia" width="160">
+  <img src="apps/desktop/build/icon.png" alt="MouliMouli 标志" width="160">
 </p>
 
-<h1 align="center">Astravia · 星轨</h1>
+<h1 align="center">MouliMouli</h1>
 
 <p align="center">
   面向真实工作的开源桌面 AI Agent——本地优先、可扩展，由你掌控。
 </p>
 
 <p align="center">
-  <a href="https://www.astravia.dev"><img src="https://img.shields.io/badge/官网-astravia.dev-0b7285" alt="官网"></a>
+  <a href="https://www.moulimouli.com"><img src="https://img.shields.io/badge/官网-moulimouli.com-0b7285" alt="MouliMouli 官网"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/许可-Apache--2.0-blue" alt="Apache-2.0 许可"></a>
   <img src="https://img.shields.io/badge/平台-macOS%20%7C%20Windows%20%7C%20Linux-lightgrey" alt="macOS、Windows 与 Linux">
 </p>
@@ -17,20 +17,21 @@
 <p align="center">
   <b>简体中文</b> ·
   <a href="README.zh-CN.md">English</a> ·
-  <a href="https://www.astravia.dev/#download">下载</a>
+  <a href="https://github.com/bimoqingshan/moulimouli-agents/releases">Fork 发布页</a>
 </p>
 
 ---
 
-Astravia 把模型、项目文件、本机工具和可复用能力放进同一个桌面工作区。它适用于编码、文档、数据、研究、创意生产和可重复工作流，同时让工作继续发生在你选择的环境中。
+MouliMouli 把模型、项目文件、本机工具和可复用能力放进同一个桌面工作区。它适用于编码、文档、数据、研究、创意生产和可重复工作流，同时让工作继续发生在你选择的环境中。
 
-它不只是聊天界面：Astravia 能理解工作区、在可见的权限边界内调用工具、交付真实文件，并保留可供检查的执行过程。
+它不只是聊天界面：MouliMouli 能理解工作区、通过宿主权限控制调用工具、交付真实文件，并保留可供检查的执行过程。
 
 <p align="center">
-  <img src="docs/assets/screenshot-main.png" alt="Astravia 桌面工作区">
+  <img src="docs/assets/screenshot-main.png" alt="上游 Astravia 桌面工作区示意图"><br>
+  <sub>工作区截图来自上游 Astravia 项目。</sub>
 </p>
 
-## 为什么选择 Astravia
+## 为什么选择 MouliMouli
 
 - **本地优先的工作区** —— 项目、会话、文件与执行过程留在你选择的环境中。
 - **自带模型** —— 通过 BYOK 连接受支持的 Provider、OpenAI 兼容端点或本地推理服务。
@@ -41,7 +42,7 @@ Astravia 把模型、项目文件、本机工具和可复用能力放进同一�
 
 ## 从这里开始
 
-- **使用桌面应用** —— [下载 macOS、Windows 或 Linux 客户端](https://www.astravia.dev/#download)，完成应用内首次设置。
+- **使用桌面应用** —— 到 [MouliMouli Fork Releases](https://github.com/bimoqingshan/moulimouli-agents/releases) 查看是否有适合你平台的安装包；如果没有，请从源码运行。
 - **理解产品能力** —— 阅读下面的核心能力介绍。
 - **开发扩展** —— 跳转到 [插件开发](#插件开发)。
 - **参与代码开发** —— 阅读 [`QUICKSTART.zh-CN.md`](QUICKSTART.zh-CN.md) 与 [`CONTRIBUTING.zh-CN.md`](CONTRIBUTING.zh-CN.md)。
@@ -51,9 +52,8 @@ Astravia 把模型、项目文件、本机工具和可复用能力放进同一�
 需要 **Bun 1.3+** 与 **Node.js 20+**。
 
 ```bash
-git clone git@github.com:maomaochong-ai/open-astravia.git
-cd open-astravia
-git switch dev
+git clone --branch main https://github.com/bimoqingshan/moulimouli-agents.git
+cd moulimouli-agents
 bun install
 cd apps/desktop
 bun run dev
@@ -85,7 +85,7 @@ bun run dev
 批量 / 定时任务完成或异常推送飞书、钉钉机器人（凭据本地加密）；飞书 IM 遥控本机 Agent（Telegram、钉钉规划中）。
 
 ### 扩展生态
-从 GitHub 仓库安装 Skill、MCP Server、插件与主题；本地文档加工成可检索知识库，全程不出本机。插件权限系统：每项能力必须声明权限，宿主单独授权、运行时校验。
+从 GitHub 仓库安装 Skill、MCP Server、插件与主题；本地文档加工成可检索知识库。需要特权的宿主 API 受插件权限声明、授权和运行时校验约束。
 
 ### UI 设计工作区
 无限画布上的设计稿即真实可运行界面，共享色彩系统，可导出渲染图或只读分享包。
@@ -95,7 +95,7 @@ bun run dev
 
 ## 插件开发
 
-Astravia 自身的设计画布、Git、图表、文件预览都是插件，同一套扩展点对第三方开放。插件用 Vite + Module Federation 构建成独立 bundle，宿主运行时按需加载、沙箱执行、权限校验。
+MouliMouli 的设计画布、Git、图表、文件预览都是插件，同一套扩展点对第三方开放。插件用 Vite + Module Federation 构建成独立 bundle，由宿主按需加载。插件代码与宿主共享桌面渲染进程（renderer）的 JavaScript 环境，没有独立的安全沙箱；权限声明和运行时检查只约束受保护的宿主 API。请只安装和启用可信来源的插件。
 
 ### 能扩展什么
 
@@ -104,7 +104,7 @@ Astravia 自身的设计画布、Git、图表、文件预览都是插件，同�
 | **界面 (ctx.ui)** | 全局悬浮面板、活动面板标签、文件预览器、消息卡片、工具调用插槽、快捷键、通知、文件浏览器工具栏与右键菜单 |
 | **Agent (ctx.agent)** | 注册 JS 工具（JSON Schema 入参）、动态系统提示词 provider、Skill 目录注入、MCP Server 随插件声明、Continuation provider（会话尾自动追问） |
 | **宿主能力** | 文件读写 (ctx.fs)、命令执行 (ctx.command)、HTTP 请求 (ctx.network)、持久化存储 (ctx.storage)、设置页 (ctx.settings)、i18n (ctx.i18n)、官方 API（模型 / 提供商 / MCP / 批量 / 调度…） |
-| **权限系统** | 每项能力都必须在 plugin.json 的 permissions 中声明，宿主安装时弹窗让用户逐条授权，运行时再次校验 |
+| **权限系统** | 特权宿主 API 所需权限在 `plugin.json` 的 `permissions` 中声明，由宿主授权并在调用时校验 |
 
 ### 目录结构
 
@@ -166,13 +166,13 @@ bun run build           # 产物：dist/mf-manifest.json + dist/remoteEntry.js +
 zip -r my-plugin.zip .  # 打包整个插件目录（含 plugin.json）
 ```
 
-安装：在 Astravia 内「设置 → 插件 → 安装本地插件」选择 zip 即可。也可以把插件放到 GitHub Release，用仓库 URL 在应用内一键安装。
+安装：在 MouliMouli 内「设置 → 插件 → 安装本地插件」选择 zip 即可。也可以把插件放到 GitHub Release，用仓库 URL 在应用内一键安装。
 
 **内置插件**：astravia-ui-design、content-creation、plugin-workbench、git、image-gen、chart-renderer、office-viewer、media-viewer、svg-viewer、astravia-actions。
 
 ## 数据与构建模式
 
-源码检出默认生成 **lite** 构建，不依赖托管后端：不要求账号、订阅、远程管理或托管市场。模型请求直达你配置的端点，凭据保存在本地凭据存储中。
+源码检出默认生成 **lite** 构建，不包含账号登录、订阅或依赖托管后端的功能，包括托管市场；可使用独立的 GitHub 能力源。模型请求直达你配置的端点，凭据保存在本地凭据存储中。
 
 本地优先不等于完全没有网络流量。模型 Provider、MCP、插件、Webhook、IM、更新源和可选遥测分别形成自己的数据边界。
 
@@ -205,13 +205,13 @@ bun run test:pkg <package-name>  # 定向包测试
 bun run test:changed             # 运行当前 diff 影响的测试
 ```
 
-Pull Request 发往 **`dev`** 分支。贡献地图、测试要求与评审门槛见 [`CONTRIBUTING.zh-CN.md`](CONTRIBUTING.zh-CN.md)。架构和 Agent 协作规则见 [`AGENTS.md`](AGENTS.md)。
+向本 Fork 提交 Pull Request 时，以 **`main`** 为目标分支。[`CONTRIBUTING.zh-CN.md`](CONTRIBUTING.zh-CN.md) 仍保留上游流程，可参考其中的测试和评审要求。架构和 Agent 协作规则见 [`AGENTS.md`](AGENTS.md)。
 
 问题和早期想法请发到 GitHub Discussions。安全漏洞请通过 GitHub Security Advisories 私下报告。
 
-## 加入社群
+## 上游社群
 
-<p align="center" style="color:#656d76;font-size:14px;margin-bottom:20px;">扫码加入，交流使用经验、反馈问题、获取最新动态</p>
+以下二维码来自上游 Astravia，不是 MouliMouli 的官方社群入口。
 
 <p align="center">
   <table width="100%" style="border-collapse:separate;border-spacing:16px 0;">
@@ -219,13 +219,13 @@ Pull Request 发往 **`dev`** 分支。贡献地图、测试要求与评审门�
       <td align="center" style="border:1px solid #d0d7de;border-radius:12px;padding:20px 16px;background:#f6f8fa;vertical-align:top;">
         <div style="display:inline-block;padding:3px 10px;border-radius:20px;background:#12b7f5;color:#fff;font-size:12px;font-weight:600;margin-bottom:12px;">QQ</div><br />
         <img src="docs/assets/community/qq-group.png" width="200" alt="QQ 群" style="border-radius:6px;" /><br />
-        <p style="margin:12px 0 0 0;font-weight:600;font-size:15px;">QQ 官方群</p>
+        <p style="margin:12px 0 0 0;font-weight:600;font-size:15px;">上游 QQ 群</p>
         <p style="margin:4px 0 0 0;color:#656d76;font-size:13px;">日常交流 · 问题反馈</p>
       </td>
       <td align="center" style="border:1px solid #d0d7de;border-radius:12px;padding:20px 16px;background:#f6f8fa;vertical-align:top;">
         <div style="display:inline-block;padding:3px 10px;border-radius:20px;background:#07c160;color:#fff;font-size:12px;font-weight:600;margin-bottom:12px;">微信</div><br />
         <img src="docs/assets/community/wechat-group.png" width="200" alt="微信群" style="border-radius:6px;" /><br />
-        <p style="margin:12px 0 0 0;font-weight:600;font-size:15px;">微信官方群</p>
+        <p style="margin:12px 0 0 0;font-weight:600;font-size:15px;">上游微信群</p>
         <p style="margin:4px 0 0 0;color:#656d76;font-size:13px;">版本更新 · 内测招募</p>
       </td>
     </tr>
@@ -234,6 +234,6 @@ Pull Request 发往 **`dev`** 分支。贡献地图、测试要求与评审门�
 
 ## 致谢与许可
 
-Astravia 建立在广泛的开源生态之上，包括 pi、Codex CLI、MCP、Electron、React、Bun、models.dev，以及 [`NOTICE`](NOTICE) 中列出的项目。完整第三方清单与原始版权声明以该文件为准。
+MouliMouli 派生自 [OpenAstravia（Astravia · 星轨）](https://github.com/maomaochong-ai/open-astravia)。上游项目建立在广泛的开源生态之上，包括 pi、Codex CLI、MCP、Electron、React、Bun、models.dev，以及 [`NOTICE`](NOTICE) 中列出的项目。完整第三方清单与原始版权声明以该文件为准。
 
 本项目采用 [Apache-2.0](LICENSE) 许可。

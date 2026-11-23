@@ -1,27 +1,22 @@
-# Quickstart
+# MouliMouli Quickstart
 
 <p align="center"><b>English</b> · <a href="QUICKSTART.zh-CN.md">简体中文</a></p>
 
-Two ways in: install a build, or run the desktop app from this repository.
+Run MouliMouli from source, or install a build when one is available.
 
 ## Use the app
 
-Installers for macOS, Windows, and Linux:
+Visit the [MouliMouli website](https://www.moulimouli.com) for product information. Check [MouliMouli Fork Releases](https://github.com/bimoqingshan/moulimouli-agents/releases) for macOS, Windows, or Linux installers. If none is listed for your platform, follow the source setup below. The in-app setup wizard guides you through model configuration (BYOK) and permissions.
 
-**→ [www.astravia.dev](https://www.astravia.dev)**
-
-Official installers are published on the website CDN. This repository is the source. After install, the setup wizard walks through model configuration (BYOK) and permissions. Product guides: [docs.astravia.dev](https://docs.astravia.dev).
-
-A source checkout produces the **lite** build: no Astravia login, no subscription, keys stay on your machine. Official installers may be the **full** build. The two shapes are documented in [Build Modes](docs/desktop/build-modes.en.md).
+A source checkout uses the **lite** build by default: no account login or subscription, and keys stay on your machine. Hosted features are not included. See [Build Modes](docs/desktop/build-modes.en.md) for the differences between **lite** and **full**; this does not imply that the fork offers a full build.
 
 ## Develop from source
 
 Requires **Bun 1.3+** and **Node 20+**. macOS, Windows, and Linux are supported.
 
 ```bash
-git clone https://github.com/maomaochong-ai/open-astravia.git
-cd open-astravia
-git checkout dev
+git clone --branch main https://github.com/bimoqingshan/moulimouli-agents.git
+cd moulimouli-agents
 bun install
 ```
 
@@ -36,7 +31,7 @@ That starts the Vite renderer, the theme dev server, and Electron together. The 
 
 | Command | Data root | When to use it |
 |---|---|---|
-| `bun run dev` | `~/.astravia-dev` | Default sandbox |
+| `bun run dev` | `~/.astravia-dev` | Default, separate development data |
 | `bun run dev:home` | `~/.astravia` | You want the dev build to read and write real user data |
 
 `bun run dev` **at the repository root** only watches core libraries. It does not launch the app.
@@ -59,4 +54,4 @@ bun run test:pkg ai        # one package; `bun run test:pkg --list` shows names
 
 Do not run bare `bun test`. On Windows it is the wrong runner; use `bun scripts/quality/run-vitest.mjs --run <file>` or `bun run test:pkg`.
 
-Packaging, environment variables, and the lite/full flag: [Build Modes](docs/desktop/build-modes.en.md). Contribution map and PR bar: [CONTRIBUTING.md](CONTRIBUTING.md).
+Packaging, environment variables, and the lite/full flag: [Build Modes](docs/desktop/build-modes.en.md). Pull requests to this fork target `main`; the upstream [contribution guide](CONTRIBUTING.md) remains a reference for testing and review.

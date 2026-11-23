@@ -321,7 +321,7 @@
 		"locate": "在文件树中定位"
 	},
 	"appshot": {
-		"errorSelfCapture": "Appshot 已忽略：前台窗口是 Astravia 自身",
+		"errorSelfCapture": "Appshot 已忽略：前台窗口是 MouliMouli 自身",
 		"errorNoPermission": "Appshot 捕获失败：缺少「屏幕录制」与「辅助功能」权限，请在设置的权限管理中授权",
 		"errorHelperFailed": "Appshot 捕获失败，请稍后重试"
 	},
@@ -332,7 +332,7 @@
 	"mcpElicitation": {
 		"title": "MCP 请求信息",
 		"source": "来自 {{server}}",
-		"urlNotice": "只有在你确认后，Astravia 才会在系统浏览器中打开这个地址。",
+		"urlNotice": "只有在你确认后，MouliMouli 才会在系统浏览器中打开这个地址。",
 		"decline": "拒绝",
 		"openAndContinue": "打开并继续",
 		"submit": "提交",
@@ -425,7 +425,7 @@
 		"write": "写"
 	},
 	"chatExport": {
-		"defaultSessionName": "Astravia 会话"
+		"defaultSessionName": "MouliMouli 会话"
 	},
 	"chatView": {
 		"headerActions": {
@@ -437,7 +437,7 @@
 			"done": "完成",
 			"more": "更多操作"
 		},
-		"defaultSessionTitle": "Astravia 会话",
+		"defaultSessionTitle": "MouliMouli 会话",
 		"bottomPanelButton": {
 			"closed": "打开底部面板",
 			"open": "关闭底部面板"
@@ -555,7 +555,7 @@
 	"guideBadgeSwiper": {
 		"dismissTooltip": "不再提示",
 		"petFeatureText": "新增桌宠功能，点击前往设置开启",
-		"quickPanelText": "Astravia 支持快捷面板，点击前往设置开启"
+		"quickPanelText": "MouliMouli 支持快捷面板，点击前往设置开启"
 	},
 	"imagePreview": {
 		"altText": "读取的图片",
@@ -612,13 +612,13 @@
 		},
 		"placeholder": {
 			"defaults": [
-				"向 Astravia 提问，使用 / 唤出技能，@ 引用文件",
+				"向 MouliMouli 提问，使用 / 唤出技能，@ 引用文件",
 				"描述你想完成的任务，按 ⏎ 发送",
 				"粘贴截图或 @ 引用文件，直接开始"
 			],
 			"noSession": "选择或创建会话以开始",
 			"suggestion": "↵ {{suggestion}}",
-			"thinking": "Astravia 正在思考…"
+			"thinking": "MouliMouli 正在思考…"
 		},
 		"mention": {
 			"trigger": "指定成员",
@@ -648,7 +648,7 @@
 				"missing": "安装包中缺少语音模型，请重新安装应用",
 				"integrity": "安装包中的语音模型不完整，请重新安装应用",
 				"recognizer": "语音识别启动失败，点击重试",
-				"microphone": "麦克风未授权。请在系统设置的隐私里允许 Astravia 使用麦克风后重试",
+				"microphone": "麦克风未授权。请在系统设置的隐私里允许 MouliMouli 使用麦克风后重试",
 				"title": "语音输入不可用",
 				"silent": "没有收到麦克风的声音。请检查系统的麦克风权限、输入设备是否选对，以及是否被其他程序占用"
 			}
@@ -716,7 +716,7 @@
 			}
 		},
 		"assistantMessage": {
-			"predicting": "Astravia 正在预测…",
+			"predicting": "MouliMouli 正在预测…",
 			"processing": "处理中…",
 			"waiting": "等待模型响应",
 			"preparing": "正在准备请求",
@@ -834,9 +834,9 @@
 		"retryIndicator": "正在重新连接（{{attempt}}/{{maxAttempts}}）",
 		"retryReason": "上次请求失败：{{reason}}",
 		"streamingPhrases": [
-			"Astravia 正在回复…",
+			"MouliMouli 正在回复…",
 			"请耐心等待…",
-			"Astravia 正在努力工作…"
+			"MouliMouli 正在努力工作…"
 		],
 		"copyButton": {
 			"copied": "已复制",
@@ -1032,7 +1032,7 @@
 			"sendFeedback": "发送修改意见",
 			"sendFeedbackWithComments": "发送修改意见（{{count}}）",
 			"stepCommentPlaceholder": "这一步要怎么改…",
-			"subtitle": "批准后 Astravia 会按这份计划开始执行；在此之前不会改动任何内容。",
+			"subtitle": "批准后 MouliMouli 会按这份计划开始执行；在此之前不会改动任何内容。",
 			"title": "计划待你批准"
 		},
 		"switchFailed": "无法切换计划模式",
@@ -1078,7 +1078,7 @@
 		"nextButton": "下一步",
 		"questionTabLabel": "问题 {{number}}",
 		"submitButton": "提交",
-		"title": "Astravia 需要你的选择"
+		"title": "MouliMouli 需要你的选择"
 	},
 	"sandboxGrantsBadge": {
 		"revoke": "撤销",
@@ -1121,7 +1121,7 @@
 			"loadPrefix": "加载失败："
 		},
 		"export": {
-			"defaultTitle": "Astravia 会话"
+			"defaultTitle": "MouliMouli 会话"
 		},
 		"exportButton": {
 			"title": "导出完整会话 HTML"
@@ -1291,7 +1291,7 @@
 	},
 	"mcpApp": {
 		"externalAccess": "此 MCP 应用声明访问 {{count}} 个外部域名",
-		"permissionsDenied": "此 MCP 应用请求了设备权限；Astravia 当前未授予这些权限",
+		"permissionsDenied": "此 MCP 应用请求了设备权限；MouliMouli 当前未授予这些权限",
 		"title": "MCP 应用"
 	},
 	"usageBar": {

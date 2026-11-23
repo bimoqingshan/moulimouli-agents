@@ -1,7 +1,8 @@
 import { ImageResponse } from "next/og";
+import { localizedSite, site } from "../site";
 
 export const socialImageSize = { width: 1200, height: 630 };
-export const socialImageAlt = "Astravia Documentation";
+export const socialImageAlt = localizedSite.en.title;
 export const socialImageContentType = "image/png";
 
 export function createSocialImage(): ImageResponse {
@@ -45,7 +46,7 @@ export function createSocialImage(): ImageResponse {
 						color: "#dd6b55",
 					}}
 				>
-					ASTRAVIA
+					{site.name}
 				</div>
 				<div
 					style={{
@@ -92,7 +93,7 @@ export function createSocialImage(): ImageResponse {
 					letterSpacing: 1,
 				}}
 			>
-				<div style={{ display: "flex" }}>docs.astravia.dev</div>
+				<div style={{ display: "flex" }}>{new URL(site.marketingUrl).host}</div>
 				<div style={{ display: "flex", color: "#dd6b55", letterSpacing: 3 }}>LOCAL FIRST</div>
 			</div>
 		</div>,

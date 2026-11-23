@@ -165,7 +165,7 @@
 		"editorPlaceholder": "Write AGENTS.md project instructions here...",
 		"editorPlaceholderFile": "Write {{file}} project instructions here...",
 		"agentsMdHint": "AGENTS.md defines project-level AI instructions; every session loads this file automatically.",
-		"claudeMdHint": "Astravia also loads CLAUDE.md. If it conflicts with AGENTS.md, AGENTS.md takes priority.",
+		"claudeMdHint": "MouliMouli also loads CLAUDE.md. If it conflicts with AGENTS.md, AGENTS.md takes priority.",
 		"context": {
 			"title": "Project instructions"
 		},
@@ -247,7 +247,7 @@
 			},
 			"skills": {
 				"title": "Capabilities",
-				"description": "Open the Capabilities page to install skills and connectors that give Astravia more expertise."
+				"description": "Open the Capabilities page to install skills and connectors that give MouliMouli more expertise."
 			}
 		}
 	},

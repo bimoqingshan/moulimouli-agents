@@ -11,7 +11,7 @@
 			},
 			"scope": {
 				"title": "Public / Personal",
-				"description": "Public browses available capabilities and Astravia built-in abilities. Personal manages universal skills and manually installed capabilities — enable, configure, or remove."
+				"description": "Public browses available capabilities and MouliMouli built-in abilities. Personal manages universal skills and manually installed capabilities — enable, configure, or remove."
 			},
 			"list": {
 				"title": "Capability cards",
@@ -22,15 +22,15 @@
 	"builtin": {
 		"create-skill": {
 			"name": "Create Skill",
-			"description": "Create or update an Agent Skill that follows the Astravia spec: place the files, register it in skills-manifest.json, or update the plugin config."
+			"description": "Create or update an Agent Skill following the supported spec: place the files, register it in skills-manifest.json, or update the plugin config."
 		},
 		"install-ability": {
 			"name": "Install Ability",
-			"description": "Install plugins, Skills, and MCP servers into this machine's Astravia, reloading right away when a plugin upgrade leaves a pending version."
+			"description": "Install plugins, Skills, and MCP servers on this machine in MouliMouli, reloading right away when a plugin upgrade leaves a pending version."
 		},
 		"publish-ability": {
 			"name": "Publish Ability",
-			"description": "Submit a skill, MCP server, plugin, or ability bundle to the Astravia marketplace, covering required fields, localization, and the review flow."
+			"description": "Submit a skill, MCP server, plugin, or ability bundle to the capability marketplace, covering required fields, localization, and the review flow."
 		}
 	}
 }

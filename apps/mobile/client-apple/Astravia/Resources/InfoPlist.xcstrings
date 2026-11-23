@@ -3,12 +3,18 @@
   "strings" : {
     "CFBundleDisplayName" : {
       "comment" : "Bundle display name",
-      "extractionState" : "extracted_with_value",
+      "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
-            "state" : "new",
-            "value" : "Astravia"
+            "state" : "translated",
+            "value" : "MouliMouli"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MouliMouli"
           }
         }
       }
@@ -31,13 +37,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Astravia uses the camera to scan the pairing code on your computer and to take photos you send."
+            "value" : "MouliMouli uses the camera to scan the pairing code on your computer and to take photos you send."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Astravia 需要使用相机扫描电脑端的配对二维码，以及拍摄要发送的照片。"
+            "value" : "MouliMouli 需要使用相机扫描电脑端的配对二维码，以及拍摄要发送的照片。"
           }
         }
       }
@@ -48,13 +54,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Astravia needs local network access to connect directly to your computer on the same Wi-Fi."
+            "value" : "MouliMouli needs local network access to connect directly to your computer on the same Wi-Fi."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Astravia 需要访问本地网络，才能在同一 Wi-Fi 下直接连接你的电脑。"
+            "value" : "MouliMouli 需要访问本地网络，才能在同一 Wi-Fi 下直接连接你的电脑。"
           }
         }
       }
@@ -65,13 +71,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Astravia uses the microphone while you hold the message field to dictate."
+            "value" : "MouliMouli uses the microphone while you hold the message field to dictate."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "按住输入框说话时，Astravia 需要使用麦克风来听写。"
+            "value" : "按住输入框说话时，MouliMouli 需要使用麦克风来听写。"
           }
         }
       }
@@ -82,13 +88,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Astravia shows your latest photos in the attach sheet so you can send one with a tap."
+            "value" : "MouliMouli shows your latest photos in the attach sheet so you can send one with a tap."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Astravia 会在附件面板里显示你最近的照片，点一下就能发送。"
+            "value" : "MouliMouli 会在附件面板里显示你最近的照片，点一下就能发送。"
           }
         }
       }
@@ -99,13 +105,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Astravia turns what you say into text for your message."
+            "value" : "MouliMouli turns what you say into text for your message."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Astravia 会把你说的话转成文字，填进要发送的消息。"
+            "value" : "MouliMouli 会把你说的话转成文字，填进要发送的消息。"
           }
         }
       }

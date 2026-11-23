@@ -1,4 +1,5 @@
 import { getDocsMessages, type DocsLanguage } from "@/lib/i18n";
+import { site } from "@/lib/site";
 
 export function BrandMark({ language = "zh" }: { language?: DocsLanguage }) {
 	const text = getDocsMessages(language);
@@ -10,7 +11,7 @@ export function BrandMark({ language = "zh" }: { language?: DocsLanguage }) {
 				aria-hidden="true"
 			>
 				<img
-					src="/images/astravia-app-icon.webp"
+					src={site.logoPath}
 					alt=""
 					width="32"
 					height="32"
@@ -19,7 +20,7 @@ export function BrandMark({ language = "zh" }: { language?: DocsLanguage }) {
 				<span className="absolute -right-[0.12rem] -bottom-[0.12rem] size-[0.48rem] rounded-full border-2 border-fd-background bg-astravia-coral" />
 			</span>
 			<span className="grid leading-[1.05]">
-				<strong className="font-display text-[1.02rem] font-semibold">Astravia</strong>
+				<strong className="font-display text-[1.02rem] font-semibold">{site.name}</strong>
 				<small className="mt-[0.18rem] hidden font-mono text-[0.58rem] font-medium tracking-[0.12em] text-fd-muted-foreground uppercase md:block">
 					{text.documentation}
 				</small>

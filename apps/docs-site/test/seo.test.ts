@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { buildPageMetadata, buildRootMetadata } from "../lib/seo/metadata";
 import { buildRobotsConfig } from "../lib/seo/robots";
 import {
@@ -9,7 +9,6 @@ import {
 } from "../lib/seo/schema";
 import { buildSitemapEntries } from "../lib/seo/sitemap";
 import {
-	DEFAULT_DOCS_SITE_URL,
 	getSiteOrigin,
 	site,
 	toAbsoluteUrl,
@@ -28,7 +27,20 @@ describe("site URL helpers", () => {
 	});
 
 	it("prefers DOCS_SITE_URL without a trailing slash", () => {
-		expect(getSiteOrigin("https://docs.astravia.dev/")).toBe(DEFAULT_DOCS_SITE_URL);
+		expect(getSiteOrigin(` ${origin}/// `)).toBe(origin);
+		expect(getSiteOrigin("  ")).toBe("https://docs.astravia.dev");
+	});
+
+	it("uses the deployment origin for metadata without using the marketing host", () => {
+		vi.stubEnv("DOCS_SITE_URL", `${origin}/`);
+		try {
+			expect(buildRootMetadata().metadataBase?.origin).toBe(origin);
+			const page = buildPageMetadata({ title: "Models", path: "/product/models/", isHome: false });
+			expect(page.alternates?.canonical).toBe("/product/models/");
+			expect(page.twitter).toMatchObject({ images: [`${origin}/opengraph-image/`] });
+		} finally {
+			vi.unstubAllEnvs();
+		}
 	});
 });
 
@@ -41,7 +53,7 @@ describe("metadata", () => {
 		});
 
 		const home = buildPageMetadata({
-			title: "Astravia 文档",
+			title: "MouliMouli 文档",
 			description: site.description,
 			path: "/",
 			isHome: true,
@@ -72,7 +84,7 @@ describe("metadata", () => {
 			title: "配置模型",
 			images: [
 				{
-					url: `${DEFAULT_DOCS_SITE_URL}/opengraph-image/`,
+					url: `${getSiteOrigin()}/opengraph-image/`,
 					width: 1200,
 					height: 630,
 				},
@@ -81,7 +93,7 @@ describe("metadata", () => {
 		expect(metadata.twitter).toMatchObject({
 			card: "summary_large_image",
 			title: "配置模型",
-			images: [`${DEFAULT_DOCS_SITE_URL}/opengraph-image/`],
+			images: [`${getSiteOrigin()}/opengraph-image/`],
 		});
 	});
 
@@ -98,11 +110,11 @@ describe("metadata", () => {
 			canonical: "/product/models/",
 			types: { "text/markdown": "/product/models.md" },
 		});
-		expect(metadata.title).toEqual({ absolute: "Configure models | Astravia Documentation" });
+		expect(metadata.title).toEqual({ absolute: "Configure models | MouliMouli Documentation" });
 		expect(metadata.alternates).not.toHaveProperty("languages");
 		expect(metadata.openGraph).toMatchObject({
 			locale: "en_US",
-			siteName: "Astravia Documentation",
+			siteName: "MouliMouli Documentation",
 			url: "/product/models/",
 		});
 	});
@@ -144,6 +156,12 @@ describe("structured data", () => {
 		expect(serialized).toContain(`${origin}/product/models/`);
 		expect(serialized).toContain(site.githubUrl);
 		expect(serialized).toContain("2026-08-01T00:00:00+08:00");
+		expect(graph["@graph"].find((node) => node["@type"] === "SoftwareApplication")).toMatchObject({
+			name: "MouliMouli",
+			url: "https://www.moulimouli.com",
+			downloadUrl: "https://github.com/bimoqingshan/moulimouli-agents/releases",
+			image: `${origin}/images/moulimouli-app-icon.png`,
+		});
 
 		const breadcrumb = graph["@graph"].find((node) => node["@type"] === "BreadcrumbList");
 		const elements = breadcrumb?.itemListElement as Array<{ position: number; item: string }>;

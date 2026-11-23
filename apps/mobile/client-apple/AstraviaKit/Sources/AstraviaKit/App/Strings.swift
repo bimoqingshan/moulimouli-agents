@@ -4,7 +4,7 @@ import Foundation
 /// (English and Simplified Chinese) and follows the system language; every
 /// accessor here is only a key into that catalog.
 public enum L10n {
-	public static let appName = "Astravia"
+	public static var appName: String { tr("common.appName") }
 
 	/// Where lookups resolve, and the locale that picks plural forms. Tests pin
 	/// one language with `pin(language:)`.

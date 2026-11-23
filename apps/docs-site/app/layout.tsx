@@ -3,6 +3,7 @@ import { cn } from "@/lib/cn";
 import { displaySerif } from "@/lib/fonts";
 import { getRequestLanguage, localeConfig } from "@/lib/i18n";
 import { buildRootMetadata } from "@/lib/seo/metadata";
+import { getSiteOrigin } from "@/lib/site";
 import type { Metadata } from "next";
 import { headers } from "next/headers";
 import type { ReactNode } from "react";
@@ -12,7 +13,7 @@ export const metadata: Metadata = buildRootMetadata();
 
 export default async function RootLayout({ children }: { children: ReactNode }) {
 	const requestHeaders = await headers();
-	const language = getRequestLanguage(new Request("https://docs.astravia.dev/", { headers: requestHeaders }));
+	const language = getRequestLanguage(new Request(getSiteOrigin(), { headers: requestHeaders }));
 
 	return (
 		<html

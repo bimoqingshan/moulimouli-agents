@@ -28,6 +28,7 @@ describe("publish GitHub installers", () => {
 			if (operation === "create") {
 				expect(args).toContain(join(fixture.root, ".github/release-notes/v0.5.62.md"));
 				expect(args).toContain(fixture.sha);
+				expect(args[args.indexOf("--title") + 1]).toBe("MouliMouli 0.5.62");
 				releases.set(tag, []);
 			} else if (operation === "upload") {
 				releases.get(tag).push(...args.filter((arg) => arg !== "--clobber"));

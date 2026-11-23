@@ -1,14 +1,14 @@
 ---
 title: Create your first plugin
-description: Create, build, and install a minimal Astravia desktop plugin.
+description: Create, build, and install a minimal MouliMouli desktop plugin.
 ---
 
 ## Prerequisites
 
 - Node or Bun.
-- Astravia Desktop, running — installing and hot reload both talk to the live app.
+- MouliMouli Desktop, running — installing and hot reload both talk to the live app.
 
-You do **not** need a Astravia source checkout.
+You do **not** need a MouliMouli source checkout.
 
 ## Scaffold in one command
 
@@ -39,7 +39,7 @@ brief.
 ```bash
 npm run dev            # Vite + Module Federation dev server
 npm run validate       # check the manifest against the build output
-npm run install:astravia  # build, package, install into the running desktop app
+npm run install:astravia  # build, package, and install into the running MouliMouli
 npx astravia-plugin-cli watch      # hot reload: the host loads the plugin from this directory
 npx astravia-plugin-cli reload <id>  # switch over when a pending version is reported
 npx astravia-plugin-cli uninstall  # remove it
@@ -115,7 +115,7 @@ Choose the path for development debugging or release installation:
 
 <Tabs items={["Development", "Release installation"]}>
   <Tab value="Development">
-    Run `bunx astravia-plugin dev` to start the plugin development server, then load it through a Astravia development link. This is useful for quickly checking UI and tool registration, but run the production build and `.astraviapkg` installation flow before release.
+    Run `bunx astravia-plugin dev` to start the plugin development server, then load it through a MouliMouli development link. This is useful for quickly checking UI and tool registration, but run the production build and `.astraviapkg` installation flow before release.
   </Tab>
   <Tab value="Release installation">
     <Steps>
@@ -127,7 +127,7 @@ Choose the path for development debugging or release installation:
       <Step>
         ### Archive the package
 
-        Use the `.astraviapkg` extension and ZIP container. Its archive root must contain `plugin.json` and `dist/`. Once Astravia is installed, users can double-click the file to install it.
+        Use the `.astraviapkg` extension and ZIP container. Its archive root must contain `plugin.json` and `dist/`. Once MouliMouli is installed, users can double-click the file to install it.
       </Step>
       <Step>
         ### Install and enable

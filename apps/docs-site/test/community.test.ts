@@ -16,14 +16,14 @@ describe("community entry", () => {
 	it("sends the sidebar link to the invite with per-language copy", () => {
 		expect(communityEntry("zh")).toMatchObject({
 			url: site.communityUrl,
-			text: "QQ 频道",
-			label: "QQ 频道",
+			text: "上游 QQ 频道",
+			label: "上游 QQ 频道",
 			external: true,
 		});
 		expect(communityEntry("en")).toMatchObject({
 			url: site.communityUrl,
-			text: "QQ Channel",
-			label: "QQ Channel",
+			text: "Upstream QQ Channel",
+			label: "Upstream QQ Channel",
 			external: true,
 		});
 	});

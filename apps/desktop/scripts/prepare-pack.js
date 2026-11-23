@@ -303,7 +303,7 @@ if (preparedSpeechModel) {
 const appPkg = {
 	name: "astravia",
 	version: appVersion,
-	description: "Astravia Desktop App",
+	description: "MouliMouli Desktop App",
 	author: LINUX_PACKAGE_METADATA.author,
 	homepage: LINUX_PACKAGE_METADATA.homepage,
 	license: LINUX_PACKAGE_METADATA.license,
@@ -331,6 +331,12 @@ if (process.platform === "darwin") {
 	);
 }
 
+// Generate native icons from the checked-in source logo on macOS hosts.
+if (process.platform === "darwin") {
+	execFileSync("swift", [join(projectRoot, "scripts", "generate-brand-icons.swift")], {
+		stdio: "inherit",
+	});
+}
 // Copy icons
 cpSync(join(projectRoot, "build"), join(buildStageDir, "build"), { recursive: true });
 
@@ -857,12 +863,12 @@ const builderConfig = {
 				NSAllowsLocalNetworking: true,
 			},
 			NSLocalNetworkUsageDescription:
-				"Astravia 需要访问本地网络以连接你在局域网内运行的 AI 模型服务（如 Ollama、LM Studio、vLLM 等）。",
+				"MouliMouli 需要访问本地网络以连接你在局域网内运行的 AI 模型服务（如 Ollama、LM Studio、vLLM 等）。",
 			NSBonjourServices: ["_http._tcp", "_https._tcp"],
 			// 语音输入用麦克风做本地识别（音频不上传）。缺这条 macOS 会直接拒绝授权，
 			// 用户只看到录音按钮没反应。
 			NSMicrophoneUsageDescription:
-				"Astravia 需要使用麦克风，在本地把你说的内容转成文字。音频不会离开这台设备。",
+				"MouliMouli 需要使用麦克风，在本地把你说的内容转成文字。音频不会离开这台设备。",
 		},
 	},
 	// DMG 视觉与图标布局。详见 docs/adr/0003-dmg-repair-helper.md。
@@ -871,7 +877,7 @@ const builderConfig = {
 	// 位置必须与那里的 ICON_CENTERS_X_2X 对齐）。
 	// 未签名构建为三图标：多出的「修复已损坏.app」由 scripts/build-mac-repair-helper.js
 	// osacompile 生成，用户首次需 control-click → 「打开」绕过 Gatekeeper，
-	// 之后弹原生密码框对 /Applications/Astravia.app 执行 xattr -dr com.apple.quarantine。
+	// 修复助手仍按兼容名称 Astravia.app 定位已安装的应用。
 	// 签名+公证构建不存在「已损坏」问题，退回两图标常规版式。
 	dmg: {
 		background: "build/background.png",
@@ -880,7 +886,7 @@ const builderConfig = {
 		iconTextSize: 12,
 		contents: macSigning.enabled
 			? [
-					{ x: 180, y: 200, type: "file" }, // Astravia.app（electron-builder 自动填入产物路径）
+					{ x: 180, y: 200, type: "file" },
 					{ x: 480, y: 200, type: "link", path: "/Applications" },
 				]
 			: [
@@ -891,16 +897,16 @@ const builderConfig = {
 	},
 	win: {
 		target: ["dir"],
-		artifactName: "${productName}-${version}-win-${arch}.${ext}",
+		artifactName: "Astravia-${version}-win-${arch}.${ext}",
 		icon: "build/icon.ico",
 	},
 	linux: {
 		target: LINUX_RELEASE_TARGETS,
 		category: "Utility",
-		description: "Astravia AI agent desktop application",
+		description: "MouliMouli AI agent desktop application",
 		icon: "build/icon.png",
 		maintainer: LINUX_PACKAGE_METADATA.maintainer,
-		synopsis: "AI agent desktop application",
+		synopsis: "MouliMouli AI agent desktop application",
 		vendor: LINUX_PACKAGE_METADATA.vendor,
 	},
 	// Sidecar binaries are picked up from the staged ./im-gateway dir

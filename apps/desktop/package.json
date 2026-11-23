@@ -1,8 +1,8 @@
 {
 	"name": "@astravia/desktop",
 	"version": "0.5.100",
-	"description": "Astravia Desktop App",
-	"author": "Astravia",
+	"description": "MouliMouli Desktop App",
+	"author": "MouliMouli",
 	"type": "module",
 	"private": true,
 	"main": "dist/main/index.js",

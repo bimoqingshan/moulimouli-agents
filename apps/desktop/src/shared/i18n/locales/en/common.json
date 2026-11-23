@@ -1,5 +1,5 @@
 {
-	"appName": "Astravia",
+	"appName": "MouliMouli",
 	"actions": {
 		"cancel": "Cancel",
 		"confirm": "Confirm",
@@ -33,11 +33,11 @@
 		"downloadingTitle": "Downloading {{version}}",
 		"downloading": "{{progress}}% downloaded — you can close this window, the download continues in the background",
 		"readyTitle": "{{version}} Is Ready",
-		"readyMessage": "Version {{latestVersion}} has been downloaded (current {{currentVersion}}). Restart Astravia to apply the update.",
+		"readyMessage": "Version {{latestVersion}} has been downloaded (current {{currentVersion}}). Restart MouliMouli to apply the update.",
 		"installingTitle": "Installing Update",
 		"errorTitle": "Update Check Failed",
 		"errorFallback": "Could not reach the update server. Please try again later.",
-		"currentTitle": "What's New in Astravia {{version}}",
+		"currentTitle": "What's New in MouliMouli {{version}}",
 		"currentSubtitle": "What this release brings",
 		"currentEmpty": "No notes for this version.",
 		"updateNow": "Update Now",
@@ -1047,7 +1047,7 @@
 			"signedInFallback": "User"
 		},
 		"welcome": {
-			"title": "Welcome to Astravia",
+			"title": "Welcome to MouliMouli",
 			"subtitle": "Your desktop AI coding assistant is ready. Start with a conversation",
 			"highlights": {
 				"chat": {

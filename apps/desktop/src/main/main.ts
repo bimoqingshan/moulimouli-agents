@@ -576,7 +576,7 @@ if (!gotSingleLock) {
 		if (!app.isPackaged) {
 			const appVersion = getAppVersion();
 			app.setAboutPanelOptions({
-				applicationName: "Astravia",
+				applicationName: "MouliMouli",
 				applicationVersion: appVersion,
 				version: "",
 			});

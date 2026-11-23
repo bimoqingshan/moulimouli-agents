@@ -16,12 +16,12 @@
 
 [Setup]
 AppId={{A2B92798-AB76-4F6B-A9B9-C252DBCB617C}
-AppName=Astravia
-AppVerName=Astravia {#AppVersion}
+AppName=MouliMouli
+AppVerName=MouliMouli {#AppVersion}
 AppVersion={#AppVersion}
-AppPublisher=Astravia
+AppPublisher=MouliMouli
 DefaultDirName={localappdata}\Programs\Astravia
-DefaultGroupName=Astravia
+DefaultGroupName=MouliMouli
 OutputDir={#OutputDir}
 OutputBaseFilename=Astravia-{#AppVersion}-win-{#Arch}
 SetupIconFile={#SourceDir}\versions\{#AppVersion}\resources\build\icon.ico
@@ -69,17 +69,17 @@ Source: "{#SourceDir}\versions\{#AppVersion}\resources\app.asar"; DestDir: "{cod
 [Icons]
 ; AppUserModelID 必须与应用内 app.setAppUserModelId 一致：不写时固定到任务栏的快捷方式
 ; 与运行中的窗口分属两个应用，任务栏只能显示 Electron 的内建图标。
-Name: "{group}\Astravia"; Filename: "{app}\Astravia.exe"; AppUserModelID: "com.astravia.desktop"; Check: IsNotBackgroundUpdate
-Name: "{autodesktop}\Astravia"; Filename: "{app}\Astravia.exe"; AppUserModelID: "com.astravia.desktop"; Tasks: desktopicon; Check: IsNotBackgroundUpdate
+Name: "{group}\MouliMouli"; Filename: "{app}\Astravia.exe"; AppUserModelID: "com.astravia.desktop"; Check: IsNotBackgroundUpdate
+Name: "{autodesktop}\MouliMouli"; Filename: "{app}\Astravia.exe"; AppUserModelID: "com.astravia.desktop"; Tasks: desktopicon; Check: IsNotBackgroundUpdate
 
 [Registry]
-Root: HKCU; Subkey: "Software\Classes\astravia"; ValueType: string; ValueName: ""; ValueData: "URL:Astravia Protocol"; Flags: uninsdeletekey; Check: IsNotBackgroundUpdate
+Root: HKCU; Subkey: "Software\Classes\astravia"; ValueType: string; ValueName: ""; ValueData: "URL:MouliMouli Protocol"; Flags: uninsdeletekey; Check: IsNotBackgroundUpdate
 Root: HKCU; Subkey: "Software\Classes\astravia"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""; Check: IsNotBackgroundUpdate
 Root: HKCU; Subkey: "Software\Classes\astravia\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\Astravia.exe,0"; Check: IsNotBackgroundUpdate
 Root: HKCU; Subkey: "Software\Classes\astravia\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\Astravia.exe"" ""%1"""; Check: IsNotBackgroundUpdate
 
 [Run]
-Filename: "{app}\Astravia.exe"; Description: "{cm:LaunchProgram,Astravia}"; Flags: nowait postinstall skipifsilent; Check: IsNotBackgroundUpdate
+Filename: "{app}\Astravia.exe"; Description: "{cm:LaunchProgram,MouliMouli}"; Flags: nowait postinstall skipifsilent; Check: IsNotBackgroundUpdate
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{localappdata}\Astravia\versions"

@@ -1,9 +1,9 @@
 ---
 title: Architecture and package boundaries
-description: Understand the dependency direction between Astravia applications, runtime packages, and core Agent packages.
+description: Understand the dependency direction between MouliMouli applications, runtime packages, and core Agent packages.
 ---
 
-Astravia uses a monorepo for the desktop application, hosts, and core TypeScript packages. The dependency direction is:
+MouliMouli uses a monorepo for the desktop application, hosts, and core TypeScript packages. The dependency direction is:
 
 ```text
 applications → runtime-* → coding-agent → agent → ai
@@ -23,7 +23,7 @@ The runtime layer organizes Coding Agent capabilities into reusable session, sto
 
 ## Application layer
 
-The desktop application owns the Electron lifecycle, native capabilities, IPC, and user interface. Business APIs own accounts, organizations, model provider configuration, and other server-side rules.
+The desktop application owns the Electron lifecycle, native capabilities, IPC, and user interface. Accounts, organizations, and server-side model configuration belong to a separate business API outside this client repository.
 
 <Callout type="info" title="Boundary constraint">
   Core libraries must not depend on the desktop application or administration console. When adding a capability, first decide whether its contract belongs to the core, runtime, or host layer; do not move UI lifecycle concerns into a lower-level package.

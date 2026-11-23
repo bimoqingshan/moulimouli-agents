@@ -1,15 +1,15 @@
 <p align="center">
-  <img src="docs/assets/banner.webp" alt="Astravia" width="160">
+  <img src="apps/desktop/build/icon.png" alt="MouliMouli logo" width="160">
 </p>
 
-<h1 align="center">Astravia</h1>
+<h1 align="center">MouliMouli</h1>
 
 <p align="center">
   An open-source desktop AI agent for real work — local-first, extensible, and under your control.
 </p>
 
 <p align="center">
-  <a href="https://www.astravia.dev"><img src="https://img.shields.io/badge/website-astravia.dev-0b7285" alt="Website"></a>
+  <a href="https://www.moulimouli.com"><img src="https://img.shields.io/badge/website-moulimouli.com-0b7285" alt="MouliMouli website"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="Apache-2.0 license"></a>
   <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-lightgrey" alt="macOS, Windows, and Linux">
 </p>
@@ -17,20 +17,21 @@
 <p align="center">
   <b>English</b> ·
   <a href="README.md">简体中文</a> ·
-  <a href="https://www.astravia.dev/#download">Download</a>
+  <a href="https://github.com/bimoqingshan/moulimouli-agents/releases">Fork Releases</a>
 </p>
 
 ---
 
-Astravia brings models, project files, local tools, and reusable capabilities into one desktop workspace. Use it for coding, documents, data, research, creative work, and repeatable workflows without giving up control of the environment where the work happens.
+MouliMouli brings models, project files, local tools, and reusable capabilities into one desktop workspace. Use it for coding, documents, data, research, creative work, and repeatable workflows without giving up control of the environment where the work happens.
 
-It is more than a chat interface: Astravia can inspect a workspace, use tools with visible permission boundaries, produce real files, and keep the execution trail available for review.
+It is more than a chat interface: MouliMouli can inspect a workspace, use tools subject to host permissions, produce files, and keep the execution trail available for review.
 
 <p align="center">
-  <img src="docs/assets/screenshot-main.png" alt="Astravia desktop workspace">
+  <img src="docs/assets/screenshot-main.png" alt="Example of the upstream Astravia desktop workspace"><br>
+  <sub>Workspace screenshot from the upstream Astravia project.</sub>
 </p>
 
-## Why Astravia
+## Why MouliMouli
 
 - **Local-first workspace** — Projects, sessions, files, and execution live in the environment you choose.
 - **Bring your own models** — Connect supported providers, OpenAI-compatible endpoints, or local inference through BYOK.
@@ -41,7 +42,7 @@ It is more than a chat interface: Astravia can inspect a workspace, use tools wi
 
 ## Start here
 
-- **Use the desktop app** — [Download for macOS, Windows, or Linux](https://www.astravia.dev/#download), then follow the in-app setup.
+- **Use the desktop app** — Check [MouliMouli Fork Releases](https://github.com/bimoqingshan/moulimouli-agents/releases) for an installer for your platform. If none is listed, run from source.
 - **Understand the product** — Explore the core capabilities below.
 - **Build an extension** — Choose between [skills, MCP, plugins, themes, SDK, RPC, and CLI](#plugin-development).
 - **Contribute code** — Read [`QUICKSTART.md`](QUICKSTART.md) and [`CONTRIBUTING.md`](CONTRIBUTING.md).
@@ -51,9 +52,8 @@ It is more than a chat interface: Astravia can inspect a workspace, use tools wi
 Requires **Bun 1.3+** and **Node.js 20+**.
 
 ```bash
-git clone git@github.com:maomaochong-ai/open-astravia.git
-cd open-astravia
-git switch dev
+git clone --branch main https://github.com/bimoqingshan/moulimouli-agents.git
+cd moulimouli-agents
 bun install
 cd apps/desktop
 bun run dev
@@ -85,7 +85,7 @@ Run one prompt across many directories; built-in Cron scheduling with tray backg
 Batch/scheduled task completion and alerts pushed to Feishu/DingTalk bots (credentials encrypted locally); Feishu IM controls the local agent.
 
 ### Extension ecosystem
-Install skills, MCP servers, plugins and themes from GitHub repositories; local documents processed into searchable knowledge bases without leaving your machine. Permission system: every capability must declare permissions, the host authorizes individually, validates again at runtime.
+Install skills, MCP servers, plugins, and themes from GitHub repositories, or turn local documents into searchable knowledge bases. Privileged host APIs are gated by declared plugin permissions, authorization, and runtime checks.
 
 ### UI design workspace
 Designs on an infinite canvas are real runnable interfaces, sharing a color system; export renderings or read-only share packages.
@@ -95,7 +95,7 @@ Global hotkey for quick panel; macOS Appshot gesture screenshots + on-screen tex
 
 ## Plugin development
 
-Astravia's own design canvas, Git, charts, and file preview are plugins — the same extension points are open to third parties. Plugins are built with Vite + Module Federation into independent bundles, loaded by the host on demand, sandboxed, and permission-checked.
+MouliMouli's design canvas, Git, charts, and file preview are plugins. The same extension points are open to third parties. Plugins are built with Vite + Module Federation into independent bundles and loaded by the host on demand.
 
 ### Build a plugin from any directory
 
@@ -111,7 +111,7 @@ npx astravia-plugin-cli watch       # hot reload: the host loads the plugin from
 
 `init` also writes an `AGENTS.md`, so **any** coding agent picks the project up without host-side setup. The plugin manual ships inside `@astravia-org/plugin-sdk`, so the contract an agent reads is the contract the project compiles against; `docs` locates it rather than anyone hard-coding a `node_modules` path.
 
-Plugins declare capabilities in `plugin.json`; privileged operations are authorized by the host and checked again at runtime. Plugins run inside the desktop renderer and should be treated as curated code, not as an arbitrary-code sandbox.
+Plugin code shares the desktop renderer's JavaScript environment with the host. There is no separate security sandbox. Permissions declared in `plugin.json` and checked at runtime gate protected host APIs; they do not isolate plugin code. Install and enable plugins only from sources you trust.
 
 ### Build and install
 
@@ -134,15 +134,15 @@ bun run build           # output: dist/mf-manifest.json + dist/remoteEntry.js + 
 zip -r my-plugin.zip .  # package the whole plugin directory (including plugin.json)
 ```
 
-Install: in Astravia, open "Settings → Plugins → Install local plugin" and pick the zip. You can also publish to a GitHub Release and install with the repository URL in one click.
+Install: in MouliMouli, open "Settings → Plugins → Install local plugin" and pick the zip. You can also publish to a GitHub Release and install with the repository URL in one click.
 
 **Built-in plugins**: astravia-ui-design, content-creation, plugin-workbench, git, image-gen, chart-renderer, office-viewer, media-viewer, svg-viewer, astravia-actions.
 
 ## Data and build modes
 
-A source checkout produces the **lite** build by default. It has no dependency on a hosted backend: no account, subscription, remote administration, or hosted marketplace is required. Model requests go to the endpoint you configure, and credentials remain in local credential storage.
+A source checkout produces the **lite** build by default. It does not include account login, subscriptions, or features that depend on a hosted backend, including the hosted marketplace. Independent GitHub ability sources can still be used. Model requests go to the endpoint you configure, and credentials remain in local credential storage.
 
-Local-first does not mean zero network traffic. Model providers, MCP servers, plugins, webhooks, IM integrations, update sources, and optional telemetry can each create their own data boundary. Review the "network behavior" section of [`README.md`](README.md) for the full list.
+Local-first does not mean zero network traffic. Model providers, MCP servers, plugins, webhooks, IM integrations, update sources, and optional telemetry can each create their own data boundary.
 
 ## Repository map
 
@@ -173,11 +173,13 @@ bun run test:pkg <package-name>  # focused package tests
 bun run test:changed             # tests affected by the current diff
 ```
 
-Pull requests target the **`dev`** branch. The contribution map, test expectations, and review bar are in [`CONTRIBUTING.md`](CONTRIBUTING.md). Architecture and Agent collaboration rules are in [`AGENTS.md`](AGENTS.md).
+Target **`main`** when opening a pull request to this fork. [`CONTRIBUTING.md`](CONTRIBUTING.md) still describes the upstream workflow; use it as a reference for testing and review. Architecture and Agent collaboration rules are in [`AGENTS.md`](AGENTS.md).
 
 Questions and early ideas belong in GitHub Discussions. Report vulnerabilities privately through GitHub Security Advisories.
 
-## Community
+## Upstream community
+
+These QR codes are from the upstream Astravia project, not official MouliMouli community channels.
 
 <p align="center">
   <table width="100%" style="border-collapse:separate;border-spacing:16px 0;">
@@ -185,13 +187,13 @@ Questions and early ideas belong in GitHub Discussions. Report vulnerabilities p
       <td align="center" style="border:1px solid #d0d7de;border-radius:12px;padding:20px 16px;background:#f6f8fa;vertical-align:top;">
         <div style="display:inline-block;padding:3px 10px;border-radius:20px;background:#12b7f5;color:#fff;font-size:12px;font-weight:600;margin-bottom:12px;">QQ</div><br />
         <img src="docs/assets/community/qq-group.png" width="200" alt="QQ group" style="border-radius:6px;" /><br />
-        <p style="margin:12px 0 0 0;font-weight:600;font-size:15px;">Official QQ group</p>
+        <p style="margin:12px 0 0 0;font-weight:600;font-size:15px;">Upstream QQ group</p>
         <p style="margin:4px 0 0 0;color:#656d76;font-size:13px;">Daily discussion · issue feedback</p>
       </td>
       <td align="center" style="border:1px solid #d0d7de;border-radius:12px;padding:20px 16px;background:#f6f8fa;vertical-align:top;">
         <div style="display:inline-block;padding:3px 10px;border-radius:20px;background:#07c160;color:#fff;font-size:12px;font-weight:600;margin-bottom:12px;">WeChat</div><br />
         <img src="docs/assets/community/wechat-group.png" width="200" alt="WeChat group" style="border-radius:6px;" /><br />
-        <p style="margin:12px 0 0 0;font-weight:600;font-size:15px;">Official WeChat group</p>
+        <p style="margin:12px 0 0 0;font-weight:600;font-size:15px;">Upstream WeChat group</p>
         <p style="margin:4px 0 0 0;color:#656d76;font-size:13px;">Release updates · beta recruitment</p>
       </td>
     </tr>
@@ -200,6 +202,6 @@ Questions and early ideas belong in GitHub Discussions. Report vulnerabilities p
 
 ## Credits and license
 
-Astravia builds on work from the wider open-source ecosystem, including pi, Codex CLI, MCP, Electron, React, Bun, models.dev, and the projects listed in [`NOTICE`](NOTICE). The complete third-party inventory and original notices live there.
+MouliMouli is a fork of [OpenAstravia](https://github.com/maomaochong-ai/open-astravia). The upstream project builds on work from the wider open-source ecosystem, including pi, Codex CLI, MCP, Electron, React, Bun, models.dev, and the projects listed in [`NOTICE`](NOTICE). See that file for the complete third-party inventory and original notices.
 
 Licensed under [Apache-2.0](LICENSE).

@@ -1,4 +1,5 @@
 import { getDocsMessages, type DocsLanguage } from "@/lib/i18n";
+import { site } from "@/lib/site";
 
 export function StudioBanner({ language = "zh" }: { language?: DocsLanguage }) {
 	const text = getDocsMessages(language);
@@ -9,7 +10,7 @@ export function StudioBanner({ language = "zh" }: { language?: DocsLanguage }) {
 			href="/getting-started/"
 		>
 			<img
-				src="/images/astravia-app-icon.webp"
+				src={site.logoPath}
 				alt=""
 				width="40"
 				height="40"

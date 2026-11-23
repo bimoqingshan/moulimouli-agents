@@ -38,7 +38,7 @@ export function publishGithubInstallers({ version, sha, platform, directory, roo
 				"--notes-file",
 				join(root, notes),
 				"--title",
-				`Astravia ${version}`,
+				`MouliMouli ${version}`,
 				"--target",
 				sha,
 			]) &&

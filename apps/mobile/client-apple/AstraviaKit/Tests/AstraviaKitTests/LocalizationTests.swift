@@ -59,6 +59,8 @@ import Testing
 	@Test func resolvesEachLanguage() {
 		defer { L10n.pin(language: nil) }
 		L10n.pin(language: "zh-Hans")
+		#expect(L10n.appName == "MouliMouli")
+		#expect(L10n.Chat.composerPlaceholder == "指示 MouliMouli 或按住说话…")
 		#expect(L10n.Home.title == "我的工作")
 		#expect(L10n.Home.group(.waiting) == "待确认")
 		#expect(L10n.Link.reconnecting(3) == "正在重新连接（第 3 次）")
@@ -70,6 +72,8 @@ import Testing
 		#expect(L10n.Chat.level("turbo") == "turbo", "unknown levels show as sent")
 		#expect(L10n.Pair.troubleshootItems.count == 4)
 		L10n.pin(language: "en")
+		#expect(L10n.appName == "MouliMouli")
+		#expect(L10n.Chat.composerPlaceholder == "Tell MouliMouli what to do, or hold to talk…")
 		#expect(L10n.Home.title == "My Work")
 		#expect(L10n.Home.group(.processing) == "In Progress")
 		#expect(L10n.Link.latency(42) == "42 ms")

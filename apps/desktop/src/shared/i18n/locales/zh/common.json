@@ -1,5 +1,5 @@
 {
-	"appName": "Astravia",
+	"appName": "MouliMouli",
 	"actions": {
 		"cancel": "取消",
 		"confirm": "确认",
@@ -33,11 +33,11 @@
 		"downloadingTitle": "正在下载 {{version}}",
 		"downloading": "已下载 {{progress}}%，可关闭窗口，下载会在后台继续",
 		"readyTitle": "{{version}} 已准备好",
-		"readyMessage": "新版本 {{latestVersion}} 已下载完成（当前 {{currentVersion}}）。重启 Astravia 以应用更新。",
+		"readyMessage": "新版本 {{latestVersion}} 已下载完成（当前 {{currentVersion}}）。重启 MouliMouli 以应用更新。",
 		"installingTitle": "正在安装更新",
 		"errorTitle": "检查更新失败",
 		"errorFallback": "暂时无法连接更新服务器，请稍后再试。",
-		"currentTitle": "Astravia {{version}} 版本介绍",
+		"currentTitle": "MouliMouli {{version}} 版本介绍",
 		"currentSubtitle": "这一版带来了什么",
 		"currentEmpty": "暂无这个版本的介绍。",
 		"updateNow": "立即更新",
@@ -1047,7 +1047,7 @@
 			"signedInFallback": "用户"
 		},
 		"welcome": {
-			"title": "欢迎使用 Astravia",
+			"title": "欢迎使用 MouliMouli",
 			"subtitle": "你的桌面 AI 编程助手已就绪，从一次对话开始吧",
 			"highlights": {
 				"chat": {
@@ -1060,7 +1060,7 @@
 				},
 				"automation": {
 					"title": "自动化",
-					"desc": "定时任务与批量作业，把重复工作交给 Astravia"
+					"desc": "定时任务与批量作业，把重复工作交给 MouliMouli"
 				}
 			}
 		}

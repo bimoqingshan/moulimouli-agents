@@ -4,11 +4,11 @@ export const LINUX_RELEASE_EXTENSIONS = Object.freeze([".AppImage", ".deb", ".rp
 
 export const LINUX_PACKAGE_METADATA = Object.freeze({
 	author: Object.freeze({
-		name: "OpenAstravia",
+		name: "MouliMouli",
 		email: "maomaochong-ai@users.noreply.github.com",
 	}),
-	homepage: "https://github.com/maomaochong-ai/open-astravia",
+	homepage: "https://www.moulimouli.com",
 	license: "Apache-2.0",
-	maintainer: "OpenAstravia <maomaochong-ai@users.noreply.github.com>",
-	vendor: "OpenAstravia",
+	maintainer: "MouliMouli <maomaochong-ai@users.noreply.github.com>",
+	vendor: "MouliMouli",
 });

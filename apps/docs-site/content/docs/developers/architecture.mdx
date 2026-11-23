@@ -1,9 +1,9 @@
 ---
 title: 架构与包边界
-description: 理解 Astravia 应用、运行时和核心 Agent 包之间的依赖方向。
+description: 理解 MouliMouli 应用、运行时和核心 Agent 包之间的依赖方向。
 ---
 
-Astravia 使用 monorepo 管理桌面应用、服务和核心 TypeScript 包。依赖方向保持为：
+MouliMouli 使用 monorepo 管理桌面应用、服务和核心 TypeScript 包。依赖方向保持为：
 
 ```text
 应用 → runtime-* → coding-agent → agent → ai
@@ -23,7 +23,7 @@ Astravia 使用 monorepo 管理桌面应用、服务和核心 TypeScript 包。�
 
 ## 应用层
 
-桌面应用负责 Electron 生命周期、原生能力、IPC 和用户界面。业务 API 负责账号、组织、模型服务配置及其他服务端规则。
+桌面应用负责 Electron 生命周期、原生能力、IPC 和用户界面。账号、组织和服务端模型配置属于独立的业务 API，不在此客户端仓库内。
 
 <Callout type="info" title="边界约束">
   核心库不依赖桌面应用或管理后台。新增能力时，应先确定契约属于核心、运行时还是宿主，避免把界面生命周期带入底层包。
