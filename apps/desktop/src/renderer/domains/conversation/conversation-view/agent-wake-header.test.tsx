@@ -8,7 +8,9 @@ import { atom } from "jotai";
 import { I18nextProvider } from "react-i18next";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import enChat from "@/shared/i18n/locales/en/chat.json";
+import enCommon from "@/shared/i18n/locales/en/common.json";
 import zhChat from "@/shared/i18n/locales/zh/chat.json";
+import zhCommon from "@/shared/i18n/locales/zh/common.json";
 import { collectReplySegments } from "../components/message-list/replySegments";
 import { SessionAgentMessage } from "../session-conversation/SessionAgentMessage";
 import { ConversationFeedContext, createConversationFeed } from "./feed";
@@ -46,9 +48,9 @@ function woken(wakeReasons: NonNullable<ChatConversationItem & { kind: "agent" }
 async function renderConversation(items: readonly ChatConversationItem[], language: "zh" | "en" = "zh") {
 	const i18n = createInstance();
 	await i18n.init({
-		resources: { zh: { chat: zhChat }, en: { chat: enChat } },
+		resources: { zh: { chat: zhChat, common: zhCommon }, en: { chat: enChat, common: enCommon } },
 		lng: language,
-		ns: ["chat"],
+		ns: ["chat", "common"],
 		defaultNS: "chat",
 		initAsync: false,
 	});
@@ -99,8 +101,8 @@ describe("a reply the agent resumed after a background task ended", () => {
 
 		const first = within(screen.getByTestId("a1"));
 		const second = within(screen.getByTestId("a2"));
-		expect(first.getByText("Astravia")).toBeTruthy();
-		expect(second.queryByText("Astravia")).toBeNull();
+		expect(first.getByText("MouliMouli")).toBeTruthy();
+		expect(second.queryByText("MouliMouli")).toBeNull();
 		expect(second.getByText("后台任务完成")).toBeTruthy();
 		expect(second.getByText("npm run build")).toBeTruthy();
 		expect(second.getByText("12分 00秒后")).toBeTruthy();
@@ -130,7 +132,7 @@ describe("a reply the agent resumed after a background task ended", () => {
 		await renderConversation([question, started]);
 
 		const reply = within(screen.getByTestId("a1"));
-		expect(reply.getByText("Astravia")).toBeTruthy();
+		expect(reply.getByText("MouliMouli")).toBeTruthy();
 		expect(reply.queryByText("被唤醒，继续工作")).toBeNull();
 	});
 });

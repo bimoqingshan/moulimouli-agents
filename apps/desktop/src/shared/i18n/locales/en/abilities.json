@@ -24,7 +24,7 @@
 	"group": {
 		"connectors": "Connections",
 		"other": "Other",
-		"astraviaBuiltin": "Built into Astravia",
+		"astraviaBuiltin": "Built into MouliMouli",
 		"personalSkills": "My skills",
 		"personalTools": "My MCP servers and plugins",
 		"universalSkills": "Universal skills"
@@ -115,7 +115,7 @@
 	},
 	"error": {
 		"sourcesFailed": "GitHub sources failed to sync (cached content remains available): {{names}}",
-		"sourcesOutdated": "These sources need a newer Astravia before they can load: {{names}}",
+		"sourcesOutdated": "These sources need a newer MouliMouli before they can load: {{names}}",
 		"serverFailed": "Cloud marketplace failed to load; other sources remain available",
 		"loadFailed": "Failed to load abilities",
 		"downloadFailed": "Download failed: {{status}}",
@@ -141,7 +141,7 @@
 			"title": "Source",
 			"builtin": "Built into the app",
 			"local": "Added locally",
-			"server": "Astravia ability server",
+			"server": "MouliMouli ability server",
 			"sameNameTitle": "{{count}} other abilities have the same name",
 			"installConflict": "Another source already occupies this install location. It will not be overwritten automatically; remove the installed item first or wait for an explicit replace flow."
 		},
@@ -298,7 +298,7 @@
 		"page": {
 			"open": "Permission settings",
 			"title": "Permission settings",
-			"description": "Turn plugin access to Astravia capabilities on or off. Changes apply immediately.",
+			"description": "Turn plugin access to MouliMouli capabilities on or off. Changes apply immediately.",
 			"learn": "How permissions work",
 			"infoTitle": "How permissions work",
 			"infoDescription": "What each switch controls, and what changes when you turn it off.",
@@ -317,15 +317,15 @@
 			},
 			"info": {
 				"controlTitle": "What the switches do",
-				"controlBody": "Each switch covers one kind of Astravia capability. Once it's off, the plugin's calls to that capability are blocked; everything else keeps working.",
+				"controlBody": "Each switch covers one kind of MouliMouli capability. Once it's off, the plugin's calls to that capability are blocked; everything else keeps working.",
 				"riskTitle": "Risk levels",
 				"risk": {
 					"low": "Only affects the plugin's own UI or declares a capability it wants to use.",
-					"medium": "Touches some data or changes how parts of Astravia behave.",
+					"medium": "Touches some data or changes how parts of MouliMouli behave.",
 					"high": "Can read or write files, run commands, use the network, or control the Agent. Turn it on only for plugins you trust."
 				},
 				"sandboxTitle": "This is not a security sandbox",
-				"sandboxBody": "Plugin code runs directly in the app. Permissions only block what it can do through Astravia's APIs, not malicious code. Don't install plugins from sources you don't trust.",
+				"sandboxBody": "Plugin code runs directly in the app. Permissions only block what it can do through MouliMouli's APIs, not malicious code. Don't install plugins from sources you don't trust.",
 				"commandsTitle": "Runnable commands",
 				"commandsBody": "These are the program names the plugin asks to run, such as git or node. Once off, the plugin can't run them.",
 				"detailsTitle": "Permission details"
@@ -361,7 +361,7 @@
 				"data": "Limited to the data types exposed by the host API. The exact paths or records depend on the plugin call.",
 				"agent": "Applies to host-exposed Agent sessions, prompts, tools, or runtime state.",
 				"execution": "The host performs the operation, while the plugin chooses the command, page, or action to request.",
-				"external": "Can leave Astravia to open a target or make a request. The plugin supplies the destination at call time.",
+				"external": "Can leave MouliMouli to open a target or make a request. The plugin supplies the destination at call time.",
 				"intelligence": "Uses your configured model or media services, may send plugin-composed input, and may consume service usage."
 			},
 			"disabled": {
@@ -376,7 +376,7 @@
 		"group": {
 			"interface": {
 				"title": "Interface and interaction",
-				"description": "Where the plugin can appear inside Astravia"
+				"description": "Where the plugin can appear inside MouliMouli"
 			},
 			"projectData": {
 				"title": "Project and app data",
@@ -425,7 +425,7 @@
 			"terminalRun": "Lets the plugin open a terminal in the session's bottom panel and type commands for you. Commands run as you inside the project folder, and everything they do is shown in the terminal.",
 			"captureOffscreen": "Loads content in a hidden page environment and captures an image of it.",
 			"browserRead": "Creates host-managed browser sessions, visits manifest-approved sites, and reads text, structure, and screenshots from signed-in pages.",
-			"browserOpen": "Opens an approved webpage in Astravia's built-in browser without reading or interacting with the page.",
+			"browserOpen": "Opens an approved webpage in MouliMouli's built-in browser without reading or interacting with the page.",
 			"browserInteract": "Clicks, types, selects, and submits on approved sites and may perform real actions as your account.",
 			"browserProfilePersist": "Keeps an isolated browser profile and its sign-in state for later sessions owned by this plugin.",
 			"browserAttach": "Connects to an already open browser and may access its tabs and sign-in state.",
@@ -455,7 +455,7 @@
 			"storageRead": "Reads persistent data private to this plugin and not directly available to other plugins.",
 			"storageWrite": "Writes persistent data private to this plugin for state or configuration.",
 			"mediaGenerate": "Calls configured image, audio, or other media-generation services.",
-			"mediaProviderRegister": "Registers a media-generation service provided by the plugin with Astravia.",
+			"mediaProviderRegister": "Registers a media-generation service provided by the plugin with MouliMouli.",
 			"ocrRecognize": "Uses a configured text-recognition service for images explicitly submitted by the plugin.",
 			"ocrProviderRegister": "Registers a text-recognition service provided by the plugin; remote services may upload images.",
 			"secretsRead": "Reads secrets this plugin stored itself, such as API keys.",
@@ -467,7 +467,7 @@
 			"conversationDraftRead": "Lets the plugin read what you have typed but not yet sent. Provided only while that plugin's context block is on screen.",
 			"uiSlotHeaderAction": "Lets the plugin place an action in the conversation header, next to the built-in buttons.",
 			"shellOpenExternalApp": "Hands a path to an editor, file manager or terminal installed on this machine.",
-			"modelsGateway": "Sends conversations and the API key for a provider you configured through a service the plugin runs on this computer before they reach the provider. Astravia asks you separately the first time for each provider.",
+			"modelsGateway": "Sends conversations and the API key for a provider you configured through a service the plugin runs on this computer before they reach the provider. MouliMouli asks you separately the first time for each provider.",
 			"uiSlotComposerAction": "Lets the plugin place icon buttons to the left of the model picker in the input box. Buttons that don't fit go into the tray at the right end.",
 			"conversationDraftWrite": "Lets the plugin rewrite what you have typed but not yet sent, for example replacing it with an improved version. Sending is still up to you."
 		},
@@ -565,7 +565,7 @@
 			"forbidden": "The GitHub credential cannot read this repository",
 			"notFound": "The repository, branch, or marketplace manifest was not found",
 			"rateLimited": "GitHub rate limit reached; try again later",
-			"appOutdated": "This Astravia version is too old; upgrade to {{version}} or newer",
+			"appOutdated": "This MouliMouli version is too old; upgrade to {{version}} or newer",
 			"ready": "Synced · {{version}}",
 			"failed": "Sync failed; retry available",
 			"cached": "Sync failed; showing cached content"
@@ -588,7 +588,7 @@
 			"repositoryPlaceholder": "owner/repo or https://github.com/owner/repo",
 			"credentialLabel": "GitHub access token (optional)",
 			"credentialPlaceholder": "Fine-grained token, Contents read-only",
-			"credentialHint": "The token stays in this device's secure storage and is never uploaded to Astravia.",
+			"credentialHint": "The token stays in this device's secure storage and is never uploaded to MouliMouli.",
 			"nameLabel": "Name",
 			"namePlaceholder": "Defaults to the repository name",
 			"refLabel": "Branch",

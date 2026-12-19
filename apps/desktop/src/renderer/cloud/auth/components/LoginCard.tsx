@@ -735,10 +735,10 @@ export function LoginCard(): JSX.Element | null {
 
 					<div data-login-brand className="relative z-[2] flex items-center gap-3">
 						<span className="grid size-10 shrink-0 place-items-center overflow-hidden rounded-xl border border-[var(--hero-line)] bg-[var(--hero-surface)] backdrop-blur-md">
-							<img src={APP_ICON_DEFAULT_DATA_URL} alt="Astravia" className="size-full object-cover" />
+							<img src={APP_ICON_DEFAULT_DATA_URL} alt="MouliMouli" className="size-full object-cover" />
 						</span>
 						<div className="min-w-0">
-							<p className="m-0 text-[13px] font-semibold text-[var(--hero-ink)]">Astravia</p>
+							<p className="m-0 text-[13px] font-semibold text-[var(--hero-ink)]">MouliMouli</p>
 							<p className="m-0 text-[11.5px] text-[var(--hero-ink-2)]">{t("login.brandSubtitle")}</p>
 						</div>
 					</div>

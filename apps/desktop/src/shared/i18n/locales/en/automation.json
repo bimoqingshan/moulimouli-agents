@@ -31,7 +31,7 @@
 	"form": {
 		"name": "Task title",
 		"namePlaceholder": "Task title (optional)",
-		"promptPlaceholder": "Describe the task and tell Astravia what to do (type / for skills)",
+		"promptPlaceholder": "Describe the task and tell MouliMouli what to do (type / for skills)",
 		"promptEdit": "Edit",
 		"promptEditTitle": "Edit task content",
 		"promptDone": "Done",

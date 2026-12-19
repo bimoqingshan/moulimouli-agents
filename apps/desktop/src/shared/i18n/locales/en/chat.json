@@ -75,7 +75,7 @@
 			"statusKilled": "Killed",
 			"statusExited": "Exited",
 			"detachedBadge": "Detached",
-			"detachedHint": "Processes still running after their command finished (process group {{processGroupId}}). They keep running when Astravia quits; come back to this conversation to stop them.",
+			"detachedHint": "Processes still running after their command finished (process group {{processGroupId}}). They keep running when MouliMouli quits; come back to this conversation to stop them.",
 			"subagentStatusPending": "Pending",
 			"subagentStatusInterrupted": "Interrupted",
 			"durationSec": "{{sec}}s",
@@ -363,7 +363,7 @@
 		"errorNotUtf8": "This file is not valid UTF-8 text and cannot be edited"
 	},
 	"appshot": {
-		"errorSelfCapture": "Appshot skipped: the frontmost window is Astravia itself",
+		"errorSelfCapture": "Appshot skipped: the frontmost window is MouliMouli itself",
 		"errorNoPermission": "Appshot capture failed: Screen Recording and Accessibility permissions are missing. Grant them in Settings › Permissions",
 		"errorHelperFailed": "Appshot capture failed, please try again"
 	},
@@ -374,7 +374,7 @@
 	"mcpElicitation": {
 		"title": "MCP information request",
 		"source": "From {{server}}",
-		"urlNotice": "Astravia opens this address in your system browser only after you confirm.",
+		"urlNotice": "MouliMouli opens this address in your system browser only after you confirm.",
 		"decline": "Decline",
 		"openAndContinue": "Open and continue",
 		"submit": "Submit",
@@ -469,7 +469,7 @@
 		"write": "Write"
 	},
 	"chatExport": {
-		"defaultSessionName": "Astravia Session"
+		"defaultSessionName": "MouliMouli Session"
 	},
 	"chatView": {
 		"headerActions": {
@@ -481,7 +481,7 @@
 			"done": "Done",
 			"more": "More actions"
 		},
-		"defaultSessionTitle": "Astravia Session",
+		"defaultSessionTitle": "MouliMouli Session",
 		"bottomPanelButton": {
 			"closed": "Open bottom panel",
 			"open": "Close bottom panel"
@@ -620,7 +620,7 @@
 	"guideBadgeSwiper": {
 		"dismissTooltip": "Don't show again",
 		"petFeatureText": "New desktop pet feature — click to enable in settings",
-		"quickPanelText": "Astravia now has a Quick Panel — click to set it up"
+		"quickPanelText": "MouliMouli now has a Quick Panel — click to set it up"
 	},
 	"imagePreview": {
 		"altText": "Loaded image",
@@ -681,13 +681,13 @@
 		},
 		"placeholder": {
 			"defaults": [
-				"Ask Astravia, use / for skills, @ to reference files",
+				"Ask MouliMouli, use / for skills, @ to reference files",
 				"Describe the task, press ⏎ to send",
 				"Paste a screenshot or @ a file to get started"
 			],
 			"noSession": "Select or create a session to start",
 			"suggestion": "Tab ⇥  {{suggestion}}",
-			"thinking": "Astravia is thinking…"
+			"thinking": "MouliMouli is thinking…"
 		},
 		"mention": {
 			"trigger": "Mention members",
@@ -719,7 +719,7 @@
 				"missing": "The speech model is missing from this installation. Reinstall the app",
 				"integrity": "The bundled speech model is incomplete. Reinstall the app",
 				"recognizer": "Speech recognition failed to start. Click to retry",
-				"microphone": "Microphone access is not granted. Allow Astravia in your system privacy settings, then try again",
+				"microphone": "Microphone access is not granted. Allow MouliMouli in your system privacy settings, then try again",
 				"title": "Voice input is unavailable",
 				"silent": "No sound is reaching the microphone. Check system microphone permission, the selected input device, and whether another app is using it"
 			}
@@ -797,7 +797,7 @@
 			}
 		},
 		"assistantMessage": {
-			"predicting": "Astravia is predicting…",
+			"predicting": "MouliMouli is predicting…",
 			"processing": "Processing…",
 			"waiting": "Waiting for model response",
 			"preparing": "Preparing request",
@@ -925,9 +925,9 @@
 		"retryIndicator": "Reconnecting ({{attempt}}/{{maxAttempts}})",
 		"retryReason": "Last request failed: {{reason}}",
 		"streamingPhrases": [
-			"Astravia is replying…",
+			"MouliMouli is replying…",
 			"Please hold on…",
-			"Astravia is working hard…"
+			"MouliMouli is working hard…"
 		],
 		"copyButton": {
 			"copied": "Copied",
@@ -1064,7 +1064,7 @@
 			"exitCode": "exit code {{code}}",
 			"after": "{{duration}} later"
 		},
-		"modelImageInputUnsupported": "{{model}} does not actually accept image input, so Astravia switched to text recognition and kept going. Turn off \"Vision\" for this model in Model settings.",
+		"modelImageInputUnsupported": "{{model}} does not actually accept image input, so MouliMouli switched to text recognition and kept going. Turn off \"Vision\" for this model in Model settings.",
 		"dismissNotice": "Dismiss"
 	},
 	"modelSelector": {
@@ -1219,7 +1219,7 @@
 			"sendFeedback": "Send feedback",
 			"sendFeedbackWithComments": "Send feedback ({{count}})",
 			"stepCommentPlaceholder": "How should this step change…",
-			"subtitle": "Astravia starts working from this plan once you approve it. Nothing is changed before that.",
+			"subtitle": "MouliMouli starts working from this plan once you approve it. Nothing is changed before that.",
 			"title": "A plan is waiting for your approval"
 		},
 		"switchFailed": "Couldn't switch plan mode",
@@ -1278,7 +1278,7 @@
 		"nextButton": "Next",
 		"questionTabLabel": "Question {{number}}",
 		"submitButton": "Submit",
-		"title": "Astravia needs your choice",
+		"title": "MouliMouli needs your choice",
 		"collapse": "Collapse panel",
 		"expand": "Expand panel"
 	},
@@ -1300,7 +1300,7 @@
 	"sessionOpenFailed": {
 		"allProvidersDisabled": "All configured model providers are currently disabled. Enable one in Settings or add a new provider.",
 		"invalidModelConfig": "Configured model providers have invalid settings, so no model is available: {{reason}}",
-		"noModel": "No model is available. Add a model provider in Settings, or connect Astravia in Magpie.",
+		"noModel": "No model is available. Add a model provider in Settings, or connect MouliMouli in Magpie.",
 		"openModelSettings": "Set up models",
 		"title": "Couldn't open the conversation"
 	},
@@ -1330,7 +1330,7 @@
 			"loadPrefix": "Failed to load: "
 		},
 		"export": {
-			"defaultTitle": "Astravia Session"
+			"defaultTitle": "MouliMouli Session"
 		},
 		"exportButton": {
 			"title": "Export full session as HTML"
@@ -1514,7 +1514,7 @@
 	},
 	"mcpApp": {
 		"externalAccess": "This MCP App declares access to {{count}} external domain(s)",
-		"permissionsDenied": "This MCP App requested device permissions; Astravia has not granted them",
+		"permissionsDenied": "This MCP App requested device permissions; MouliMouli has not granted them",
 		"title": "MCP App"
 	},
 	"usageBar": {
@@ -1621,7 +1621,7 @@
 		"nothingToApply": "Nothing in the worktree to apply",
 		"skipped": "Skipped symlinks or submodules:\n{{files}}",
 		"conflictsTitle": "{{count}} files need merging",
-		"conflictsMessage": "Applied {{applied}} files. These were changed on both sides and couldn't be merged automatically:\n\n{{files}}\n\nAn agent can merge them in the project directory: a new session opens with the task written out, for you to review and send. Once they're merged, Astravia reminds you to wrap up the worktree.",
+		"conflictsMessage": "Applied {{applied}} files. These were changed on both sides and couldn't be merged automatically:\n\n{{files}}\n\nAn agent can merge them in the project directory: a new session opens with the task written out, for you to review and send. Once they're merged, MouliMouli reminds you to wrap up the worktree.",
 		"resolveWithAgent": "Merge with an agent",
 		"resolveMyself": "I'll do it",
 		"agentPrompt": {
@@ -1672,7 +1672,7 @@
 		"changedSinceApplied": "Changed since it was applied",
 		"remove": "Remove worktree",
 		"title": "Remove the worktree {{branch}}?",
-		"message": "This deletes {{path}}. A branch Astravia created goes too when it has no new commits, or when everything was applied to the project directory and it was never pushed; other branches stay.",
+		"message": "This deletes {{path}}. A branch MouliMouli created goes too when it has no new commits, or when everything was applied to the project directory and it was never pushed; other branches stay.",
 		"sessions": "The {{count}} sessions that run in it are deleted too: they can't open once the worktree is gone.",
 		"safe": "Its changes are all in the project directory, so nothing is lost.",
 		"unresolved": "The last apply left {{count}} files to merge, and their worktree versions go with it. Remove it once the merge is done.",
@@ -1686,7 +1686,7 @@
 		"failed": "Couldn't remove the worktree",
 		"ahead": "Branch {{branch}} has {{count}} commits the project directory's branch doesn't have. They stay on that branch after the worktree is removed.",
 		"aheadDetached": "It has {{count}} commits that aren't on any branch. They can't be recovered once the worktree is removed.",
-		"messageExternal": "This deletes {{path}}. Astravia didn't create this worktree, so its branch stays as it is.",
+		"messageExternal": "This deletes {{path}}. MouliMouli didn't create this worktree, so its branch stays as it is.",
 		"removing": "Removing…",
 		"dirtySnapshot": "It has uncommitted changes that weren't applied to the project directory. They are saved as a snapshot first, and opening a session that ran in it brings them back (ignored files aren't kept).",
 		"sessionsKept": "The {{count}} sessions that run in it are kept: opening one brings the worktree back from a snapshot so you can carry on.",

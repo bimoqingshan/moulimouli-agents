@@ -200,7 +200,7 @@
 		"editorPlaceholder": "Write AGENTS.md project instructions here...",
 		"editorPlaceholderFile": "Write {{file}} project instructions here...",
 		"agentsMdHint": "AGENTS.md defines project-level AI instructions; every session loads this file automatically.",
-		"claudeMdHint": "Astravia also loads CLAUDE.md. If it conflicts with AGENTS.md, AGENTS.md takes priority.",
+		"claudeMdHint": "MouliMouli also loads CLAUDE.md. If it conflicts with AGENTS.md, AGENTS.md takes priority.",
 		"context": {
 			"title": "Project instructions"
 		},
@@ -234,7 +234,7 @@
 			"clean": "No uncommitted changes",
 			"ahead": "{{count}} commits ahead",
 			"sessions": "{{count}} sessions",
-			"external": "Created outside Astravia",
+			"external": "Created outside MouliMouli",
 			"newSession": "New session here",
 			"more": "More actions",
 			"created": "Created worktree {{branch}}"
@@ -293,7 +293,7 @@
 			},
 			"skills": {
 				"title": "Capabilities",
-				"description": "Open the Capabilities page to install skills and connectors that give Astravia more expertise."
+				"description": "Open the Capabilities page to install skills and connectors that give MouliMouli more expertise."
 			}
 		}
 	},
@@ -495,7 +495,7 @@
 		"removeWithProjects": "Remove workspace and projects",
 		"removeTitle": "Remove {{name}}?",
 		"removeDescription": "Removing only the workspace moves its projects and conversations back to the main workspace.",
-		"removalImpact": "Removes {{projects}} projects from Astravia and deletes {{sessions}} standalone conversations and their working directories. Project files and project conversations are kept. {{archived}} archived projects move to the main workspace.",
+		"removalImpact": "Removes {{projects}} projects from MouliMouli and deletes {{sessions}} standalone conversations and their working directories. Project files and project conversations are kept. {{archived}} archived projects move to the main workspace.",
 		"confirmName": "Type {{name}} to confirm",
 		"running": "Stop these conversations or wait for them to finish before removing the workspace.",
 		"error": "Could not complete the operation. You can try again.",

@@ -200,7 +200,7 @@
 		"editorPlaceholder": "在此编写 AGENTS.md 项目指令...",
 		"editorPlaceholderFile": "在此编写 {{file}} 项目指令与上下文...",
 		"agentsMdHint": "AGENTS.md 用于定义项目级别的 AI 指令，所有会话都会自动加载此文件。",
-		"claudeMdHint": "CLAUDE.md 同样会被 Astravia 加载；与 AGENTS.md 冲突时，以 AGENTS.md 为准。",
+		"claudeMdHint": "CLAUDE.md 同样会被 MouliMouli 加载；与 AGENTS.md 冲突时，以 AGENTS.md 为准。",
 		"contextMdHint": "CONTEXT.md 用于沉淀项目的核心背景、领域模型与长期上下文说明。",
 		"quickSave": "快速保存",
 		"context": {
@@ -258,7 +258,7 @@
 			"clean": "无未提交改动",
 			"ahead": "领先 {{count}} 个提交",
 			"sessions": "{{count}} 个会话",
-			"external": "Astravia 之外创建",
+			"external": "MouliMouli 之外创建",
 			"newSession": "在这里开新会话",
 			"more": "更多操作",
 			"created": "已创建 worktree {{branch}}"
@@ -317,7 +317,7 @@
 			},
 			"skills": {
 				"title": "能力入口",
-				"description": "点这里打开能力页，安装技能与连接器，让 Astravia 具备更多专业能力。"
+				"description": "点这里打开能力页，安装技能与连接器，让 MouliMouli 具备更多专业能力。"
 			}
 		}
 	},
@@ -519,7 +519,7 @@
 		"removeWithProjects": "移除工作空间以及项目",
 		"removeTitle": "移除「{{name}}」？",
 		"removeDescription": "仅移除工作空间时，其中的项目和对话会移回主工作空间。",
-		"removalImpact": "从 Astravia 移除 {{projects}} 个项目，删除 {{sessions}} 条独立会话及其专属工作目录。项目文件和项目内会话会保留，{{archived}} 个归档项目将移到主工作空间。",
+		"removalImpact": "从 MouliMouli 移除 {{projects}} 个项目，删除 {{sessions}} 条独立会话及其专属工作目录。项目文件和项目内会话会保留，{{archived}} 个归档项目将移到主工作空间。",
 		"confirmName": "请输入「{{name}}」确认",
 		"running": "请停止以下会话，或等待它们结束后再移除工作空间。",
 		"error": "操作未完成，可以重试。",

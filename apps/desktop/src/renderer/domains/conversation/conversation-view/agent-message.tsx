@@ -73,7 +73,7 @@ interface AgentMessageState {
 type AgentMessageLabels = ReturnType<typeof useAgentMessageLabels>;
 
 function useAgentMessageLabels() {
-	const { t } = useTranslation("chat");
+	const { t } = useTranslation(["chat", "common"]);
 	return useMemo(() => {
 		const phrases = t("messageList.streamingPhrases", { returnObjects: true });
 		return {
@@ -240,7 +240,7 @@ function AgentMessageRoot({ children }: { readonly children?: ReactNode }) {
 
 /** Avatar, author, time, Turn duration and the running status. */
 function AgentMessageHeader() {
-	const { t } = useTranslation("chat");
+	const { t } = useTranslation(["chat", "common"]);
 	const { input, model, labels, isAwaitingFirstActivity, awaitingLabel } = useAgentMessagePart("AgentMessage.Header");
 	const { message, participant } = input;
 	const resumes = input.replySegment?.resumes;
@@ -270,7 +270,7 @@ function AgentMessageHeader() {
 					<BotAvatar active={model.isCurrentlyStreaming} />
 				)}
 			</MessageLayout.HeaderLeading>
-			<Message.Author>{participant?.name ?? "Astravia"}</Message.Author>
+			<Message.Author>{participant?.name ?? t("common:appName")}</Message.Author>
 			{message.timestamp ? <Message.Meta>{formatTime(message.timestamp)}</Message.Meta> : null}
 			{model.durationAvailable ? (
 				<>

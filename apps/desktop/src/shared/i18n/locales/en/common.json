@@ -1,5 +1,5 @@
 {
-	"appName": "Astravia",
+	"appName": "MouliMouli",
 	"actions": {
 		"cancel": "Cancel",
 		"confirm": "Confirm",
@@ -34,15 +34,15 @@
 		"downloadingTitle": "Downloading {{version}}",
 		"downloading": "{{progress}}% downloaded — you can close this window, the download continues in the background",
 		"readyTitle": "{{version}} Is Ready",
-		"readyMessage": "Version {{latestVersion}} has been downloaded (current {{currentVersion}}). Restart Astravia to apply the update.",
+		"readyMessage": "Version {{latestVersion}} has been downloaded (current {{currentVersion}}). Restart MouliMouli to apply the update.",
 		"installingTitle": "Installing Update",
 		"errorTitle": "Update Check Failed",
 		"errorFallback": "Could not reach the update server. Please try again later.",
-		"currentTitle": "What's New in Astravia {{version}}",
+		"currentTitle": "What's New in MouliMouli {{version}}",
 		"currentSubtitle": "What this release brings",
 		"currentEmpty": "No notes for this version.",
 		"earlierTitle": "Earlier versions",
-		"versionHeading": "Astravia {{version}}",
+		"versionHeading": "MouliMouli {{version}}",
 		"viewAll": "View all release notes",
 		"updateNow": "Update Now",
 		"restartNow": "Restart now",
@@ -71,7 +71,7 @@
 		"openFailed": "Couldn't open your browser. Please try again.",
 		"rejected": "This authorization link is no longer valid. Please sign in again.",
 		"mustChangePassword": "This account must change its password before authorizing. Sign in with your password instead and follow the prompt to change it.",
-		"title": "Sign in to Astravia",
+		"title": "Sign in to MouliMouli",
 		"createTitle": "Create the administrator account",
 		"createSubtitle": "This machine has no accounts yet. The first account you create is the owner; later accounts are added by an administrator in the console.",
 		"registerTitle": "Create your account",
@@ -182,8 +182,8 @@
 		"legalTermsTitle": "Terms of Service",
 		"legalPrivacyTitle": "Privacy Policy",
 		"legalClose": "Close policy",
-		"legalTermsBody": "Welcome to Astravia (the \"Software\"). These terms cover the desktop client, the admin console and related services.\n\n1. Accounts and access\n1.1 Register with accurate and lawful information and keep your password, verification codes and API keys safe. Actions taken with your account or keys are treated as your own.\n1.2 Model access, quotas and billing are configured by your organization's administrator in the console. Creating an account does not by itself grant access to model channels.\n\n2. Acceptable use\n2.1 Do not use the Software to break the law, infringe others' rights or disrupt the service.\n2.2 Do not bypass rate limits, quotas or security checks, and do not hand API keys to unauthorized third parties.\n\n3. Changes and termination\nAdministrators may disable accounts, adjust permissions or end the service; we may restrict or end access for violations of these terms.\n\n4. Disclaimer and liability\nThe Software is provided \"as is\"; to the extent permitted by law we are not liable for losses caused by force majeure, third-party model services or network failures.\n\n5. Other\nThe latest version published by the service provider governs the interpretation and updates of these terms; continued use means you accept the updated terms.",
-		"legalPrivacyBody": "We care about your privacy. This policy explains how the Astravia client and the admin console handle your information.\n\n1. Information we collect\n1.1 Account data: username, display name, email, phone number (when provided) and a password hash (stored one-way with Argon2id on the server; plaintext passwords are never stored).\n1.2 Sign-in and device data: device id, device name, operating system, client version, IP address and sign-in time, used for account security and login audits.\n1.3 Usage records: model call time, model name, token usage, cost and request id, used for billing, quota checks and troubleshooting.\n1.4 Local data: conversations, settings and credentials live in ~/.astravia on your device; the credential file is readable only by the current user.\n\n2. How we use it\nWe use this information only to provide sign-in, model calls, billing and security audits, not for unrelated purposes, and we do not sell it.\n\n3. Sharing\nOnly the content needed to complete a model call is forwarded to the configured model channel. Organization administrators can view members' usage and sign-in records in the console.\n\n4. Your rights\nYou can update your profile in the client or console; to delete an account or export personal data, contact your organization's administrator.\n\n5. Security\nPasswords are stored only as hashes and traffic uses HTTPS. If your account looks compromised, change your password or ask an administrator to reset it immediately."
+		"legalTermsBody": "Welcome to MouliMouli (the \"Software\"). These terms cover the desktop client, the admin console and related services.\n\n1. Accounts and access\n1.1 Register with accurate and lawful information and keep your password, verification codes and API keys safe. Actions taken with your account or keys are treated as your own.\n1.2 Model access, quotas and billing are configured by your organization's administrator in the console. Creating an account does not by itself grant access to model channels.\n\n2. Acceptable use\n2.1 Do not use the Software to break the law, infringe others' rights or disrupt the service.\n2.2 Do not bypass rate limits, quotas or security checks, and do not hand API keys to unauthorized third parties.\n\n3. Changes and termination\nAdministrators may disable accounts, adjust permissions or end the service; we may restrict or end access for violations of these terms.\n\n4. Disclaimer and liability\nThe Software is provided \"as is\"; to the extent permitted by law we are not liable for losses caused by force majeure, third-party model services or network failures.\n\n5. Other\nThe latest version published by the service provider governs the interpretation and updates of these terms; continued use means you accept the updated terms.",
+		"legalPrivacyBody": "We care about your privacy. This policy explains how the MouliMouli client and the admin console handle your information.\n\n1. Information we collect\n1.1 Account data: username, display name, email, phone number (when provided) and a password hash (stored one-way with Argon2id on the server; plaintext passwords are never stored).\n1.2 Sign-in and device data: device id, device name, operating system, client version, IP address and sign-in time, used for account security and login audits.\n1.3 Usage records: model call time, model name, token usage, cost and request id, used for billing, quota checks and troubleshooting.\n1.4 Local data: conversations, settings and credentials live in ~/.astravia on your device; the credential file is readable only by the current user.\n\n2. How we use it\nWe use this information only to provide sign-in, model calls, billing and security audits, not for unrelated purposes, and we do not sell it.\n\n3. Sharing\nOnly the content needed to complete a model call is forwarded to the configured model channel. Organization administrators can view members' usage and sign-in records in the console.\n\n4. Your rights\nYou can update your profile in the client or console; to delete an account or export personal data, contact your organization's administrator.\n\n5. Security\nPasswords are stored only as hashes and traffic uses HTTPS. If your account looks compromised, change your password or ask an administrator to reset it immediately."
 	},
 	"actionApproval": {
 		"reject": "Reject",
@@ -593,8 +593,8 @@
 			"experimentalSectionTitle": "Experimental features",
 			"experimentalSectionDescription": "Same toggles as Settings → Agent. You can adjust them before confirming.",
 			"experimentalFields": {
-				"astraviaCli": "Astravia CLI",
-				"astraviaCliDesc": "Allow calling local capabilities from the terminal via Astravia CLI",
+				"astraviaCli": "MouliMouli CLI",
+				"astraviaCliDesc": "Allow calling local capabilities from the terminal via MouliMouli CLI",
 				"promptPrediction": "Input prediction",
 				"promptPredictionDesc": "Suggest possible follow-up text while typing; may use a little quota",
 				"agentSkills": "Agent skill extensions",
@@ -915,12 +915,12 @@
 		"storage": {
 			"ops": {
 				"clean": {
-					"title": "Clean up Astravia storage",
-					"summary": "Only the items you select are cleaned up. The Astravia app verifies sizes, paths and how to restore them.",
+					"title": "Clean up MouliMouli storage",
+					"summary": "Only the items you select are cleaned up. The MouliMouli app verifies sizes, paths and how to restore them.",
 					"confirm": "Clean up selected",
 					"badge": "Storage",
 					"selected": "Selected: {{count}}. Deleted directly: {{deleted}}. Moved to Trash: {{trashed}}.",
-					"outdated": "The scan is out of date, so these items can't be verified. Reject this and ask Astravia to scan again."
+					"outdated": "The scan is out of date, so these items can't be verified. Reject this and ask MouliMouli to scan again."
 				}
 			},
 			"kinds": {
@@ -1310,7 +1310,7 @@
 			"signedInFallback": "User"
 		},
 		"welcome": {
-			"title": "Welcome to Astravia",
+			"title": "Welcome to MouliMouli",
 			"subtitle": "Your desktop AI coding assistant is ready. Start with a conversation",
 			"highlights": {
 				"chat": {
@@ -1331,10 +1331,10 @@
 	"magpieHandover": {
 		"eyebrow": "Connection updated",
 		"title": "Magpie's models now connect from Magpie",
-		"description": "The Magpie provider you enabled in Astravia's settings has been removed. Magpie manages it from now on: switch Astravia on in Magpie and its models appear here; switch it off and they're removed.",
-		"stepInstall": "Search for and install the official Astravia plugin on Magpie's Plugins page",
-		"stepConnect": "Switch Astravia on in Magpie's Agents page",
-		"stepUse": "Back in Astravia, pick a Magpie model in the model picker. No restart needed",
+		"description": "The Magpie provider you enabled in MouliMouli's settings has been removed. Magpie manages it from now on: switch MouliMouli on in Magpie and its models appear here; switch it off and they're removed.",
+		"stepInstall": "Search for and install the official MouliMouli plugin on Magpie's Plugins page",
+		"stepConnect": "Switch MouliMouli on in Magpie's Agents page",
+		"stepUse": "Back in MouliMouli, pick a Magpie model in the model picker. No restart needed",
 		"pluginPublisher": "Published by maomaochong-ai",
 		"copy": "Copy plugin name",
 		"copied": "Copied",
@@ -1344,8 +1344,8 @@
 		"close": "Close",
 		"guide": "View plugin docs",
 		"guideEyebrow": "Magpie connection guide",
-		"guideTitle": "Connect Astravia from Magpie",
-		"guideDescription": "Magpie manages its models for Astravia: switch Astravia on in Magpie and its models appear here; switch it off and they're removed. Astravia only shows the connection status."
+		"guideTitle": "Connect MouliMouli from Magpie",
+		"guideDescription": "Magpie manages its models for MouliMouli: switch MouliMouli on in Magpie and its models appear here; switch it off and they're removed. MouliMouli only shows the connection status."
 	},
 	"routeError": {
 		"bannerTitle": "This page ran into a problem",
@@ -1414,11 +1414,11 @@
 		"eyebrow": "Report a problem",
 		"title": "Export diagnostics",
 		"description": "When something goes wrong, send the diagnostics package to the developers so they can find the cause faster.",
-		"noCollection": "Astravia doesn't collect any of your data and never uploads the diagnostics package on its own. Nobody else sees it unless you send it yourself.",
+		"noCollection": "MouliMouli doesn't collect any of your data and never uploads the diagnostics package on its own. Nobody else sees it unless you send it yourself.",
 		"contentsTitle": "What's inside",
 		"contentsLogs": "Recent app log files",
 		"contentsRecentLogs": "Recent in-memory logs from this run",
-		"contentsSystem": "System info: Astravia version, operating system, CPU architecture and UI language",
+		"contentsSystem": "System info: MouliMouli version, operating system, CPU architecture and UI language",
 		"privacyNote": "Note: the package may contain project paths, file names and error details. Use your judgment before sending it.",
 		"stepsTitle": "How to report",
 		"stepExport": "Click the button below and choose where to save the package",
@@ -1436,7 +1436,7 @@
 		"saveDialogTitle": "Save diagnostics package"
 	},
 	"githubStar": {
-		"label": "Star Astravia",
-		"title": "Star Astravia on GitHub"
+		"label": "Star MouliMouli",
+		"title": "Star MouliMouli on GitHub"
 	}
 }

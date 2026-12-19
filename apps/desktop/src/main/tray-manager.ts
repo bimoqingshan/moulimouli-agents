@@ -162,7 +162,7 @@ export function createTray(): void {
 
 	tray = new Tray(trayIcon);
 	log.info("Created successfully");
-	tray.setToolTip("Astravia");
+	tray.setToolTip("MouliMouli");
 	tray.setContextMenu(buildTrayMenu());
 	// 设置页换图标只走主进程的 applyAppIcon，托盘收不到窗口那轮循环，自己订阅一次。
 	onAppIconChanged(refreshTrayIcon);

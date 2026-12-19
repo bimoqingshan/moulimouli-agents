@@ -75,7 +75,7 @@
 			"statusKilled": "已终止",
 			"statusExited": "已退出",
 			"detachedBadge": "后台进程",
-			"detachedHint": "命令结束后仍在运行的进程（进程组 {{processGroupId}}）。关闭 Astravia 也不会停止，回到这个对话可以随时终止。",
+			"detachedHint": "命令结束后仍在运行的进程（进程组 {{processGroupId}}）。关闭 MouliMouli 也不会停止，回到这个对话可以随时终止。",
 			"subagentStatusPending": "排队中",
 			"subagentStatusInterrupted": "已中断",
 			"durationSec": "{{sec}} 秒",
@@ -362,7 +362,7 @@
 		"errorNotUtf8": "此文件不是有效的 UTF-8 文本，暂不支持编辑"
 	},
 	"appshot": {
-		"errorSelfCapture": "Appshot 已忽略：前台窗口是 Astravia 自身",
+		"errorSelfCapture": "Appshot 已忽略：前台窗口是 MouliMouli 自身",
 		"errorNoPermission": "Appshot 捕获失败：缺少「屏幕录制」与「辅助功能」权限，请在设置的权限管理中授权",
 		"errorHelperFailed": "Appshot 捕获失败，请稍后重试"
 	},
@@ -373,7 +373,7 @@
 	"mcpElicitation": {
 		"title": "MCP 请求信息",
 		"source": "来自 {{server}}",
-		"urlNotice": "只有在你确认后，Astravia 才会在系统浏览器中打开这个地址。",
+		"urlNotice": "只有在你确认后，MouliMouli 才会在系统浏览器中打开这个地址。",
 		"decline": "拒绝",
 		"openAndContinue": "打开并继续",
 		"submit": "提交",
@@ -468,7 +468,7 @@
 		"write": "写"
 	},
 	"chatExport": {
-		"defaultSessionName": "Astravia 会话"
+		"defaultSessionName": "MouliMouli 会话"
 	},
 	"chatView": {
 		"headerActions": {
@@ -480,7 +480,7 @@
 			"done": "完成",
 			"more": "更多操作"
 		},
-		"defaultSessionTitle": "Astravia 会话",
+		"defaultSessionTitle": "MouliMouli 会话",
 		"bottomPanelButton": {
 			"closed": "打开底部面板",
 			"open": "关闭底部面板"
@@ -619,7 +619,7 @@
 	"guideBadgeSwiper": {
 		"dismissTooltip": "不再提示",
 		"petFeatureText": "新增桌宠功能，点击前往设置开启",
-		"quickPanelText": "Astravia 支持快捷面板，点击前往设置开启"
+		"quickPanelText": "MouliMouli 支持快捷面板，点击前往设置开启"
 	},
 	"imagePreview": {
 		"altText": "读取的图片",
@@ -680,13 +680,13 @@
 		},
 		"placeholder": {
 			"defaults": [
-				"向 Astravia 提问，使用 / 唤出技能，@ 引用文件",
+				"向 MouliMouli 提问，使用 / 唤出技能，@ 引用文件",
 				"描述你想完成的任务，按 ⏎ 发送",
 				"粘贴截图或 @ 引用文件，直接开始"
 			],
 			"noSession": "选择或创建会话以开始",
 			"suggestion": "Tab ⇥  {{suggestion}}",
-			"thinking": "Astravia 正在思考…"
+			"thinking": "MouliMouli 正在思考…"
 		},
 		"mention": {
 			"trigger": "指定成员",
@@ -718,7 +718,7 @@
 				"missing": "安装包中缺少语音模型，请重新安装应用",
 				"integrity": "安装包中的语音模型不完整，请重新安装应用",
 				"recognizer": "语音识别启动失败，点击重试",
-				"microphone": "麦克风未授权。请在系统设置的隐私里允许 Astravia 使用麦克风后重试",
+				"microphone": "麦克风未授权。请在系统设置的隐私里允许 MouliMouli 使用麦克风后重试",
 				"title": "语音输入不可用",
 				"silent": "没有收到麦克风的声音。请检查系统的麦克风权限、输入设备是否选对，以及是否被其他程序占用"
 			}
@@ -796,7 +796,7 @@
 			}
 		},
 		"assistantMessage": {
-			"predicting": "Astravia 正在预测…",
+			"predicting": "MouliMouli 正在预测…",
 			"processing": "处理中…",
 			"waiting": "等待模型响应",
 			"preparing": "正在准备请求",
@@ -922,9 +922,9 @@
 		"retryIndicator": "正在重新连接（{{attempt}}/{{maxAttempts}}）",
 		"retryReason": "上次请求失败：{{reason}}",
 		"streamingPhrases": [
-			"Astravia 正在回复…",
+			"MouliMouli 正在回复…",
 			"请耐心等待…",
-			"Astravia 正在努力工作…"
+			"MouliMouli 正在努力工作…"
 		],
 		"copyButton": {
 			"copied": "已复制",
@@ -1216,7 +1216,7 @@
 			"sendFeedback": "发送修改意见",
 			"sendFeedbackWithComments": "发送修改意见（{{count}}）",
 			"stepCommentPlaceholder": "这一步要怎么改…",
-			"subtitle": "批准后 Astravia 会按这份计划开始执行；在此之前不会改动任何内容。",
+			"subtitle": "批准后 MouliMouli 会按这份计划开始执行；在此之前不会改动任何内容。",
 			"title": "计划待你批准"
 		},
 		"switchFailed": "无法切换计划模式",
@@ -1275,7 +1275,7 @@
 		"nextButton": "下一步",
 		"questionTabLabel": "问题 {{number}}",
 		"submitButton": "提交",
-		"title": "Astravia 需要你的选择",
+		"title": "MouliMouli 需要你的选择",
 		"collapse": "收起面板",
 		"expand": "展开面板"
 	},
@@ -1297,7 +1297,7 @@
 	"sessionOpenFailed": {
 		"allProvidersDisabled": "已配置的模型服务商当前均已停用。请在设置里启用至少一个服务商，或添加新的模型服务商。",
 		"invalidModelConfig": "已配置的模型服务商存在无效项，当前没有可用模型：{{reason}}",
-		"noModel": "没有可用的模型。可以在设置里添加模型服务商，或在 Magpie 里接入 Astravia。",
+		"noModel": "没有可用的模型。可以在设置里添加模型服务商，或在 Magpie 里接入 MouliMouli。",
 		"openModelSettings": "去配置模型",
 		"title": "打不开这个对话"
 	},
@@ -1327,7 +1327,7 @@
 			"loadPrefix": "加载失败："
 		},
 		"export": {
-			"defaultTitle": "Astravia 会话"
+			"defaultTitle": "MouliMouli 会话"
 		},
 		"exportButton": {
 			"title": "导出完整会话 HTML"
@@ -1510,7 +1510,7 @@
 	},
 	"mcpApp": {
 		"externalAccess": "此 MCP 应用声明访问 {{count}} 个外部域名",
-		"permissionsDenied": "此 MCP 应用请求了设备权限；Astravia 当前未授予这些权限",
+		"permissionsDenied": "此 MCP 应用请求了设备权限；MouliMouli 当前未授予这些权限",
 		"title": "MCP 应用"
 	},
 	"usageBar": {
@@ -1611,7 +1611,7 @@
 		"nothingToApply": "worktree 里没有需要应用的改动",
 		"skipped": "跳过了符号链接或子模块：\n{{files}}",
 		"conflictsTitle": "{{count}} 个文件需要合并",
-		"conflictsMessage": "已应用 {{applied}} 个文件。下面这些两边都改过，没能自动合并：\n\n{{files}}\n\n可以交给 Agent 在项目目录里合并：会开一个新会话，写好要做的事，你看过再发。合并完后 Astravia 会提醒你收尾这个 worktree。",
+		"conflictsMessage": "已应用 {{applied}} 个文件。下面这些两边都改过，没能自动合并：\n\n{{files}}\n\n可以交给 Agent 在项目目录里合并：会开一个新会话，写好要做的事，你看过再发。合并完后 MouliMouli 会提醒你收尾这个 worktree。",
 		"resolveWithAgent": "交给 Agent 合并",
 		"resolveMyself": "我自己处理",
 		"agentPrompt": {
@@ -1662,7 +1662,7 @@
 		"changedSinceApplied": "应用后又有改动",
 		"remove": "删除 worktree",
 		"title": "删除 worktree「{{branch}}」？",
-		"message": "会删除目录 {{path}}。Astravia 建的分支，没有新提交、或改动已全部应用到项目目录且从没推送过的，会一起删除；其余保留。",
+		"message": "会删除目录 {{path}}。MouliMouli 建的分支，没有新提交、或改动已全部应用到项目目录且从没推送过的，会一起删除；其余保留。",
 		"sessions": "在里面运行的 {{count}} 个会话也会一起删除：worktree 删了，它们就再也打不开了。",
 		"safe": "它的改动已经全部应用到项目目录，删掉不会丢。",
 		"unresolved": "上次应用有 {{count}} 个文件留待合并，它们在 worktree 里的版本会一起删掉。确认合并完了再删。",
@@ -1676,7 +1676,7 @@
 		"failed": "删除 worktree 失败",
 		"ahead": "分支 {{branch}} 上有 {{count}} 个提交还不在项目目录的分支里。删掉 worktree 后它们仍留在这个分支上。",
 		"aheadDetached": "它有 {{count}} 个提交不在任何分支上，删掉 worktree 后就找不回来了。",
-		"messageExternal": "会删除目录 {{path}}。这个 worktree 不是 Astravia 建的，它的分支保留不动。",
+		"messageExternal": "会删除目录 {{path}}。这个 worktree 不是 MouliMouli 建的，它的分支保留不动。",
 		"removing": "正在删除…",
 		"dirtySnapshot": "里面有还没应用到项目目录的未提交改动。删除前会存成快照，打开在里面运行过的会话时可以恢复（被忽略的文件不在快照里）。",
 		"sessionsKept": "在里面运行的 {{count}} 个会话会保留：打开它们时可以从快照恢复 worktree，接着聊。",

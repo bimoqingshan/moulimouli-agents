@@ -319,7 +319,7 @@ if (preparedSpeechModel) {
 const appPkg = {
 	name: "astravia",
 	version: appVersion,
-	description: "Astravia Desktop App",
+	description: "MouliMouli Desktop App",
 	author: LINUX_PACKAGE_METADATA.author,
 	homepage: LINUX_PACKAGE_METADATA.homepage,
 	license: LINUX_PACKAGE_METADATA.license,
@@ -345,6 +345,13 @@ if (process.platform === "darwin") {
 		[join(import.meta.dirname, "generate-dmg-background.js"), ...(macSigning.enabled ? ["--two-icons"] : [])],
 		{ stdio: "inherit" },
 	);
+}
+
+// Generate native icons from the checked-in source logo on macOS hosts.
+if (process.platform === "darwin") {
+	execFileSync("swift", [join(projectRoot, "scripts", "generate-brand-icons.swift")], {
+		stdio: "inherit",
+	});
 }
 
 // Copy icons
@@ -899,12 +906,12 @@ const builderConfig = {
 				NSAllowsLocalNetworking: true,
 			},
 			NSLocalNetworkUsageDescription:
-				"Astravia 需要访问本地网络以连接你在局域网内运行的 AI 模型服务（如 Ollama、LM Studio、vLLM 等）。",
+				"MouliMouli 需要访问本地网络以连接你在局域网内运行的 AI 模型服务（如 Ollama、LM Studio、vLLM 等）。",
 			NSBonjourServices: ["_http._tcp", "_https._tcp"],
 			// 语音输入用麦克风做本地识别（音频不上传）。缺这条 macOS 会直接拒绝授权，
 			// 用户只看到录音按钮没反应。
 			NSMicrophoneUsageDescription:
-				"Astravia 需要使用麦克风，在本地把你说的内容转成文字。音频不会离开这台设备。",
+				"MouliMouli 需要使用麦克风，在本地把你说的内容转成文字。音频不会离开这台设备。",
 		},
 	},
 	// DMG 视觉与图标布局。详见 docs/adr/0003-dmg-repair-helper.md。
@@ -939,13 +946,13 @@ const builderConfig = {
 	linux: {
 		target: LINUX_RELEASE_TARGETS,
 		category: "Utility",
-		description: "Astravia AI agent desktop application",
+		description: "MouliMouli AI agent desktop application",
 		icon: "build/icon.png",
 		// 让 electron-builder 按上面的 desktopName 生成 /usr/share/applications 下的入口，
 		// 而不是自己从 productName 推一个大小写不一致的名字。
 		syncDesktopName: true,
 		maintainer: LINUX_PACKAGE_METADATA.maintainer,
-		synopsis: "AI agent desktop application",
+		synopsis: "MouliMouli AI agent desktop application",
 		vendor: LINUX_PACKAGE_METADATA.vendor,
 	},
 	// Sidecar binaries are picked up from the staged ./im-gateway dir
