@@ -128,7 +128,7 @@ export function useModelOptions(): UseModelOptionsResult {
 			if (local?.displayName) return local.displayName;
 			if (remote?.displayName) return remote.displayName;
 			if (typeof remote?.name === "string" && remote.name.trim() !== "") return remote.name;
-			if (provider === "astravia-go") return "Astravia Go";
+			if (provider === "astravia-go" || provider === "moulimouli-go") return "MouliMouli Go";
 			return provider;
 		},
 		[config, remoteProviders],

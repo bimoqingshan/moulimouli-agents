@@ -136,14 +136,14 @@ describe("设置页「关于」", () => {
 
 		// 图标 id 在主进程，首次渲染先是出厂图标，`appIcon.get()` 回来后才换成选中的那个。
 		await waitFor(() => {
-			const icon = screen.getByRole("img", { name: "Astravia" });
+			const icon = screen.getByRole("img", { name: "MouliMouli" });
 			expect(icon.querySelector("img")?.getAttribute("src")).toContain("coding");
 		});
 
 		// 外观页换图标时主进程广播新 id，关于页不用重开也要换。
 		act(() => appIconChanged?.("router"));
 		await waitFor(() => {
-			expect(screen.getByRole("img", { name: "Astravia" }).querySelector("img")?.getAttribute("src")).toContain(
+			expect(screen.getByRole("img", { name: "MouliMouli" }).querySelector("img")?.getAttribute("src")).toContain(
 				"router",
 			);
 		});
@@ -152,7 +152,7 @@ describe("设置页「关于」", () => {
 	it("应用图标按 80px 方框渲染，三条外链点了会交给系统浏览器", async () => {
 		render(<AboutSettings />);
 
-		const icon = screen.getByRole("img", { name: "Astravia" });
+		const icon = screen.getByRole("img", { name: "MouliMouli" });
 		// 宿主把图标包了一层带 aria-label 的 span；尺寸落在里面的 img 上。
 		expect(icon.querySelector("img")?.className).toContain("size-20");
 

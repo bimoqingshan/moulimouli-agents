@@ -77,7 +77,7 @@ describe("实验性功能入口", () => {
 });
 
 describe("侧栏分组", () => {
-	it("MaoMao 归在宠物分组，且该分组紧跟在数据分组之后", () => {
+	it("Mouli 归在宠物分组，且该分组紧跟在数据分组之后", () => {
 		const visible = filterVisibleSettingsTabs(SETTINGS_TABS, BASE);
 		const groups = groupVisibleSettingsTabs(visible);
 		const keys = groups.map((group) => group.key);

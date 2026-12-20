@@ -41,6 +41,9 @@ export interface SubscriptionCardsModel {
 	expiry: string | null;
 	goProvider: RemoteProvider | undefined;
 	labels: {
+		availableModels: string;
+		collapseModels: string;
+		expandModels: (count: number) => string;
 		expiryDate: (date: string) => string;
 		freeModel: string;
 		modelMultiplier: (value: string) => string;
@@ -63,6 +66,36 @@ export function formatMultiplier(n: number): string {
 
 export function formatWindowReset(resetAt: string, now: number): ResetCountdown | null {
 	return getResetCountdown(resetAt, now);
+}
+
+const PREFERRED_CLOUD_PROVIDER_KEYS = ["moulimouli-cloud", "moulimouli-go", "astravia-go"] as const;
+
+function hasModels(provider: RemoteProvider | undefined): boolean {
+	return Array.isArray(provider?.models) && provider.models.length > 0;
+}
+
+/**
+ * 从远程目录挑选订阅卡片主展示的服务商。
+ * 优先匹配自有云端 key（其次兼容旧 astravia-go），带模型的条目优先；
+ * 若服务端使用自定义 provider key（如 newapi-cloud），回落到首个含模型的远程条目。
+ */
+export function selectPrimaryCloudProvider(
+	remoteProviders: Record<string, RemoteProvider>,
+): RemoteProvider | undefined {
+	const entries = Object.entries(remoteProviders);
+	if (entries.length === 0) return undefined;
+
+	for (const key of PREFERRED_CLOUD_PROVIDER_KEYS) {
+		const candidate = remoteProviders[key];
+		if (candidate && hasModels(candidate)) return candidate;
+	}
+	const withModels = entries.find(([, provider]) => hasModels(provider));
+	if (withModels) return withModels[1];
+	for (const key of PREFERRED_CLOUD_PROVIDER_KEYS) {
+		const candidate = remoteProviders[key];
+		if (candidate) return candidate;
+	}
+	return entries[0]?.[1];
 }
 
 export function useSubscriptionCardsModel(): SubscriptionCardsModel {
@@ -102,12 +135,14 @@ export function useSubscriptionCardsModel(): SubscriptionCardsModel {
 		return () => clearInterval(timer);
 	}, []);
 
-	const remoteEntries = Object.entries(remoteProviders as Record<string, RemoteProvider>);
-	const goProvider = remoteEntries.find(([name]) => name === "astravia-go")?.[1];
+	const goProvider = selectPrimaryCloudProvider(remoteProviders as Record<string, RemoteProvider>);
 	const showGoCard = subscriptionStatus.active && subscriptionStatus.go_enabled;
 
 	const labels = useMemo(
 		() => ({
+			availableModels: t("availableModels"),
+			collapseModels: t("collapseMoreModels"),
+			expandModels: (count: number) => t("expandMoreModels", { count }),
 			expiryDate: (date: string) => t("expiryDate", { date }),
 			freeModel: t("freeModel"),
 			modelMultiplier: (value: string) => t("modelMultiplier", { value }),

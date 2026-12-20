@@ -22,6 +22,7 @@ export interface AccountSettingsViewProps {
 
 export function AccountSettingsView({ model }: AccountSettingsViewProps): JSX.Element {
 	const [dialogOpen, setDialogOpen] = useState(false);
+	const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
 	const [nickname, setNickname] = useState(model.user?.nickname ?? "");
 	const [saving, setSaving] = useState(false);
 	const [error, setError] = useState<string | null>(null);
@@ -145,8 +146,65 @@ export function AccountSettingsView({ model }: AccountSettingsViewProps): JSX.El
 
 			<RedeemCodeCard />
 
-			{/* 退出登录已移到页头顶栏的按钮组（与搜索按钮同款）；这里不再重复一个入口，
-			    否则同一件事会有两个位置，用户也分不清哪个是「官方」的。 */}
+			<div className="mt-4 rounded-2xl bg-card/60 p-4">
+				<div className="flex flex-wrap items-center gap-3 rounded-xl bg-background/50 px-4 py-3">
+					<p className="m-0 min-w-0 flex-1 text-[12px] leading-relaxed text-muted-foreground">
+						{model.labels.logoutHint}
+					</p>
+					<Button
+						type="button"
+						variant="outline"
+						size="sm"
+						className="shrink-0 gap-1.5 rounded-lg px-3"
+						onClick={model.actions.switchAccount}
+					>
+						<span aria-hidden="true" className="icon-[solar--user-cross-rounded-linear] size-3.5" />
+						{model.labels.switchAccount}
+					</Button>
+					<Button
+						type="button"
+						variant="outline"
+						size="sm"
+						className="shrink-0 gap-1.5 rounded-lg px-3"
+						onClick={() => setLogoutConfirmOpen(true)}
+					>
+						<span aria-hidden="true" className="icon-[solar--logout-3-linear] size-3.5" />
+						{model.labels.logout}
+					</Button>
+				</div>
+			</div>
+
+			<Dialog open={logoutConfirmOpen} onOpenChange={setLogoutConfirmOpen}>
+				<DialogContent
+					showCloseButton={false}
+					className="flex flex-col gap-0 overflow-hidden rounded-xl bg-card/95 p-0 backdrop-blur-md sm:max-w-[400px]"
+				>
+					<div className="px-6 pt-5 pb-4">
+						<DialogTitle className="text-[15px] font-semibold text-foreground">
+							{model.labels.logoutConfirmTitle}
+						</DialogTitle>
+						<p className="mt-2 mb-0 text-[12.5px] leading-relaxed text-muted-foreground">
+							{model.labels.logoutHint}
+						</p>
+					</div>
+					<div className="flex items-center justify-end gap-2 border-t border-border/40 bg-background/30 px-5 py-3">
+						<Button type="button" variant="ghost" size="sm" onClick={() => setLogoutConfirmOpen(false)}>
+							{model.labels.cancel}
+						</Button>
+						<Button
+							type="button"
+							variant="primary"
+							size="sm"
+							onClick={() => {
+								setLogoutConfirmOpen(false);
+								model.actions.logout();
+							}}
+						>
+							{model.labels.logout}
+						</Button>
+					</div>
+				</DialogContent>
+			</Dialog>
 
 			<Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
 				<DialogContent

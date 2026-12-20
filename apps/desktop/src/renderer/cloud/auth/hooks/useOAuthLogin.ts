@@ -30,7 +30,7 @@ export function useOAuthLogin(): OAuthLoginModel {
 
 	// 授权成功后归位，避免下次打开弹窗仍停在上一次的等待态。
 	useEffect(() => {
-		return window.astravia.auth.onOAuthCallback(() => {
+		return window.astravia?.auth?.onOAuthCallback?.(() => {
 			setPhase("idle");
 			setError("");
 		});
@@ -39,7 +39,7 @@ export function useOAuthLogin(): OAuthLoginModel {
 	// 授权未完成：state 校验未通过，或授权页因账号需先改密而拒绝。
 	// 必须把等待态收掉并说明原因，否则用户会一直干等。
 	useEffect(() => {
-		return window.astravia.auth.onOAuthRejected((info) => {
+		return window.astravia?.auth?.onOAuthRejected?.((info) => {
 			setPhase("idle");
 			setError(info.reason === "must_change_password" ? t("login.mustChangePassword") : t("login.rejected"));
 		});

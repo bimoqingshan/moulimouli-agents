@@ -19,7 +19,9 @@ describe("oauth loopback callback", () => {
 		expect(response.headers.get("cache-control")).toBe("no-store");
 		expect(response.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
 		expect(response.headers.get("x-content-type-options")).toBe("nosniff");
-		await response.text();
+		const body = await response.text();
+		expect(body).toContain("<title>MouliMouli</title>");
+		expect(body).not.toContain("Astravia");
 
 		expect(received).toEqual(["astravia://oauth/callback?state=s1&code=c1"]);
 	});
@@ -94,7 +96,9 @@ describe("oauth loopback callback", () => {
 		const response = await fetch(`${callbackUrl}?state=s1&code=c1`, { method: "POST" });
 		expect(response.status).toBe(405);
 		expect(response.headers.get("allow")).toBe("GET");
-		await response.text();
+		const body = await response.text();
+		expect(body).toContain("<title>MouliMouli</title>");
+		expect(body).not.toContain("Astravia");
 
 		expect(received).toEqual([]);
 	});

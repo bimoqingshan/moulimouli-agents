@@ -25,6 +25,7 @@ interface RemoteModelEntry {
 
 interface RemoteProviderEntry {
 	displayName?: string;
+	name?: string;
 	api?: string;
 	baseUrl?: string;
 	icon?: string;
@@ -58,8 +59,11 @@ function readRemoteProviders(): PluginOfficialProviderSummary[] {
 		return [
 			{
 				id,
-				// 与宿主选择器同一套兜底：远程目录没给显示名时，astravia-go 有专名，其余回落 provider id。
-				displayName: entry.displayName ?? (id === "astravia-go" ? "Astravia Go" : id),
+				// 与宿主选择器同一套兜底：displayName → name → moulimouli-go/astravia-go 专名 → provider id。
+				displayName:
+					entry.displayName ??
+					(typeof entry.name === "string" && entry.name.trim() !== "" ? entry.name : undefined) ??
+					(id === "astravia-go" || id === "moulimouli-go" ? "MouliMouli Go" : id),
 				...(entry.baseUrl ? { baseUrl: entry.baseUrl } : {}),
 				...(entry.api ? { api: entry.api } : {}),
 				...(entry.icon ? { icon: entry.icon } : {}),

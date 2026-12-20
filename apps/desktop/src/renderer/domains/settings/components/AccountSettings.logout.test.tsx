@@ -9,10 +9,10 @@
  * `cloudLogoutAtom` 的副作用（清 token / 调服务端登出）由 `auth-atoms.test.ts` 覆盖，
  * 这里只验证接线，不重复测它。
  */
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { Provider, createStore } from "jotai";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { authSignedInAtom, authUserAtom } from "@shared/store/auth-atoms";
+import { authSignedInAtom, authUserAtom, loginPopoverOpenAtom } from "@shared/store/auth-atoms";
 
 vi.mock("react-i18next", () => ({
 	useTranslation: () => ({ t: (key: string) => key, i18n: { exists: () => true } }),
@@ -77,7 +77,7 @@ describe("设置 → 账户", () => {
 
 	afterEach(cleanup);
 
-	it("已登录的账户页不再重复放登出入口", () => {
+	it("已登录的账户页提供切换账户与带确认弹窗的退出登录按钮", () => {
 		const store = createStore();
 		store.set(authSignedInAtom, true);
 		store.set(authUserAtom, { id: 1, username: "zhangsan", nickname: "张三", avatar: "" });
@@ -88,8 +88,30 @@ describe("设置 → 账户", () => {
 		);
 
 		expect(screen.getByText("张三")).toBeTruthy();
-		expect(screen.queryByText("logoutAction")).toBeNull();
-		expect(screen.queryByText("logoutHint")).toBeNull();
+		expect(screen.getByText("switchAccountAction")).toBeTruthy();
+		expect(screen.getByText("logoutAction")).toBeTruthy();
+
+		fireEvent.click(screen.getByRole("button", { name: "logoutAction" }));
+		expect(screen.getByText("logoutConfirmTitle")).toBeTruthy();
+		expect(window.astravia.auth.logout).not.toHaveBeenCalled();
+
+		fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "logoutAction" }));
+		expect(window.astravia.auth.logout).toHaveBeenCalledTimes(1);
+	});
+
+	it("点击切换账户会退出当前账号并打开登录弹窗", () => {
+		const store = createStore();
+		store.set(authSignedInAtom, true);
+		store.set(authUserAtom, { id: 1, username: "zhangsan", nickname: "张三", avatar: "" });
+		render(
+			<Provider store={store}>
+				<AccountSettings />
+			</Provider>,
+		);
+
+		fireEvent.click(screen.getByRole("button", { name: "switchAccountAction" }));
+		expect(window.astravia.auth.logout).toHaveBeenCalledTimes(1);
+		expect(store.get(loginPopoverOpenAtom)).toBe(true);
 	});
 
 	it("未登录时只给登录入口", () => {
@@ -102,5 +124,6 @@ describe("设置 → 账户", () => {
 		expect(screen.getByText("pleaseLogin")).toBeTruthy();
 		expect(screen.getByText("loginAction")).toBeTruthy();
 		expect(screen.queryByText("logoutAction")).toBeNull();
+		expect(screen.queryByText("switchAccountAction")).toBeNull();
 	});
 });

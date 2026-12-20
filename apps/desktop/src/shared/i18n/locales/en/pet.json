@@ -1,6 +1,6 @@
 {
 	"settings": {
-		"pageTitle": "MouliMouli MaoMao",
+		"pageTitle": "Mouli",
 		"showPet": "Show Pet",
 		"showPetDesc": "When off, the pet window is hidden and stays hidden on next launch.",
 		"alwaysOnTop": "Always on Top",
@@ -23,11 +23,11 @@
 			}
 		},
 		"size": "Size",
-		"sizeDesc": "Change how big MaoMao appears on your desktop. You can also scroll over MaoMao to fine-tune.",
+		"sizeDesc": "Change how big Mouli appears on your desktop. You can also scroll over Mouli to fine-tune.",
 		"autoMode": "Switch actions automatically",
-		"autoModeDesc": "MaoMao picks actions based on the time and your sessions. Turn off to keep the action you chose.",
+		"autoModeDesc": "Mouli picks actions based on the time and your sessions. Turn off to keep the action you chose.",
 		"actions": {
-			"sectionDescription": "Hover an action to preview it, then click Play to have MaoMao perform it on your desktop.",
+			"sectionDescription": "Hover an action to preview it, then click Play to have Mouli perform it on your desktop.",
 			"play": "Play",
 			"played": "Playing",
 			"previewHint": "Hover an action to preview",

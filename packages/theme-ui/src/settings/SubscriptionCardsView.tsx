@@ -1,5 +1,7 @@
 import { cn } from "@astravia-org/ui";
-import type { JSX, ReactNode } from "react";
+import { useId, useState, type JSX, type ReactNode } from "react";
+
+export const DEFAULT_VISIBLE_MODELS = 5;
 
 export type ModelCost = { cacheRead: number; cacheWrite: number; input: number; output: number };
 export type RemoteModel = {
@@ -33,6 +35,9 @@ export interface SubscriptionCardsViewModel {
 	expiry: string | null;
 	goProvider: RemoteProvider | undefined;
 	labels: {
+		availableModels: string;
+		collapseModels: string;
+		expandModels: (count: number) => string;
 		expiryDate: (date: string) => string;
 		freeModel: string;
 		modelMultiplier: (value: string) => string;
@@ -112,7 +117,7 @@ function ModelRow({
 	const showMultiplier = !!mul && (mul.input > 0 || mul.output > 0);
 	const isFree = !!mul && mul.input === 0 && mul.output === 0;
 	return (
-		<div className="flex items-center gap-3 py-1.5">
+		<div className="flex items-center gap-3 py-2">
 			<span className="min-w-0 flex-1 truncate text-[12px] font-medium text-foreground">
 				{model.name || model.id}
 			</span>
@@ -141,15 +146,64 @@ function ModelRow({
 }
 
 function ModelsList({ model }: { model: SubscriptionCardsViewModel }): JSX.Element | null {
+	const [expanded, setExpanded] = useState(false);
+	const headingId = useId();
+	const listId = useId();
 	const models = model.goProvider?.models ?? [];
 	if (models.length === 0) return null;
 
+	const collapsible = models.length > DEFAULT_VISIBLE_MODELS;
+	const isExpanded = collapsible && expanded;
+	const visibleModels = isExpanded ? models : models.slice(0, DEFAULT_VISIBLE_MODELS);
+	const hiddenCount = models.length - visibleModels.length;
+
 	return (
-		<div className="divide-y divide-border/40">
-			{models.map((remoteModel) => (
-				<ModelRow key={remoteModel.id} model={remoteModel} labels={model.labels} />
-			))}
-		</div>
+		<section
+			aria-labelledby={headingId}
+			className="overflow-hidden rounded-xl border border-border/50 bg-card/40"
+		>
+			<div className="flex items-center justify-between gap-2 border-b border-border/40 px-4 py-2.5">
+				<div className="flex min-w-0 items-center gap-2">
+					<h3 id={headingId} className="truncate text-[13px] font-semibold text-foreground">
+						{model.labels.availableModels}
+					</h3>
+					<span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium tabular-nums text-muted-foreground">
+						{models.length}
+					</span>
+				</div>
+			</div>
+			<div
+				id={listId}
+				className={cn(
+					"divide-y divide-border/40 px-4",
+					isExpanded && "max-h-[min(24rem,50vh)] overflow-y-auto overscroll-contain",
+				)}
+			>
+				{visibleModels.map((remoteModel) => (
+					<ModelRow key={remoteModel.id} model={remoteModel} labels={model.labels} />
+				))}
+			</div>
+			{collapsible && (
+				<button
+					type="button"
+					aria-expanded={isExpanded}
+					aria-controls={listId}
+					onClick={() => setExpanded((prev) => !prev)}
+					className="flex w-full items-center justify-center gap-1.5 border-t border-border/40 px-4 py-2 text-[12px] font-medium text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground"
+				>
+					<span>
+						{isExpanded ? model.labels.collapseModels : model.labels.expandModels(hiddenCount)}
+					</span>
+					<span
+						aria-hidden="true"
+						className={cn(
+							"icon-[solar--alt-arrow-down-linear] h-3.5 w-3.5 shrink-0 transition-transform duration-200",
+							isExpanded && "rotate-180",
+						)}
+					/>
+				</button>
+			)}
+		</section>
 	);
 }
 

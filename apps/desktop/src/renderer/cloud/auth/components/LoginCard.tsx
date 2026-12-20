@@ -2,6 +2,7 @@ import { Button } from "@shared/components/ui/button";
 import { loginPopoverOpenAtom, loginPopoverStartAtom } from "@shared/store/auth-atoms";
 import { APP_ICON_DEFAULT_DATA_URL } from "@domains/settings/app-icon-previews";
 import { LoginHeroMedia } from "@cloud/auth/components/LoginHeroMedia";
+import { useOAuthLogin } from "@cloud/auth/hooks/useOAuthLogin";
 import { useAtom } from "jotai";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -89,6 +90,7 @@ export function LoginCard(): JSX.Element | null {
 	const [open, setOpen] = useAtom(loginPopoverOpenAtom);
 	const [startView, setStartView] = useAtom(loginPopoverStartAtom);
 	const { t } = useTranslation("common");
+	const oauth = useOAuthLogin();
 	const [view, setView] = useState<View>("signin");
 	const [channel, setChannel] = useState<Channel>("account");
 	const [account, setAccount] = useState("");
@@ -1139,15 +1141,15 @@ export function LoginCard(): JSX.Element | null {
 
 						{/* 预留一行高度：错误出现/消失不推动下面的按钮。 */}
 						<div className="min-h-[18px] text-[12.5px] leading-[18px]" aria-live="polite">
-							{error !== "" ? (
+							{error !== "" || (effectiveView === "signin" && oauth.error !== "") ? (
 								<p role="alert" className="m-0 flex items-start gap-1.5 text-destructive">
 									<span className="icon-[solar--danger-circle-linear] mt-[3px] size-3.5 shrink-0" />
-									{error}
+									{error !== "" ? error : oauth.error}
 								</p>
-							) : notice !== "" ? (
+							) : notice !== "" || (effectiveView === "signin" && oauth.phase === "waiting") ? (
 								<p className="m-0 flex items-start gap-1.5 text-muted-foreground">
 									<span className="icon-[solar--info-circle-linear] mt-[3px] size-3.5 shrink-0" />
-									{notice}
+									{notice !== "" ? notice : t("login.waitingHint")}
 								</p>
 							) : null}
 						</div>
@@ -1160,6 +1162,26 @@ export function LoginCard(): JSX.Element | null {
 						>
 							{action}
 						</Button>
+
+						{effectiveView === "signin" ? (
+							<Button
+								type="button"
+								variant="outline"
+								data-login-oauth
+								disabled={busy}
+								className="h-10 w-full gap-2 text-[13.5px] font-medium"
+								onClick={oauth.phase === "waiting" ? oauth.reopen : oauth.start}
+							>
+								<span
+									className={
+										oauth.phase === "waiting"
+											? "icon-[solar--square-top-down-linear] size-4"
+											: "icon-[solar--login-2-linear] size-4"
+									}
+								/>
+								{oauth.phase === "waiting" ? t("login.reopen") : t("login.oauthButton")}
+							</Button>
+						) : null}
 
 						{/*
 							底部只留一行：左边协议、右边切换动作。

@@ -96,16 +96,36 @@ function stubInternalModels(): { list: ReturnType<typeof vi.fn>; validateModelKe
 }
 
 describe("official.models 合并远程目录", () => {
-	it("列出登录后下发的远程 provider（Astravia Go），并标记 remote", async () => {
+	it("列出登录后下发的远程 provider（兼容 astravia-go），并标记 remote", async () => {
 		stubInternalModels();
 		await setRemoteProviders({ "astravia-go": { models: [{ id: "opus-5", name: "Opus 5" }] } });
 
 		const result = await createOfficialModelsApi(() => undefined, "s").list();
 		const go = result.providers.find((provider) => provider.id === "astravia-go");
-		expect(go).toMatchObject({ displayName: "Astravia Go", remote: true, modelCount: 1 });
+		expect(go).toMatchObject({ displayName: "MouliMouli Go", remote: true, modelCount: 1 });
 		expect(go?.models[0]).toMatchObject({ id: "opus-5", name: "Opus 5" });
 		// 本地 provider 原样保留
 		expect(result.providers.find((provider) => provider.id === "openai")?.models).toHaveLength(1);
+	});
+
+	it("自定义远程 provider id 会优先读取 displayName 或 name 作为显示名", async () => {
+		stubInternalModels();
+		await setRemoteProviders({
+			"moulimouli-cloud": { name: "MouliMouli Cloud", models: [{ id: "claude-sonnet-4-6" }] },
+			"newapi-proxy": { displayName: "New API Gateway", models: [{ id: "gpt-5" }] },
+		});
+
+		const result = await createOfficialModelsApi(() => undefined, "s").list();
+		expect(result.providers.find((provider) => provider.id === "moulimouli-cloud")).toMatchObject({
+			displayName: "MouliMouli Cloud",
+			remote: true,
+			modelCount: 1,
+		});
+		expect(result.providers.find((provider) => provider.id === "newapi-proxy")).toMatchObject({
+			displayName: "New API Gateway",
+			remote: true,
+			modelCount: 1,
+		});
 	});
 
 	it("provider 同名时本地优先，远程只补本地没有的模型", async () => {

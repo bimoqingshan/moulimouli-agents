@@ -38,6 +38,11 @@ interface AuthStub {
 	changePassword: ReturnType<typeof vi.fn>;
 	forgetRefreshToken: ReturnType<typeof vi.fn>;
 	logout: ReturnType<typeof vi.fn>;
+	startOAuth: ReturnType<typeof vi.fn>;
+	reopenOAuth: ReturnType<typeof vi.fn>;
+	onOAuthCallback: ReturnType<typeof vi.fn>;
+	onOAuthRejected: ReturnType<typeof vi.fn>;
+	emitOAuthRejected: (info: { reason: string }) => void;
 }
 
 interface MountedCard extends AuthStub {
@@ -54,6 +59,7 @@ function mountCard(
 		seedStorage?: Record<string, string>;
 	} = {},
 ): MountedCard {
+	let rejectedHandler: ((info: { reason: string }) => void) | null = null;
 	const auth: AuthStub = {
 		passwordLogin: vi.fn(async () => ({ ok: true as const })),
 		passwordRegister: vi.fn(async () => ({ ok: true as const })),
@@ -78,6 +84,18 @@ function mountCard(
 		changePassword: vi.fn(async () => ({ ok: true as const })),
 		forgetRefreshToken: vi.fn(async () => undefined),
 		logout: vi.fn(async () => undefined),
+		startOAuth: vi.fn(async () => undefined),
+		reopenOAuth: vi.fn(async () => undefined),
+		onOAuthCallback: vi.fn(() => () => undefined),
+		onOAuthRejected: vi.fn((cb: (info: { reason: string }) => void) => {
+			rejectedHandler = cb;
+			return () => {
+				if (rejectedHandler === cb) rejectedHandler = null;
+			};
+		}),
+		emitOAuthRejected: (info: { reason: string }) => {
+			rejectedHandler?.(info);
+		},
 	};
 	vi.stubGlobal("astravia", {
 		auth,
@@ -890,5 +908,45 @@ describe("登录卡片版式", () => {
 		await waitFor(() => expect(screen.getByText("login.resetTitle")).toBeTruthy());
 		expect((document.querySelector("[data-login-reset-code]") as HTMLInputElement).value).toBe("");
 		expect(document.querySelector("[data-login-reset-channel]")).toBeNull();
+	});
+
+	it("登录态点击浏览器登录按钮发起 OAuth 并在等待态支持重开", async () => {
+		const auth = mountCard();
+		await waitFor(() => expect(document.querySelector("[data-login-oauth]")).not.toBeNull());
+
+		const oauthBtn = document.querySelector("[data-login-oauth]") as HTMLButtonElement;
+		expect(oauthBtn.textContent).toContain("login.oauthButton");
+
+		fireEvent.click(oauthBtn);
+		expect(auth.startOAuth).toHaveBeenCalledTimes(1);
+		await waitFor(() => expect(oauthBtn.textContent).toContain("login.reopen"));
+		expect(screen.getByText("login.waitingHint")).toBeTruthy();
+
+		fireEvent.click(oauthBtn);
+		expect(auth.reopenOAuth).toHaveBeenCalledTimes(1);
+	});
+
+	it("OAuth 授权被拒绝时退出等待态并显示错误提示", async () => {
+		const auth = mountCard();
+		await waitFor(() => expect(document.querySelector("[data-login-oauth]")).not.toBeNull());
+
+		const oauthBtn = document.querySelector("[data-login-oauth]") as HTMLButtonElement;
+		fireEvent.click(oauthBtn);
+		await waitFor(() => expect(oauthBtn.textContent).toContain("login.reopen"));
+
+		act(() => {
+			auth.emitOAuthRejected({ reason: "state_mismatch" });
+		});
+
+		await waitFor(() => expect(oauthBtn.textContent).toContain("login.oauthButton"));
+		expect(screen.getByRole("alert").textContent).toContain("login.rejected");
+	});
+
+	it("注册视图下不显示浏览器 OAuth 登录按钮", async () => {
+		mountCard();
+		await waitFor(() => expect(document.querySelector("[data-login-oauth]")).not.toBeNull());
+
+		fireEvent.click(document.querySelector("[data-login-to-register]") as HTMLButtonElement);
+		await waitFor(() => expect(document.querySelector("[data-login-oauth]")).toBeNull());
 	});
 });

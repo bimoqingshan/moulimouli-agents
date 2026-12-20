@@ -107,6 +107,73 @@ describe("remote model runtime", () => {
 		expect(fetch).toHaveBeenCalledTimes(2);
 		expect(runtime.getAll()).toEqual([]);
 	});
+
+	test("accepts the moulimouli-api /api/v1/providers/models.json payload including curated fields", async () => {
+		const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(
+			jsonResponse({
+				code: 0,
+				message: "ok",
+				data: {
+					providers: {
+						"moulimouli-cloud": {
+							displayName: "MouliMouli Pro Cloud",
+							icon: "https://portal.example.com/icon.png",
+							api: "openai-completions",
+							baseUrl: "https://portal.example.com/llm/v1",
+							headers: {},
+							models: [
+								{
+									id: "gpt-4o-mini",
+									modelId: "gpt-4o-mini",
+									name: "GPT-4o Mini Curated",
+									api: "openai-completions",
+									reasoning: false,
+									input: ["text", "image"],
+									cost: { input: 0.15, output: 0.6, cacheRead: 0, cacheWrite: 0 },
+									contextWindow: 128000,
+									maxTokens: 16384,
+								},
+								{
+									id: "secret-reasoning",
+									modelId: "secret-reasoning",
+									name: "Secret Reasoning",
+									api: "openai-responses",
+									reasoning: true,
+									reasoningLevels: ["low", "high"],
+									defaultReasoningLevel: "high",
+									input: ["text"],
+									cost: { input: 3, output: 15, cacheRead: 0, cacheWrite: 0 },
+									contextWindow: 200000,
+								},
+							],
+						},
+					},
+				},
+			}),
+		);
+		const runtime = configuredRuntime(fetch, "desktop-jwt");
+
+		await runtime.loadRemoteModels();
+
+		const mini = runtime.find("moulimouli-cloud", "gpt-4o-mini");
+		expect(mini).toMatchObject({
+			modelId: "gpt-4o-mini",
+			name: "GPT-4o Mini Curated",
+			api: "openai-completions",
+			baseUrl: "https://portal.example.com/llm/v1",
+			input: ["text", "image"],
+			contextWindow: 128000,
+			maxTokens: 16384,
+		});
+		const reasoning = runtime.find("moulimouli-cloud", "secret-reasoning");
+		expect(reasoning).toMatchObject({
+			api: "openai-responses",
+			reasoning: true,
+			reasoningLevels: ["low", "high"],
+			defaultReasoningLevel: "high",
+			contextWindow: 200000,
+		});
+	});
 });
 
 function createRuntime(fetch: typeof globalThis.fetch) {

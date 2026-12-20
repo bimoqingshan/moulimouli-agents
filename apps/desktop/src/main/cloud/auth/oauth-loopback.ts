@@ -26,8 +26,8 @@ const log = getAppLogger("auth");
 const CALLBACK_PATH = "/oauth/callback";
 
 /** dev-only 页面，仅在开发者本机浏览器一闪而过，不进 i18n。 */
-const RESPONSE_HTML = `<!doctype html><meta charset="utf-8"><title>Astravia</title><body style="font:16px system-ui;padding:48px">Callback received. You can close this window.</body>`;
-const REJECTED_HTML = `<!doctype html><meta charset="utf-8"><title>Astravia</title><body style="font:16px system-ui;padding:48px">Callback rejected.</body>`;
+const RESPONSE_HTML = `<!doctype html><meta charset="utf-8"><title>MouliMouli</title><body style="font:16px system-ui;padding:48px">Callback received. You can close this window.</body>`;
+const REJECTED_HTML = `<!doctype html><meta charset="utf-8"><title>MouliMouli</title><body style="font:16px system-ui;padding:48px">Callback rejected.</body>`;
 
 const RESPONSE_HEADERS: Record<string, string> = {
 	"content-type": "text/html; charset=utf-8",

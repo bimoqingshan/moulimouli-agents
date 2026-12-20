@@ -140,7 +140,7 @@ export const SETTINGS_TABS: readonly SettingsTabRegistration[] = [
 	},
 	{
 		key: "pet",
-		label: "MaoMao",
+		label: "Mouli",
 		labelKey: "tabPet",
 		icon: "icon-[mdi--paw-outline]",
 		iconBackgroundClass: "bg-settings-icon-6",

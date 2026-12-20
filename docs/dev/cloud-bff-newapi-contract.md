@@ -2,7 +2,7 @@
 
 > 本文档面向**独立部署的多产品商业化 BFF 服务**，严格以当前仓库（`0.6.53`）桌面端与 `packages/coding-agent` 源码为事实源，定义客户端云服务 `/api/v1/*` 协议、SSE 事件流、远程模型下发、New API 网关适配方式与托管应用市场契约。
 >
-> **不在本仓库放置后端代码**：BFF 可作为独立仓库维护，同时服务 MouliMouli Desktop 及其他产品客户端；New API 作为上游模型聚合与计量内核，原则上保持无侵入或极薄改动。
+> **已收敛为双仓一体化架构**：本契约已直接落地在 `/Users/apple/Desktop/moulimouli-api` 的隔离 `client_v1_*` 垂直切片中（同进程零跳直连原生账号、支付、订阅、兑换码与 Relay 引擎）；早期独立 BFF 原型 `/Users/apple/Desktop/moulimouli-cloud` 仅作参考归档。双仓全景关系、端口与一键联调顺序见 [`moulimouli-workspace-map.md`](./moulimouli-workspace-map.md)。
 
 ## 1. 架构总览与多产品复用
 
@@ -243,6 +243,8 @@ ASTRAVIA_SITE_URL=http://127.0.0.1:3000
   "data": {
     "providers": {
       "moulimouli-cloud": {
+        "displayName": "MouliMouli Cloud",
+        "icon": "https://cdn.example.com/moulimouli-cloud.png",
         "api": "openai-completions",
         "baseUrl": "https://api.example.com/llm/v1",
         "headers": {},
@@ -301,6 +303,10 @@ MouliMouli / Astravia 不只调用传统 Chat Completions，对接 New API 时�
 | `google-generative-ai` | Gemini 协议路径 | 图片输入、Function Calling、流式结束语义 |
 
 > 若某些模型在 New API 上暂不支持 `openai-responses` 或 `anthropic-messages`，可在 `/providers/models.json` 中显式下发为 `openai-completions` 并实测 tool call 与推理字段。
+>
+> **自定义 Provider Key 支持**：客户端模型选择器（`useModelOptions.ts`）、插件模型目录（`plugin-official-models.ts`）和订阅卡片（`selectPrimaryCloudProvider`）已解除对 `astravia-go` 的硬编码耦合：
+> - 订阅卡片按 `moulimouli-cloud` → `moulimouli-go` → `astravia-go`（优先有模型的条目）→ 首个含模型的远程条目 的顺序自动选择主服务商；
+> - 模型选择器与插件目录按 `displayName` → `name` → `moulimouli-go`/`astravia-go` 专名（`MouliMouli Go`）→ provider key 的顺序展示名称。
 
 ---
 
@@ -391,3 +397,56 @@ MouliMouli / Astravia 不只调用传统 Chat Completions，对接 New API 时�
 - **阶段 2（独立 BFF + New API 联调）**：在独立仓库实现 MVP 接口（`/info`、`/auth/*`、`/users/me`、`/subscription/me`、`/redeem`、`/usage/me/series`、`/providers/models.json`、`/llm/v1/*`、`/events/stream`），桌面端配置 `ASTRAVIA_CLOUD_ENABLED=true` 跑通登录 → 模型调用 → 扣费 → 额度刷新全链路。
 - **阶段 3（托管应用市场与 UI 深度定制）**：接入 `/abilities/*` 云市场（或静态源），基于 `packages/themes` 与 `packages/theme-ui` 做 MouliMouli 专属视觉改版（登录页、欢迎向导、侧边栏、账户与订阅中心）。
 - **阶段 4（品牌彻底隔离与三端签名发版）**：切换独立 `appId`、可执行文件名、自定义 URL Scheme（`moulimouli://`）、配置目录（`~/.moulimouli`）、macOS 公证签名与 Windows 代码签名、自建 R2/OSS 自动更新源。
+
+---
+
+## 6. 独立 BFF 一键契约验收
+
+仓库提供零依赖验收脚本 [`scripts/verify-bff-contract.mjs`](../../scripts/verify-bff-contract.mjs)，用于独立 BFF 仓库开发完成后一键验证与 MouliMouli Desktop 的协议兼容性：
+
+```bash
+# 完整验收（账密登录 -> 刷新轮转 -> 用户/订阅/用量/模型目录/应用市场/SSE -> 可选通知公告）
+bun scripts/verify-bff-contract.mjs \
+  --server https://api.example.com/api/v1 \
+  --username alice --password secret
+
+# 使用已有 JWT（跳过登录与 refresh）
+bun scripts/verify-bff-contract.mjs \
+  --server http://127.0.0.1:8080/api/v1 \
+  --token <jwt> --no-refresh
+
+# 可选：验收兑换码与真实 LLM 流式网关换 Key（会产生少量模型调用费用，默认跳过）
+bun scripts/verify-bff-contract.mjs \
+  --server https://api.example.com/api/v1 \
+  --username alice --password secret \
+  --redeem-code MOULI-XXXX-XXXX \
+  --probe-llm moulimouli-cloud/gpt-5
+
+# 机器可读 JSON 输出 / 自定义超时
+bun scripts/verify-bff-contract.mjs \
+  --server https://api.example.com/api/v1 \
+  --token <jwt> --timeout-ms 10000 --json
+```
+
+退出码约定：
+- `0`：全部 `required` 验收项通过（`optional` 项失败仅记 `warn`，不阻断）。
+- `1`：至少一项 `required` 验收项失败或参数不合法。
+- 所有输出均自动脱敏，不打印明文密码或完整令牌。
+
+---
+
+## 7. 一体化实现新增端点速查（`moulimouli-api` `client_v1_*`）
+
+| 端点 | 鉴权 | 用途 |
+| --- | --- | --- |
+| `POST /api/v1/auth/deep-link/authorize` | Web 门户会话 (`middleware.UserAuth`) | 校验 `client_redirect` 白名单与 `S256` 挑战，签发单次 60s 授权码并保留原 `state` |
+| `POST /api/v1/auth/token` | 公开（限流） | 原子消费单次授权码并校验 `code_verifier`，签发桌面端 JWT 与 `refresh_token` |
+| `POST /api/v1/auth/web-handoff` | 桌面端 JWT | 签发单次 120s 免登凭证，返回 `/auth/handoff?token=...&next=/wallet` |
+| `POST /api/v1/auth/web-handoff/consume` | 公开（限流） | 消费免登凭证并下发门户 Refresh Cookie + `new_api_has_session=1` + `AuthBundle` |
+| `GET /api/v1/products` | 公开 | 返回产品矩阵（驱动顶部下拉菜单与 `/products`）与桌面端四平台下载配置 |
+| `GET/PUT /api/v1/admin/client-config/models` | 管理员 | 管理 `moulimouli-cloud` 模型目录覆盖、分组可见性、订阅门槛与自动同步开关 |
+| `GET /api/v1/admin/client-config/models/preview` | 管理员 | 预览 `/api/v1/providers/models.json` 最终下发内容 |
+| `GET /api/v1/admin/client-config/pricing-candidates` | 管理员 | 拉取在线定价候选模型供一键导入 |
+| `GET/PUT /api/v1/admin/client-config/products` | 管理员 | 管理产品下拉菜单条目与 `/products/desktop` 下载信息 |
+| `GET/POST/DELETE /api/v1/admin/abilities` | 管理员 | 托管能力市场完整增删改查、草稿状态与安装包上传 |
+| `GET/POST /api/v1/admin/announcements` | 管理员 | 实时公告发布与关闭（通过 SSE 广播给在线桌面端） |

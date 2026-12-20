@@ -97,11 +97,11 @@ export function AboutSettings(): JSX.Element {
 			// 固定用出厂图标的同一张图（monogram-m），尺寸与设置页/侧栏一致（80px squircle）。
 			// 上游这里是「当前选中的应用图标」；本仓按需求固定，换回动态只改这一处 key。
 			appIcon={
-				<span role="img" aria-label="Astravia" className="flex shrink-0">
+				<span role="img" aria-label="MouliMouli" className="flex shrink-0">
 					<SquircleIcon src={appIconPreview} className="size-20" />
 				</span>
 			}
-			appName="Astravia"
+			appName="MouliMouli"
 			versionText={updates.currentVersion ? t("aboutVersion", { version: updates.currentVersion }) : ""}
 			labels={{
 				version: t(SETTINGS_SECTION["about-version"].titleKey),

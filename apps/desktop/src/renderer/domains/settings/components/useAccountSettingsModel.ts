@@ -21,10 +21,10 @@ export interface AccountSettingsModel {
 		register: () => void;
 		/**
 		 * 退出登录：清本地凭据并向服务端注销 refresh token（见 cloudLogoutAtom）。
-		 *
-		 * 入口在页头顶栏的按钮组里（与搜索按钮同款），账户页底部不再重复放一个。
 		 */
 		logout: () => void;
+		/** 切换账户：退出当前登录态并直接打开登录弹窗。 */
+		switchAccount: () => void;
 	};
 	badge?: {
 		color: string;
@@ -41,11 +41,13 @@ export interface AccountSettingsModel {
 		/** 未登录卡片里的一句话：说明登录能带来什么，而不是只说「请先登录」。 */
 		loginHint: string;
 		logout: string;
+		logoutConfirmTitle: string;
 		/** 登出按钮旁边的一句解释：退出后会发生什么。 */
 		logoutHint: string;
 		pleaseLogin: string;
 		save: string;
 		saving: string;
+		switchAccount: string;
 	};
 	user?: {
 		avatar?: string | null;
@@ -85,7 +87,7 @@ export function useAccountSettingsModel(): AccountSettingsModel {
 			? {
 					color: subscription.badge_color || "var(--primary)",
 					text: subscription.badge_text,
-					title: subscription.tier_name || "Astravia Go",
+					title: subscription.tier_name || "MouliMouli Go",
 				}
 			: undefined;
 
@@ -98,10 +100,12 @@ export function useAccountSettingsModel(): AccountSettingsModel {
 			register: t("registerAction"),
 			loginHint: t("loginHint"),
 			logout: t("logoutAction"),
+			logoutConfirmTitle: t("logoutConfirmTitle"),
 			logoutHint: t("logoutHint"),
 			pleaseLogin: t("pleaseLogin"),
 			save: t("save"),
 			saving: t("saving"),
+			switchAccount: t("switchAccountAction"),
 		}),
 		[t],
 	);
@@ -120,6 +124,12 @@ export function useAccountSettingsModel(): AccountSettingsModel {
 			logout: () => {
 				recordSettingsUsage({ tab: "account", action: "changed", target: "logout" });
 				logout();
+			},
+			switchAccount: () => {
+				recordSettingsUsage({ tab: "account", action: "changed", target: "switch-account" });
+				void logout();
+				setLoginStartView("signin");
+				setLoginOpen(true);
 			},
 		},
 		badge,

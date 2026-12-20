@@ -10,6 +10,22 @@ Astravia 是一套 AI Agent 产品栈。**本仓库是客户端侧的开源仓�
 
 服务端（业务 API、管理控制台、官网）在独立的私有仓库 `astravia-serv`，不在此处。涉及计费、配额、订阅、权益的决策文档（ADR-0016/0017/0019/0038/0039/0051/0052/0056）同样只存在于那边——本仓库的 `docs/adr/` 会有对应的编号空洞，这是刻意的，见 `docs/adr/README.md`。
 
+## MouliMouli 二开与品牌规约（强制）
+
+本仓库当前基于 OpenAstravia `0.6.53` 进行 **MouliMouli** 商业化二开（分支 `moulimouli/dev`），所有后续会话必须遵守以下红线：
+
+- **双仓一体化架构**：本仓是客户端栈；统一商业后端、Web 门户与模型网关在 `/Users/apple/Desktop/moulimouli-api`（通过隔离的 `client_v1_*` 垂直切片提供 `/api/v1/*` 与 `/llm/v1/*`）。早期原型 `/Users/apple/Desktop/moulimouli-cloud` 仅作归档参考，不再作为运行依赖。
+- **用户可见层品牌红线（严禁新写 `Astravia` 或 `MaoMao`）**：
+  - 应用名：`MouliMouli` / `MouliMouli Desktop`
+  - 云服务商展示名：`MouliMouli Cloud` / `MouliMouli Go`（provider key：`moulimouli-cloud`）
+  - macOS 前台窗口辅助程序：`MouliMouli Computer Use`（`MouliMouli Computer Use.app`）
+  - 内置桌面宠物角色名：`Mouli`
+  - 所有新增或修改的用户可见文案（i18n 译文、弹窗、菜单、提示、标题、aria 属性）一律使用上述 MouliMouli 品牌名。
+- **上游低冲突保留边界（严禁随意重命名）**：
+  - 保留 `appId=com.astravia.desktop`、`executableName=Astravia`、`astravia://` URL Scheme（含 `astravia://oauth/callback`）、`~/.astravia` 配置目录、`ASTRAVIA_*` 环境变量前缀、`@astravia/*` workspace 包名与既有 i18n JSON 键名（只改译文值，不改键名）。
+  - `apps/desktop/scripts/build-appshot-helper.js` 的 `APP_NAME` 已改为 `MouliMouli Computer Use`，但保留原 `BUNDLE_ID` 以兼容内部契约。
+- 详细双仓地图、接口契约与本地启动排障见 [`docs/dev/moulimouli-workspace-map.md`](docs/dev/moulimouli-workspace-map.md) 与 [`docs/dev/cloud-bff-newapi-contract.md`](docs/dev/cloud-bff-newapi-contract.md)。
+
 顶层目录按「是否被别的包依赖」划分，新增目录必须遵守：
 
 - `apps/`：可交付的应用，依赖图的叶子节点，不被任何包 import。`desktop`、`cli-host`、`docs-site`、`mobile/client-apple`（Swift/SwiftUI，iOS）、`mobile/client-android`（Kotlin Multiplatform，仅 Android）、`im-gateway`（Go）与 `ssh-helper`（Go，远程项目的远端 helper，见 ADR-0124）。
@@ -76,6 +92,7 @@ Desktop 主进程部分目录还有更细规则；修改对应目录时必须继
 | 任务 | 首先阅读 |
 | --- | --- |
 | 选择质量门禁与测试范围 | [`docs/dev/quality-gates.md`](docs/dev/quality-gates.md) |
+| MouliMouli 双仓一体化架构、品牌规约与本地联调 | [`docs/dev/moulimouli-workspace-map.md`](docs/dev/moulimouli-workspace-map.md) |
 | 贡献者 PR 的约定检查、自动合并与 dev→main 推进 | [`docs/dev/pr-automation.md`](docs/dev/pr-automation.md) |
 | 设计、编写或审查测试 | [`.agents/skills/astravia-testing/SKILL.md`](.agents/skills/astravia-testing/SKILL.md) |
 | Desktop 启动、调试与 UI 验证（仅在用户明确要求时） | [`docs/dev/README.md`](docs/dev/README.md) |
