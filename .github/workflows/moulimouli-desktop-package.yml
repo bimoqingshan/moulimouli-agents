@@ -1,0 +1,451 @@
+name: MouliMouli Desktop Package
+
+on:
+  workflow_dispatch:
+    inputs:
+      targets:
+        description: "Platforms to build: missing (macOS Intel + Windows x64 + Linux x64), all (4 platforms), or a single platform."
+        type: choice
+        options:
+          - missing
+          - all
+          - macos-arm64
+          - macos-x64
+          - windows-x64
+          - linux-x64
+        default: missing
+      server_url:
+        description: "MouliMouli API endpoint (ASTRAVIA_SERVER_URL)."
+        type: string
+        default: "https://api.moulimouli.com/api/v1"
+      site_url:
+        description: "MouliMouli site URL (ASTRAVIA_SITE_URL)."
+        type: string
+        default: "https://api.moulimouli.com"
+      update_url:
+        description: "Desktop update feed URL (ASTRAVIA_UPDATE_URL)."
+        type: string
+        default: "https://api.moulimouli.com/releases/desktop/stable"
+      speech_input:
+        description: "Bundle local speech input models and runtime (ASTRAVIA_SPEECH_INPUT_ENABLED)."
+        type: choice
+        options:
+          - "false"
+          - "true"
+        default: "false"
+      full_formats:
+        description: "Build all installer formats (Windows: .exe/.msi/.zip, Linux: .AppImage/.deb/.rpm) instead of only .exe and .AppImage."
+        type: boolean
+        default: false
+      publish_github_release:
+        description: "Create or update a GitHub Release with the packaged installers and print direct download links."
+        type: boolean
+        default: false
+      release_tag:
+        description: "Optional GitHub Release tag (defaults to moulimouli-v<apps/desktop/package.json version>)."
+        type: string
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    name: resolve packaging matrix
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.resolve.outputs.version }}
+      release_tag: ${{ steps.resolve.outputs.release_tag }}
+      matrix: ${{ steps.resolve.outputs.matrix }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build target matrix
+        id: resolve
+        shell: bash
+        env:
+          TARGETS: ${{ inputs.targets }}
+          FULL_FORMATS: ${{ inputs.full_formats }}
+          RELEASE_TAG_INPUT: ${{ inputs.release_tag }}
+          SERVER_URL: ${{ inputs.server_url }}
+          SITE_URL: ${{ inputs.site_url }}
+          UPDATE_URL: ${{ inputs.update_url }}
+          SPEECH_INPUT: ${{ inputs.speech_input }}
+          PUBLISH_RELEASE: ${{ inputs.publish_github_release }}
+        run: |
+          node <<'EOF'
+          const { appendFileSync, readFileSync } = require("node:fs");
+
+          const desktopPkg = JSON.parse(readFileSync("apps/desktop/package.json", "utf8"));
+          const version = String(desktopPkg.version || "").trim();
+          if (!version) {
+            throw new Error("Missing version in apps/desktop/package.json");
+          }
+
+          const fullFormats = process.env.FULL_FORMATS === "true";
+          const allTargets = {
+            "macos-arm64": {
+              platform: "macos-arm64",
+              runner: "macos-26",
+              command: "dist:mac:arm64",
+              macArch: "arm64",
+            },
+            "macos-x64": {
+              platform: "macos-x64",
+              runner: "macos-26-intel",
+              command: "dist:mac:x64",
+              macArch: "x64",
+            },
+            "windows-x64": {
+              platform: "windows-x64",
+              runner: "windows-latest",
+              command: fullFormats ? "dist:win" : "dist:win:inno",
+              macArch: "",
+            },
+            "linux-x64": {
+              platform: "linux-x64",
+              runner: "ubuntu-latest",
+              command: fullFormats ? "dist:linux" : "dist:linux:appimage",
+              macArch: "",
+            },
+          };
+
+          const requested = (process.env.TARGETS || "missing").trim();
+          let selectedKeys;
+          if (requested === "missing") {
+            selectedKeys = ["macos-x64", "windows-x64", "linux-x64"];
+          } else if (requested === "all") {
+            selectedKeys = ["macos-arm64", "macos-x64", "windows-x64", "linux-x64"];
+          } else if (Object.hasOwn(allTargets, requested)) {
+            selectedKeys = [requested];
+          } else {
+            throw new Error(`Unsupported targets input: ${requested}`);
+          }
+
+          const include = selectedKeys.map((key) => allTargets[key]);
+          const releaseTag = (process.env.RELEASE_TAG_INPUT || "").trim() || `moulimouli-v${version}`;
+          const matrixJson = JSON.stringify({ include });
+
+          const outputPath = process.env.GITHUB_OUTPUT;
+          appendFileSync(outputPath, `version=${version}\n`);
+          appendFileSync(outputPath, `release_tag=${releaseTag}\n`);
+          appendFileSync(outputPath, `matrix=${matrixJson}\n`);
+
+          const summaryLines = [
+            "## MouliMouli Desktop Package Plan",
+            "",
+            `- **Version**: \`${version}\``,
+            `- **Targets**: \`${requested}\` (${selectedKeys.join(", ")})`,
+            `- **Full formats**: \`${fullFormats}\``,
+            `- **Speech input**: \`${process.env.SPEECH_INPUT}\``,
+            `- **Server URL**: \`${process.env.SERVER_URL}\``,
+            `- **Site URL**: \`${process.env.SITE_URL}\``,
+            `- **Update URL**: \`${process.env.UPDATE_URL}\``,
+            `- **Publish GitHub Release**: \`${process.env.PUBLISH_RELEASE}\``,
+            `- **Release tag**: \`${releaseTag}\``,
+            "",
+            "| Platform | Runner | Build command |",
+            "| --- | --- | --- |",
+            ...include.map((item) => `| \`${item.platform}\` | \`${item.runner}\` | \`bun run ${item.command}\` |`),
+            "",
+          ];
+          appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${summaryLines.join("\n")}\n`);
+          EOF
+
+  package:
+    name: package ${{ matrix.platform }}
+    needs: plan
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Prepare Windows sandbox
+        if: runner.os == 'Windows'
+        uses: ./.github/actions/prepare-windows-sandbox
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+
+      - name: Set up Go for IM gateway
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: apps/im-gateway/go.mod
+          cache: false
+
+      - name: Install dependencies
+        uses: ./.github/actions/install-bun-dependencies
+
+      - name: Install Linux packaging dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y build-essential libcap-dev meson ninja-build pkg-config xz-utils rpm xvfb
+
+      - name: Configure Windows signing
+        if: runner.os == 'Windows'
+        shell: bash
+        env:
+          SECRET_WINDOWS_CERTIFICATE_PFX_BASE64: ${{ secrets.WINDOWS_CERTIFICATE_PFX_BASE64 }}
+          SECRET_WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        run: |
+          set -u
+          if [ -n "${SECRET_WINDOWS_CERTIFICATE_PFX_BASE64:-}" ] && [ -n "${SECRET_WINDOWS_CERTIFICATE_PASSWORD:-}" ]; then
+            echo "WIN_CSC_LINK=${SECRET_WINDOWS_CERTIFICATE_PFX_BASE64}" >> "${GITHUB_ENV}"
+            echo "WIN_CSC_KEY_PASSWORD=${SECRET_WINDOWS_CERTIFICATE_PASSWORD}" >> "${GITHUB_ENV}"
+            echo "ASTRAVIA_REQUIRE_WINDOWS_SIGNATURE=1" >> "${GITHUB_ENV}"
+            echo "Using Windows signing certificate from repository secrets."
+          else
+            echo "::notice::No Windows signing certificate configured; building an unsigned installer."
+          fi
+
+      - name: Configure macOS signing and notarization
+        if: matrix.macArch != ''
+        shell: bash
+        env:
+          SECRET_MACOS_CERTIFICATE_P12_BASE64: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}
+          SECRET_MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          SECRET_APPLE_API_KEY_P8_BASE64: ${{ secrets.APPLE_API_KEY_P8_BASE64 }}
+          SECRET_APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          SECRET_APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          SECRET_APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          if [[ -n "${CSC_LINK:-}${CSC_NAME:-}" && -n "${APPLE_TEAM_ID:-}" ]]; then
+            HAS_API_KEY=0
+            HAS_APPLE_ID=0
+            [[ -n "${APPLE_API_KEY:-}" && -n "${APPLE_API_KEY_ID:-}" && -n "${APPLE_API_ISSUER:-}" ]] && HAS_API_KEY=1
+            [[ -n "${APPLE_ID:-}" && -n "${APPLE_APP_SPECIFIC_PASSWORD:-}" ]] && HAS_APPLE_ID=1
+            if [[ "${HAS_API_KEY}" -eq 0 && "${HAS_APPLE_ID}" -eq 0 ]]; then
+              echo "Runner-provided macOS signing configuration is missing notarization credentials." >&2
+              exit 1
+            fi
+            echo "ASTRAVIA_REQUIRE_MAC_SIGNATURE=1" >> "${GITHUB_ENV}"
+            echo "Using macOS signing credentials provided by the runner environment."
+            exit 0
+          fi
+
+          REQUIRED=(
+            SECRET_MACOS_CERTIFICATE_P12_BASE64
+            SECRET_MACOS_CERTIFICATE_PASSWORD
+            SECRET_APPLE_API_KEY_P8_BASE64
+            SECRET_APPLE_API_KEY_ID
+            SECRET_APPLE_API_ISSUER
+            SECRET_APPLE_TEAM_ID
+          )
+          PROVIDED=0
+          MISSING=()
+          for NAME in "${REQUIRED[@]}"; do
+            if [[ -n "${!NAME}" ]]; then
+              PROVIDED=$((PROVIDED + 1))
+            else
+              MISSING+=("${NAME}")
+            fi
+          done
+          if [[ "${PROVIDED}" -eq 0 ]]; then
+            echo "::notice::No macOS signing credentials configured; building an unsigned package (includes repair helper in DMG)."
+            exit 0
+          fi
+          if [[ "${#MISSING[@]}" -ne 0 ]]; then
+            echo "Incomplete macOS signing configuration: ${MISSING[*]}" >&2
+            exit 1
+          fi
+
+          CERTIFICATE_PATH="${RUNNER_TEMP}/astravia-developer-id.p12"
+          API_KEY_PATH="${RUNNER_TEMP}/AuthKey_${SECRET_APPLE_API_KEY_ID}.p8"
+          PAYLOAD="${SECRET_MACOS_CERTIFICATE_P12_BASE64}" OUTPUT_PATH="${CERTIFICATE_PATH}" \
+            node -e 'require("node:fs").writeFileSync(process.env.OUTPUT_PATH, Buffer.from(process.env.PAYLOAD, "base64"))'
+          PAYLOAD="${SECRET_APPLE_API_KEY_P8_BASE64}" OUTPUT_PATH="${API_KEY_PATH}" \
+            node -e 'require("node:fs").writeFileSync(process.env.OUTPUT_PATH, Buffer.from(process.env.PAYLOAD, "base64"))'
+          chmod 600 "${CERTIFICATE_PATH}" "${API_KEY_PATH}"
+          {
+            echo "CSC_LINK=${CERTIFICATE_PATH}"
+            echo "CSC_KEY_PASSWORD=${SECRET_MACOS_CERTIFICATE_PASSWORD}"
+            echo "APPLE_API_KEY=${API_KEY_PATH}"
+            echo "APPLE_API_KEY_ID=${SECRET_APPLE_API_KEY_ID}"
+            echo "APPLE_API_ISSUER=${SECRET_APPLE_API_ISSUER}"
+            echo "APPLE_TEAM_ID=${SECRET_APPLE_TEAM_ID}"
+            echo "ASTRAVIA_REQUIRE_MAC_SIGNATURE=1"
+          } >> "${GITHUB_ENV}"
+
+      - name: Clean previous release artifacts
+        shell: bash
+        run: rm -rf apps/desktop/release
+
+      - name: Build desktop installers
+        working-directory: apps/desktop
+        shell: bash
+        env:
+          ASTRAVIA_BUILD_ENV: production
+          ASTRAVIA_CLOUD_ENABLED: "true"
+          ASTRAVIA_SERVER_URL: ${{ inputs.server_url }}
+          ASTRAVIA_SITE_URL: ${{ inputs.site_url }}
+          ASTRAVIA_UPDATE_PROVIDER: generic
+          ASTRAVIA_UPDATE_URL: ${{ inputs.update_url }}
+          ASTRAVIA_SPEECH_INPUT_ENABLED: ${{ inputs.speech_input }}
+          ELECTRON_DISABLE_SANDBOX: "1"
+          MATRIX_COMMAND: ${{ matrix.command }}
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            xvfb-run --auto-servernum bun run "${MATRIX_COMMAND}"
+          else
+            bun run "${MATRIX_COMMAND}"
+          fi
+
+      - name: Name macOS update metadata per architecture
+        if: matrix.macArch != ''
+        working-directory: apps/desktop
+        shell: bash
+        env:
+          MAC_ARCH: ${{ matrix.macArch }}
+        run: |
+          if [ -f release/latest-mac.yml ]; then
+            mv release/latest-mac.yml "release/latest-mac-${MAC_ARCH}.yml"
+          fi
+
+      - name: Generate SHA-256 checksums and summary
+        working-directory: apps/desktop
+        shell: bash
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          node <<'EOF'
+          const { createHash } = require("node:crypto");
+          const { appendFileSync, createReadStream, readdirSync, statSync, writeFileSync } = require("node:fs");
+          const { join } = require("node:path");
+
+          const releaseDir = "release";
+          const platform = process.env.PLATFORM;
+          const installerExtensions = [".dmg", ".exe", ".AppImage", ".msi", ".deb", ".rpm", ".zip"];
+          const entries = readdirSync(releaseDir)
+            .filter((name) => {
+              const fullPath = join(releaseDir, name);
+              return statSync(fullPath).isFile() && installerExtensions.some((ext) => name.endsWith(ext));
+            })
+            .sort();
+
+          if (entries.length === 0) {
+            throw new Error(`No installer files found in ${releaseDir} for ${platform}`);
+          }
+
+          async function sha256File(filePath) {
+            return new Promise((resolve, reject) => {
+              const hash = createHash("sha256");
+              const stream = createReadStream(filePath);
+              stream.on("data", (chunk) => hash.update(chunk));
+              stream.on("end", () => resolve(hash.digest("hex")));
+              stream.on("error", reject);
+            });
+          }
+
+          (async () => {
+            const checksumLines = [];
+            const summaryLines = [
+              `### ${platform}`,
+              "",
+              "| File | Size (MB) | SHA-256 |",
+              "| --- | --- | --- |",
+            ];
+            for (const name of entries) {
+              const fullPath = join(releaseDir, name);
+              const sizeMb = (statSync(fullPath).size / (1024 * 1024)).toFixed(1);
+              const digest = await sha256File(fullPath);
+              checksumLines.push(`${digest}  ${name}`);
+              summaryLines.push(`| \`${name}\` | ${sizeMb} | \`${digest}\` |`);
+            }
+            writeFileSync(join(releaseDir, `SHA256SUMS-${platform}.txt`), `${checksumLines.join("\n")}\n`, "utf8");
+            appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${summaryLines.join("\n")}\n\n`);
+          })().catch((err) => {
+            console.error(err);
+            process.exit(1);
+          });
+          EOF
+
+      - name: Upload packaged installers
+        uses: actions/upload-artifact@v4
+        with:
+          name: moulimouli-desktop-${{ matrix.platform }}
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0
+          overwrite: true
+          path: |
+            apps/desktop/release/*.AppImage
+            apps/desktop/release/*.blockmap
+            apps/desktop/release/*.deb
+            apps/desktop/release/*.dmg
+            apps/desktop/release/*.exe
+            apps/desktop/release/*.msi
+            apps/desktop/release/*.rpm
+            apps/desktop/release/*.zip
+            apps/desktop/release/latest*.yml
+            apps/desktop/release/SHA256SUMS-*.txt
+
+  publish-release:
+    name: publish GitHub Release
+    needs: [plan, package]
+    if: inputs.publish_github_release == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download packaged installers
+        uses: actions/download-artifact@v4
+        with:
+          pattern: moulimouli-desktop-*
+          merge-multiple: true
+          path: dist-release
+
+      - name: Upload installers to GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.plan.outputs.release_tag }}
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          FILES=(dist-release/*)
+          if [ "${#FILES[@]}" -eq 0 ]; then
+            echo "No downloaded artifacts found in dist-release." >&2
+            exit 1
+          fi
+
+          if ! gh release view "${RELEASE_TAG}" --repo "${GH_REPO}" > /dev/null 2>&1; then
+            gh release create "${RELEASE_TAG}" \
+              --repo "${GH_REPO}" \
+              --title "MouliMouli Desktop v${VERSION}" \
+              --notes "MouliMouli Desktop packaged installers for v${VERSION}."
+          fi
+
+          gh release upload "${RELEASE_TAG}" "${FILES[@]}" --repo "${GH_REPO}" --clobber
+
+          {
+            echo "## Published GitHub Release Downloads"
+            echo ""
+            echo "Release: \`${RELEASE_TAG}\`"
+            echo ""
+            echo "Copy these direct URLs into \`https://api.moulimouli.com/client-management\` → 产品与下载:"
+            echo ""
+            echo "| File | Direct Download URL |"
+            echo "| --- | --- |"
+            for file in "${FILES[@]}"; do
+              name="$(basename "${file}")"
+              case "${name}" in
+                *.dmg|*.exe|*.AppImage|*.msi|*.deb|*.rpm|*.zip)
+                  echo "| \`${name}\` | https://github.com/${GH_REPO}/releases/download/${RELEASE_TAG}/${name} |"
+                  ;;
+              esac
+            done
+          } >> "${GITHUB_STEP_SUMMARY}"

@@ -110,7 +110,19 @@ bun run --cwd apps/desktop dev:isolated # 隔离配置目录（不污染 ~/.astr
 - **Electron 报 `Electron failed to install correctly`**：先用国内镜像补跑 `ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/ node apps/desktop/node_modules/electron/install.js`。若在 Node 26 下遇到 `extract-zip` 解压第一个文件后静默退出 `0`（缺少 `Electron.app` 与 `path.txt`），先核对 `~/Library/Caches/electron/*/electron-v34.5.8-darwin-arm64.zip` 的 SHA-256 与 `apps/desktop/node_modules/electron/checksums.json` 一致，再用系统 `unzip -q -o <zip> -d apps/desktop/node_modules/electron/dist` 解压，并写入无换行 `Electron.app/Contents/MacOS/Electron` 到 `apps/desktop/node_modules/electron/path.txt`。
 - **重新构建 macOS 辅助程序**：`cd apps/desktop && node scripts/build-appshot-helper.js`（生成 `resources/appshot/bin/MouliMouli Computer Use.app`）。
 
-## 5. 相关文档
+## 5. 多平台桌面端打包（GitHub Actions）
+
+仓库提供了轻量级的 MouliMouli 商业版多平台手动打包工作流：[`.github/workflows/moulimouli-desktop-package.yml`](../../.github/workflows/moulimouli-desktop-package.yml)（与上游 `desktop-release.yml` 独立，避免上游同步冲突）。
+
+- **触发方式**：GitHub 仓库页面 → **Actions → `MouliMouli Desktop Package` → Run workflow**。
+  - `targets`：`missing`（默认，仅打当前缺失的 `macos-x64` / `windows-x64` / `linux-x64`）、`all`（全四平台）或任一单平台。
+  - `full_formats`：默认 `false`（Windows 仅 `.exe`，Linux 仅 `.AppImage`）；勾选后产出完整格式（`.exe/.msi/.zip`、`.AppImage/.deb/.rpm`）。
+  - `publish_github_release`：勾选后自动创建/更新 GitHub Release（默认 tag `moulimouli-v<version>`），并在 Run Summary 输出可直接粘贴的下载直链。
+  - `server_url` / `site_url` / `update_url`：默认指向 `https://api.moulimouli.com`，可按环境覆盖。
+- **默认分支提示**：GitHub Actions 仅在默认分支上存在对应 workflow 文件时才显示手动触发入口。当前 `origin/HEAD` 指向 `main`，需要将包含该 workflow 的提交合并或推送到默认分支，或在 GitHub 仓库设置中将默认分支切换为 `moulimouli/dev`。
+- **回填下载链接**：打包完成后，将下载直链（或自行上传至 R2/OSS 后的 CDN 直链）填入 `https://api.moulimouli.com/client-management` → **产品与下载**（`macArm64`、`macX64`、`winX64`、`linuxAppImage`）并更新 `latestVersion`。
+
+## 6. 相关文档
 
 - 协议与 Schema 详述：[`cloud-bff-newapi-contract.md`](./cloud-bff-newapi-contract.md)
 - 后端仓双仓地图：`/Users/apple/Desktop/moulimouli-api/docs/moulimouli-workspace-map.md`

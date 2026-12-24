@@ -16,6 +16,7 @@
 import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 
 const projectRoot = join(import.meta.dirname, "..");
 const sourcePath = join(projectRoot, "native", "appshot", "main.swift");
@@ -62,6 +63,36 @@ function infoPlistContents() {
 `;
 }
 
+function defaultReadBinaryArchs(executablePath) {
+	return execFileSync("lipo", ["-archs", executablePath], { encoding: "utf8" })
+		.trim()
+		.split(/\s+/)
+		.filter(Boolean);
+}
+
+export function resolveAppshotSwiftArch({ env = process.env, hostArch = process.arch } = {}) {
+	const vendorPlatform = env.ASTRAVIA_VENDOR_PLATFORM?.trim();
+	if (vendorPlatform === "darwin-x64") return "x86_64";
+	if (vendorPlatform === "darwin-arm64") return "arm64";
+	return hostArch === "x64" ? "x86_64" : hostArch;
+}
+
+export function isExistingHelperUpToDate({
+	executablePath,
+	sourcePath,
+	targetArch,
+	readBinaryArchs = defaultReadBinaryArchs,
+}) {
+	if (!existsSync(executablePath)) return false;
+	if (statSync(executablePath).mtimeMs <= statSync(sourcePath).mtimeMs) return false;
+	try {
+		const binaryArchs = readBinaryArchs(executablePath);
+		return Array.isArray(binaryArchs) && binaryArchs.includes(targetArch);
+	} catch {
+		return false;
+	}
+}
+
 function main() {
 	if (process.platform !== "darwin") {
 		console.log(`[build-appshot-helper] skipped on non-darwin host: ${process.platform}`);
@@ -77,12 +108,10 @@ function main() {
 	const macosDir = join(contentsDir, "MacOS");
 	const resourcesDir = join(contentsDir, "Resources");
 	const executablePath = join(macosDir, APP_NAME);
+	const swiftArch = resolveAppshotSwiftArch();
 
-	if (
-		existsSync(executablePath) &&
-		statSync(executablePath).mtimeMs > statSync(sourcePath).mtimeMs
-	) {
-		console.log(`[build-appshot-helper] up to date, skipping: ${appBundlePath}`);
+	if (isExistingHelperUpToDate({ executablePath, sourcePath, targetArch: swiftArch })) {
+		console.log(`[build-appshot-helper] up to date (${swiftArch}), skipping: ${appBundlePath}`);
 		return;
 	}
 
@@ -92,8 +121,7 @@ function main() {
 	// 显式指定部署目标：swiftc 默认以宿主系统版本为 target，编出的二进制会
 	// 要求最新 macOS。Electron 34 支持 macOS 11+，这里取 13.0（ScreenCaptureKit
 	// 可用，SCScreenshotManager 走 #available(macOS 14) 分支）。
-	const swiftArch = process.arch === "x64" ? "x86_64" : process.arch;
-	console.log(`[build-appshot-helper] swiftc -> ${executablePath}`);
+	console.log(`[build-appshot-helper] swiftc (${swiftArch}) -> ${executablePath}`);
 	execFileSync(
 		"swiftc",
 		["-O", "-target", `${swiftArch}-apple-macos13.0`, "-o", executablePath, sourcePath],
@@ -112,4 +140,4 @@ function main() {
 	execFileSync("codesign", ["-s", "-", "--force", "--deep", appBundlePath], { stdio: "inherit" });
 }
 
-main();
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main();
