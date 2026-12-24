@@ -7,7 +7,7 @@ import { cpus, hostname, platform, release, totalmem } from "node:os";
 
 /** 面向人的设备名：主机名去掉 `.local` 后缀。 */
 export function deviceDisplayName(): string {
-	return hostname().replace(/\.local$/i, "") || "Astravia Desktop";
+	return hostname().replace(/\.local$/i, "") || "MouliMouli Desktop";
 }
 
 /** 面向人的系统标识，例如 `Windows (10.0.26100)`。 */

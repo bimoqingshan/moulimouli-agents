@@ -5,14 +5,12 @@
 
 import { describe, expect, it } from "vitest";
 import { APP_ICON_DEFAULT } from "@/shared/app-icon";
-import { APP_ICON_DEFAULT_DATA_URL, APP_ICON_DEFAULT_PREVIEW, APP_ICON_PREVIEWS } from "./app-icon-previews";
+import { APP_ICON_DEFAULT_DATA_URL, APP_ICON_DEFAULT_PREVIEW } from "./app-icon-previews";
 
 describe("default app icon assets", () => {
-	it("resolves to the factory monogram-m preview, not the retired default.png", () => {
-		expect(APP_ICON_DEFAULT).toBe("monogram-m");
-		expect(APP_ICON_DEFAULT_PREVIEW).toBe(APP_ICON_PREVIEWS["monogram-m"]);
-		expect(APP_ICON_DEFAULT_PREVIEW).toContain("monogram-m");
-		expect(APP_ICON_DEFAULT_PREVIEW).not.toContain("default.png");
+	it("uses the same MouliMouli icon as the installer", () => {
+		expect(APP_ICON_DEFAULT).toBe("moulimouli");
+		expect(APP_ICON_DEFAULT_PREVIEW).toContain("/build/icon.png");
 	});
 
 	it("exposes an inline data URL so saved posters and exported HTML keep the icon", () => {

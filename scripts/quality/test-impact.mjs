@@ -140,6 +140,10 @@ const EXPLICIT_SOURCE_TESTS = new Map([
 		"packages/theme-ui/src/chat/QueueCardView.tsx",
 		desktopTests("src/renderer/domains/conversation/components/command-panel/CommandPanelView.test.tsx"),
 	],
+	[
+		"packages/theme-ui/src/overlays/DiagnosticsExportDialogView.tsx",
+		desktopTests("src/renderer/shared/components/DiagnosticsExportDialog.test.tsx"),
+	],
 	// 更新说明的两个视图与 barrel 导出各自有 SSR 契约测试；不映射的话，
 	// 它们在 theme-ui 里的「相关测试」会被上方那批 direct 测试排空，选择直接落空。
 	[
@@ -290,6 +294,17 @@ const RETIRED_SOURCE_TESTS = new Map([
 	[
 		"apps/desktop/src/renderer/domains/conversation/components/new-session/agent-team-directory.ts",
 		RETIRED_AGENT_TEAM_DIRECTORY_TESTS,
+	],
+	[
+		"apps/desktop/src/renderer/domains/conversation/components/new-session/GithubStarHeroLink.tsx",
+		desktopTests("src/renderer/domains/conversation/components/new-session/NewSessionHeroIdentity.test.tsx"),
+	],
+	[
+		"apps/desktop/src/renderer/shared/github.ts",
+		desktopTests(
+			"src/renderer/domains/settings/components/AboutSettings.test.tsx",
+			"src/renderer/shared/components/useUpdateRestartDialogModel.test.tsx",
+		),
 	],
 	["apps/desktop/build/icons/classic/default-win.png", RETIRED_APP_ICON_TESTS],
 	["apps/desktop/build/icons/classic/default.ico", RETIRED_APP_ICON_TESTS],

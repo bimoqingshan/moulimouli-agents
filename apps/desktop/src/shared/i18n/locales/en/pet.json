@@ -40,6 +40,10 @@
 				"feedback": "Feedback"
 			},
 			"items": {
+				"mouli_idle": {
+					"label": "Keep company",
+					"description": "Mouli sits quietly on your desktop."
+				},
 				"stoat_sleep_lie_on_cushion": {
 					"label": "Sleep",
 					"description": "Naps on a cushion after a long idle stretch or late at night."

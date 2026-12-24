@@ -124,7 +124,7 @@ describe("Windows 任务栏图标绑定", () => {
 					// 开发壳用独立身份：与已安装的正式版同 id 时，Windows 会把两个应用并成
 					// 一个任务栏按钮，图标取系统给那个 id 记住的那张，也就永远不变。
 					appId: "com.astravia.desktop.dev",
-					appIconPath: "/user-data/app-icon-coding.ico",
+					appIconPath: "/user-data/app-icon-moulimouli.ico",
 					appIconIndex: 0,
 				}),
 			);
@@ -152,16 +152,16 @@ describe("Windows 任务栏图标绑定", () => {
 
 	// 回归：稳定路径一直叫 app-icon.ico 时，换图标后快捷方式的 IconLocation 字符串没变，
 	// 改写脚本当成已同步而跳过，Windows 继续显示缓存里的旧图标。
-	it("换成另一个图标后任务栏绑定的路径也跟着换", async () => {
+	it("旧的切换请求仍返回并绑定统一的品牌图标", async () => {
 		const win = fakeWindow();
 		windows.push(win);
 		await withPlatform("win32", async () => {
-			const { applyAppIcon } = await load();
-			icons.id = "monogram-a";
+			const { applyAppIcon, setAppIconId } = await load();
+			expect(await setAppIconId("monogram-a")).toBe("moulimouli");
 			applyAppIcon();
 
 			expect(setAppDetails).toHaveBeenCalledWith(
-				expect.objectContaining({ appIconPath: "/user-data/app-icon-monogram-a.ico" }),
+				expect.objectContaining({ appIconPath: "/user-data/app-icon-moulimouli.ico" }),
 			);
 		});
 	});
@@ -191,15 +191,15 @@ describe("Windows 任务栏图标绑定", () => {
 
 			// `applyAppIcon()` 绑的是稳定 .ico 的路径，所以它必须先落盘。
 			expect(ensure).toHaveBeenCalledWith({
-				iconId: "coding",
-				iconSourcePath: expect.stringContaining("coding.ico"),
+				iconId: "moulimouli",
+				iconSourcePath: expect.stringContaining("icon.ico"),
 				userDataDir: "/user-data",
 			});
 			// 重启后任务栏看到的就是用户选过的那个图标，而不是 userData 里残留的上一版。
 			expect(sync).toHaveBeenCalledWith(
 				expect.objectContaining({
-					iconId: "coding",
-					iconSourcePath: expect.stringContaining("coding.ico"),
+					iconId: "moulimouli",
+					iconSourcePath: expect.stringContaining("icon.ico"),
 					userDataDir: "/user-data",
 				}),
 			);
@@ -254,7 +254,7 @@ describe("窗口首次显示时重绑图标", () => {
 
 			expect(setIcon).toHaveBeenCalled();
 			expect(setAppDetails).toHaveBeenCalledWith(
-				expect.objectContaining({ appIconPath: "/user-data/app-icon-coding.ico" }),
+				expect.objectContaining({ appIconPath: "/user-data/app-icon-moulimouli.ico" }),
 			);
 		});
 	});
@@ -285,7 +285,7 @@ describe("通知区域（任务栏抽屉）也跟着选中的图标", () => {
 			icons.id = "coding";
 			const { getTrayIconPath } = await load();
 
-			expect(normalize(getTrayIconPath())).toContain("/icons/pixel/coding.ico");
+			expect(normalize(getTrayIconPath())).toContain("/build/icon.ico");
 		});
 	});
 
@@ -294,7 +294,7 @@ describe("通知区域（任务栏抽屉）也跟着选中的图标", () => {
 			icons.id = "coding";
 			const { getTrayIconPath } = await load();
 
-			expect(normalize(getTrayIconPath())).toContain("/icons/pixel/coding-round.png");
+			expect(normalize(getTrayIconPath())).toContain("/build/icon.png");
 		});
 	});
 
@@ -339,7 +339,7 @@ describe("出厂图标（monogram-m）也要给出一张真图", () => {
 			expect(
 				requestedPaths()
 					.map((path) => path.replaceAll("\\", "/"))
-					.some((path) => path.endsWith("classic/monogram-m-mac.png")),
+					.some((path) => path.endsWith("build/icon-dock.png")),
 			).toBe(true);
 			expect(dockSetIcon).toHaveBeenCalled();
 		});
@@ -356,7 +356,7 @@ describe("出厂图标（monogram-m）也要给出一张真图", () => {
 			expect(
 				requestedPaths()
 					.map((path) => path.replaceAll("\\", "/"))
-					.some((path) => path.endsWith("classic/monogram-m-round.png")),
+					.some((path) => path.endsWith("build/icon.png")),
 			).toBe(true);
 			expect(setIcon).toHaveBeenCalledWith(expect.objectContaining({ isEmpty: expect.any(Function) }));
 		});

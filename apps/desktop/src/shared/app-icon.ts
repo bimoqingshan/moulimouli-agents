@@ -1,19 +1,4 @@
-/**
- * 应用图标（设置 → 外观 → 应用图标）。
- *
- * 主进程持久化并套用，renderer 只读写同一个 id。图标按设置页的三个分组分目录，
- * 一个分组一个目录，png 源图与 Windows 的 `.ico` 产物同组存放：
- * - 经典：`build/icons/classic/`，出厂图标（`default`）与配色变体；
- * - 动物：`build/icons/animals/`，黑底毛绒动物头像；
- * - 像素：`build/icons/pixel/`，按工作内容挑的像素白鼬。
- *
- * 每个分组目录里放 `<id>{,-mac,-round}.png` 与 `<id>.ico`；出厂图标是 `monogram-m`，
- * 它的 `.ico` 与 `build/icon.ico` 是同一张图。
- *
- * 设置页预览图与打包用的图标资源是两套，预览图在 `settings/assets/app-icons/`；
- * 展示「本应用」标识的地方统一取 `APP_ICON_DEFAULT_PREVIEW` / `APP_ICON_DEFAULT_DATA_URL`。
- */
-
+// 旧图标目录供历史资源生成脚本使用。运行时统一使用 build/icon.* 与 icon-dock.png。
 /**
  * 经典组：出厂图标与配色变体。
  *
@@ -51,7 +36,7 @@ export const PIXEL_APP_ICON_IDS = [
 
 export const APP_ICON_IDS = [...CLASSIC_APP_ICON_IDS, ...ANIMALS_APP_ICON_IDS, ...PIXEL_APP_ICON_IDS] as const;
 
-export type AppIconId = (typeof APP_ICON_IDS)[number];
+export type AppIconId = (typeof APP_ICON_IDS)[number] | "moulimouli";
 
 export type AppIconGroupId = "classic" | "animals" | "pixel";
 
@@ -62,8 +47,8 @@ export const APP_ICON_GROUPS = [
 	{ id: "pixel", icons: PIXEL_APP_ICON_IDS },
 ] as const satisfies readonly { id: AppIconGroupId; icons: readonly AppIconId[] }[];
 
-/** 首次启动与未知配置的回落图标：砖块字母 M，与打包图标同一张。 */
-export const APP_ICON_DEFAULT: AppIconId = "monogram-m";
+/** 运行时与安装包共用的 MouliMouli 品牌图标。 */
+export const APP_ICON_DEFAULT = "moulimouli" satisfies AppIconId;
 
 /**
  * Windows 任务栏身份。必须与 electron-builder 的 `appId`、安装器快捷方式的 AppUserModelID
@@ -87,12 +72,12 @@ export function resolveAppUserModelId(isPackaged: boolean): string {
 }
 
 export function isAppIconId(value: unknown): value is AppIconId {
-	return typeof value === "string" && (APP_ICON_IDS as readonly string[]).includes(value);
+	return value === APP_ICON_DEFAULT;
 }
 
 /** 未知或缺失的值回落默认，兼容将来删减图标后的旧配置。 */
-export function normalizeAppIconId(value: unknown): AppIconId {
-	return isAppIconId(value) ? value : APP_ICON_DEFAULT;
+export function normalizeAppIconId(_value: unknown): typeof APP_ICON_DEFAULT {
+	return APP_ICON_DEFAULT;
 }
 
 export function appIconGroupId(id: AppIconId): AppIconGroupId {

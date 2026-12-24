@@ -31,7 +31,7 @@ func confirmOpenFolder(message string) bool {
 	if err != nil {
 		return false
 	}
-	title, _ := syscall.UTF16PtrFromString("Astravia")
+	title, _ := syscall.UTF16PtrFromString("MouliMouli")
 	result, _, _ := procMessageBoxW.Call(
 		0,
 		uintptr(unsafe.Pointer(text)),

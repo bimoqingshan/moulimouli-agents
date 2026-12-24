@@ -4,8 +4,8 @@
 -- 执行 xattr -dr com.apple.quarantine，绕过 Gatekeeper 的「应用程序已损坏」拦截。
 
 on findAstraviaApp()
-	set homeApps to (POSIX path of (path to home folder)) & "Applications/Astravia.app"
-	set candidatePaths to {"/Applications/Astravia.app", homeApps}
+	set homeApps to (POSIX path of (path to home folder)) & "Applications/"
+	set candidatePaths to {"/Applications/MouliMouli.app", homeApps & "MouliMouli.app", "/Applications/Astravia.app", homeApps & "Astravia.app"}
 	repeat with p in candidatePaths
 		set thePath to contents of p
 		try
@@ -19,7 +19,7 @@ end findAstraviaApp
 set astraviaPath to findAstraviaApp()
 
 if astraviaPath is missing value then
-	display dialog "未检测到 Astravia.app。请先将 DMG 中的 Astravia.app 拖入 Applications 文件夹，然后再次打开「修复已损坏」。" buttons {"好"} default button "好" with icon caution with title "修复已损坏"
+	display dialog "未检测到 MouliMouli。请先将 DMG 中的应用拖入 Applications 文件夹，然后再次打开「修复已损坏」。" buttons {"好"} default button "好" with icon caution with title "修复已损坏"
 	return
 end if
 
@@ -31,5 +31,5 @@ on error errMsg number errNum
 	return
 end try
 
-display dialog "修复完成，即将启动 Astravia。" buttons {"启动 Astravia"} default button "启动 Astravia" with icon note with title "修复已损坏"
+display dialog "修复完成，即将启动 MouliMouli。" buttons {"启动 MouliMouli"} default button "启动 MouliMouli" with icon note with title "修复已损坏"
 do shell script "/usr/bin/open " & quoted form of astraviaPath

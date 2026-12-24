@@ -1,5 +1,4 @@
 import type { ReleaseNoteImageTarget } from "@astravia-org/theme-ui/overlays";
-import { openAstraviaGithub } from "@shared/github";
 import { openReleaseNotePreview } from "@shared/lib/open-release-note";
 import { useShortcutScope } from "@shared/shortcuts";
 import { updaterCurrentNotesDialogOpenAtom, updaterRestartDialogOpenAtom, updaterStateAtom } from "@shared/store/atoms";
@@ -20,8 +19,6 @@ export function releaseNoteImagePreviewItem(image: ReleaseNoteImageTarget): File
 }
 
 const BANNER_SRC = "./update-banner.webp";
-// GitHub 的发布列表只带最近约 10 版说明，落后更多版本时由这里看完整记录。
-const RELEASES_URL = "https://github.com/maomaochong-ai/open-astravia/releases";
 
 /**
  * 更新对话框的数据：同一个视图承载两种内容。
@@ -87,7 +84,6 @@ export function useUpdateRestartDialogModel(): UpdateRestartDialogModel {
 	const base = {
 		bannerSrc: BANNER_SRC,
 		closeLabel: t("updateDialog.close"),
-		githubStar: { label: t("githubStar.label"), onClick: openAstraviaGithub },
 		onClose: close,
 		onOpenImage: (image: ReleaseNoteImageTarget) => setFilePreview(releaseNoteImagePreviewItem(image)),
 		overlayRef,
@@ -114,7 +110,7 @@ export function useUpdateRestartDialogModel(): UpdateRestartDialogModel {
 		label,
 		tone,
 	});
-	// 跨多个版本更新：最新一版直接展示，更早的各版折叠，末尾给出完整更新记录的入口。
+	// 跨多个版本更新：最新一版直接展示，更早的各版折叠。
 	const earlier = state.earlierReleaseNotes?.length
 		? {
 				earlierReleaseNotes: state.earlierReleaseNotes.map((item) => ({
@@ -123,10 +119,6 @@ export function useUpdateRestartDialogModel(): UpdateRestartDialogModel {
 					title: t("updateDialog.versionHeading", { version: item.version }),
 				})),
 				earlierTitle: t("updateDialog.earlierTitle"),
-				viewAll: {
-					label: t("updateDialog.viewAll"),
-					onClick: () => void window.astravia.shell.openExternal(RELEASES_URL),
-				},
 			}
 		: {};
 

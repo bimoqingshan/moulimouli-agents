@@ -40,6 +40,10 @@
 				"feedback": "反馈"
 			},
 			"items": {
+				"mouli_idle": {
+					"label": "陪伴",
+					"description": "Mouli 在桌面上安静陪伴。"
+				},
 				"stoat_sleep_lie_on_cushion": {
 					"label": "睡觉",
 					"description": "长时间空闲或深夜时趴在软垫上睡觉。"

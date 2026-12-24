@@ -25,8 +25,8 @@ export function findMissingMainOutputs(mainOutputDir) {
 
 export const ASTRAVIA_PLUGIN_FILE_ASSOCIATION = Object.freeze({
 	ext: "astraviapkg",
-	name: "Astravia Plugin Package",
-	description: "Installable Astravia plugin package",
+	name: "MouliMouli Plugin Package",
+	description: "Installable MouliMouli plugin package",
 	mimeType: "application/vnd.astravia.plugin+zip",
 	role: "Editor",
 });

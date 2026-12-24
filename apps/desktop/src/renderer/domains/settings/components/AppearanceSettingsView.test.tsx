@@ -65,16 +65,15 @@ function model(
 				setOrnament: vi.fn(),
 				setTexture: vi.fn(),
 				setCursor: vi.fn(),
-				setAppIcon: vi.fn(),
 				setFont: vi.fn(),
 				setUiZoom: vi.fn(),
 				resetUiZoom: vi.fn(),
-				setGithubStarVisible: vi.fn(),
 			},
 			overrides.actions,
 		),
 		activeUiThemeId: "default",
 		labels: {
+			appName: "MouliMouli",
 			colorThemes: { close: "关闭主题", description: "点一下即可换上", viewMore: "查看更多" },
 			newSessionDecorHint: "newSessionDecorHint",
 			newSessionDecorTitle: "新会话页装饰",
@@ -95,8 +94,6 @@ function model(
 			textureHint: "textureHint",
 			cursorHint: "cursorHint",
 			chatBackgroundHint: "chatBackgroundHint",
-			githubStarPrompt: "githubStarPrompt",
-			githubStarPromptHint: "githubStarPromptHint",
 			title: "外观",
 			uiZoomSliderLabel: "界面大小",
 			uiZoomReset: "恢复默认大小",
@@ -106,27 +103,9 @@ function model(
 		mode: "dark",
 		modeOptions: [],
 		narrow: true,
-		appIconGroups: [
-			{
-				id: "classic",
-				label: "经典",
-				options: [{ active: true, id: "monogram-m", label: "默认", preview: "monogram-m.png" }],
-			},
-			{
-				id: "animals",
-				label: "动物",
-				options: [{ active: false, id: "router", label: "路由", preview: "router.png" }],
-			},
-			{
-				id: "pixel",
-				label: "像素",
-				options: [{ active: false, id: "coding", label: "编程", preview: "coding.png" }],
-			},
-		],
 		ornamentId: "none",
 		ornamentOptions: [{ active: true, hint: "ornamentNoneHint", id: "none", label: "无" }],
 		showUiTheme: false,
-		githubStarVisible: true,
 		textureId: "grid",
 		textureOptions: [
 			{ active: false, hint: "textureNoneHint", id: "none", label: "无" },
@@ -156,48 +135,18 @@ describe("AppearanceSettingsView 的新会话页装饰区域", () => {
 	// 整页渲染要挂载主题、字体与装饰预览；CI 上并发跑时 5s 默认值会偶发不够。
 	const RENDER_TIMEOUT = 20_000;
 
-	it("图标按风格分组：打开时停在当前图标那组，可切到另一组", async () => {
+	it("应用图标只显示 MouliMouli，旧图标没有选择入口", () => {
 		const view = render(<AppearanceSettingsView model={model()} />);
+		const iconRow = view.container.querySelector('[data-setting-section-id="appearance-app-icon"]');
 
-		// 当前选的是「默认」（经典组），打开后只看得到经典组那几个。
-		await userEvent.click(view.getByRole("button", { name: "默认" }));
-		expect(view.getByTitle("默认")).toBeTruthy();
-		expect(view.queryByTitle("编程")).toBeNull();
-
-		// 分段器切到像素组后，网格换成场景图标，两组不会同时出现。
-		await userEvent.click(view.getByRole("button", { name: "像素" }));
-		expect(view.getByTitle("编程")).toBeTruthy();
-		expect(view.queryByTitle("默认")).toBeNull();
+		expect(iconRow?.textContent).toContain("MouliMouli");
+		expect(iconRow?.querySelector("img")?.getAttribute("src")).toContain("icon.png");
+		expect(iconRow?.querySelector("button")).toBeNull();
 	}, RENDER_TIMEOUT);
 
-	it("当前图标在动物组时，打开就停在动物组", async () => {
-		const view = render(
-			<AppearanceSettingsView
-				model={model({
-					appIconGroups: [
-						{
-							id: "classic",
-							label: "经典",
-							options: [{ active: false, id: "monogram-m", label: "默认", preview: "monogram-m.png" }],
-						},
-						{
-							id: "animals",
-							label: "动物",
-							options: [{ active: true, id: "router", label: "路由", preview: "router.png" }],
-						},
-						{
-							id: "pixel",
-							label: "像素",
-							options: [{ active: false, id: "coding", label: "编程", preview: "coding.png" }],
-						},
-					],
-				})}
-			/>,
-		);
-
-		await userEvent.click(view.getByRole("button", { name: "路由" }));
-		expect(view.getByTitle("路由")).toBeTruthy();
-		expect(view.queryByTitle("默认")).toBeNull();
+	it("外观设置中没有 GitHub 点 Star 提示开关", () => {
+		const view = render(<AppearanceSettingsView model={model()} />);
+		expect(view.queryByRole("switch", { name: "githubStarPrompt" })).toBeNull();
 	}, RENDER_TIMEOUT);
 
 	it("装饰件、纹理与鼠标指针收在同一张卡片里，不与其它分区混排", () => {

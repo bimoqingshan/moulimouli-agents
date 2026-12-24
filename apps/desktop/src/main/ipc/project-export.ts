@@ -330,7 +330,7 @@ async function handleExport(projectDir: string): Promise<ExportProjectResult> {
 	const saveResult = await dialog.showSaveDialog({
 		title: mainT("projectTransfer.exportTitle"),
 		defaultPath: `${projectName}.astravia.zip`,
-		filters: [{ name: "Astravia Project Export", extensions: ["zip"] }],
+		filters: [{ name: mainT("projectExportZipType"), extensions: ["zip"] }],
 	});
 	if (saveResult.canceled || !saveResult.filePath) {
 		return { saved: false };
@@ -360,7 +360,7 @@ async function handleImport(): Promise<ImportProjectResult | null> {
 	const open = await dialog.showOpenDialog({
 		title: mainT("projectTransfer.importTitle"),
 		properties: ["openFile"],
-		filters: [{ name: "Astravia Project Export", extensions: ["zip"] }],
+		filters: [{ name: mainT("projectExportZipType"), extensions: ["zip"] }],
 	});
 	if (open.canceled || open.filePaths.length === 0) return null;
 	const zipPath = open.filePaths[0];

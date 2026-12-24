@@ -202,8 +202,8 @@ export interface WebHandoff {
 	readonly expires_in: number;
 }
 
-export async function createWebHandoff(): Promise<WebHandoff> {
-	return request<WebHandoff>("/auth/web-handoff", { method: "POST", body: {} });
+export async function createWebHandoff(next: string): Promise<WebHandoff> {
+	return request<WebHandoff>("/auth/web-handoff", { method: "POST", body: { next } });
 }
 
 // ─── Usage series (token activity) ───

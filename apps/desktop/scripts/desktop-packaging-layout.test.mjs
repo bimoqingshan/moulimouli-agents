@@ -36,8 +36,8 @@ test("required source entry points exist", () => {
 test("packaged Desktop registers the dedicated Astravia plugin package type", () => {
 	assert.deepEqual(ASTRAVIA_PLUGIN_FILE_ASSOCIATION, {
 		ext: "astraviapkg",
-		name: "Astravia Plugin Package",
-		description: "Installable Astravia plugin package",
+		name: "MouliMouli Plugin Package",
+		description: "Installable MouliMouli plugin package",
 		mimeType: "application/vnd.astravia.plugin+zip",
 		role: "Editor",
 	});

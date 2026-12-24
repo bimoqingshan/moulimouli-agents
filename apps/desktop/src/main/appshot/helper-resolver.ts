@@ -42,7 +42,7 @@ export function resolveAppshotHelperBinary(): string {
 	if (!existsSync(fullPath)) {
 		throw new Error(
 			`appshot helper binary not found at ${fullPath}. ` +
-				`Run 'node scripts/build-appshot-helper.js' in apps/desktop, or rebuild Astravia.app.`,
+				`Run 'node scripts/build-appshot-helper.js' in apps/desktop, or rebuild MouliMouli Desktop.`,
 		);
 	}
 

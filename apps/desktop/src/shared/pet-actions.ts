@@ -36,6 +36,14 @@ function definePetAction<const TId extends string>(action: {
 
 export const PET_ACTIONS = [
 	definePetAction({
+		id: "mouli_idle",
+		groupId: "idle",
+		label: "陪伴",
+		description: "Mouli 在桌面上安静陪伴",
+		videoBaseSize: 220,
+		autoDuration: { minMs: 60_000, maxMs: 120_000 },
+	}),
+	definePetAction({
 		id: "stoat_sleep_lie_on_cushion",
 		groupId: "resting",
 		label: "睡觉",

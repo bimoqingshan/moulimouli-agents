@@ -156,7 +156,7 @@ ASTRAVIA_SITE_URL=http://127.0.0.1:3000
 | `POST /auth/password/reset` | `{ account, code, new_password }` → `{}`（重置后建议撤销全部旧会话） |
 | `POST /auth/password/change` | Bearer。`{ old_password, new_password }` → `{}`（含首次强制改密流程） |
 | `GET {SITE_URL}/auth/deep-link` + `POST {SITE_URL}/api/v1/auth/token` | OAuth PKCE 授权登录。回调通过 `astravia://oauth/callback`（或开发态 loopback HTTP）带回 `code` & `state`；主进程用 `{ code, code_verifier }` 调 `/api/v1/auth/token` 换取 `{ access_token, refresh_token, must_change_password? }`（见 `oauth-login.ts`） |
-| `POST /auth/web-handoff` | Bearer。请求 `{}`，返回 `{ url, expires_in }`，用于从桌面端免登跳转 Web 套餐升级页（`api.ts`） |
+| `POST /auth/web-handoff` | Bearer。设置页升级时请求 `{"next":"/subscriptions"}`，返回 `{ url, expires_in }`，用于免登打开 Web 套餐页（`api.ts`） |
 | `GET /oauth/providers`、`GET /oauth/:provider/url` | 返回可用第三方 OAuth 提供商列表 `string[]` 与跳转 `{ url }` |
 
 ---
@@ -441,7 +441,7 @@ bun scripts/verify-bff-contract.mjs \
 | --- | --- | --- |
 | `POST /api/v1/auth/deep-link/authorize` | Web 门户会话 (`middleware.UserAuth`) | 校验 `client_redirect` 白名单与 `S256` 挑战，签发单次 60s 授权码并保留原 `state` |
 | `POST /api/v1/auth/token` | 公开（限流） | 原子消费单次授权码并校验 `code_verifier`，签发桌面端 JWT 与 `refresh_token` |
-| `POST /api/v1/auth/web-handoff` | 桌面端 JWT | 签发单次 120s 免登凭证，返回 `/auth/handoff?token=...&next=/wallet` |
+| `POST /api/v1/auth/web-handoff` | 桌面端 JWT | 签发单次 120s 免登凭证。桌面端升级传入 `next=/subscriptions`；未指定或不受支持的目标回落到 `/wallet` |
 | `POST /api/v1/auth/web-handoff/consume` | 公开（限流） | 消费免登凭证并下发门户 Refresh Cookie + `new_api_has_session=1` + `AuthBundle` |
 | `GET /api/v1/products` | 公开 | 返回产品矩阵（驱动顶部下拉菜单与 `/products`）与桌面端四平台下载配置 |
 | `GET/PUT /api/v1/admin/client-config/models` | 管理员 | 管理 `moulimouli-cloud` 模型目录覆盖、分组可见性、订阅门槛与自动同步开关 |

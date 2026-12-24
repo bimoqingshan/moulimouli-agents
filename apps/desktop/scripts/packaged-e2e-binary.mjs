@@ -65,8 +65,11 @@ export function resolvePackagedE2eBinaryPath(packageRoot, platform = process.pla
 			? [resolveWindowsVersionedBinary(join(releaseRoot, "win-unpacked"))]
 			: platform === "darwin"
 				? [
+						join(releaseRoot, "mac-arm64", "MouliMouli.app", "Contents", "MacOS", "Astravia"),
 						join(releaseRoot, "mac-arm64", "Astravia.app", "Contents", "MacOS", "Astravia"),
+						join(releaseRoot, "mac", "MouliMouli.app", "Contents", "MacOS", "Astravia"),
 						join(releaseRoot, "mac", "Astravia.app", "Contents", "MacOS", "Astravia"),
+						join(releaseRoot, "mac-x64", "MouliMouli.app", "Contents", "MacOS", "Astravia"),
 						join(releaseRoot, "mac-x64", "Astravia.app", "Contents", "MacOS", "Astravia"),
 					]
 				: platform === "linux"

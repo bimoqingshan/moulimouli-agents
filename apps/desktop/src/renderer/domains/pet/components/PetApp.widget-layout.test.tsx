@@ -78,6 +78,32 @@ describe("PetApp widget layout", () => {
 		expect(root?.className).not.toContain("inset-0");
 	});
 
+	it("opens with Mouli and still lets the user play an existing action", () => {
+		const idleUrl = "asset://local/mouli_idle.webm";
+		const workUrl = "asset://local/typing.webm";
+		const params = new URLSearchParams({
+			mouli_idle: idleUrl,
+			stoat_work_laptop_typing_desk_cushion: workUrl,
+		});
+		window.history.replaceState({}, "", `?${params}`);
+		const pause = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+		const load = vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {});
+		const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+		const bridge = installPetBridge();
+		const view = render(<PetApp />);
+		try {
+			const video = view.container.querySelector("video");
+			expect(video?.getAttribute("src")).toBe(idleUrl);
+			act(() => bridge.dispatch({ type: "set-action", actionId: "stoat_work_laptop_typing_desk_cushion" }));
+			expect(video?.getAttribute("src")).toBe(workUrl);
+		} finally {
+			view.unmount();
+			pause.mockRestore();
+			load.mockRestore();
+			play.mockRestore();
+		}
+	});
+
 	it("applies session state even when idle auto switching is disabled", () => {
 		window.history.replaceState({}, "", "?autoMode=false");
 		const bridge = installPetBridge();

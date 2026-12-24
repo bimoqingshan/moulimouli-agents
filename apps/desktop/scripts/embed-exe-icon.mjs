@@ -20,7 +20,7 @@ const require = createRequire(import.meta.url);
 const ICON_GROUP_ID = 1;
 const ICON_LANGUAGE_ID = 0x409;
 
-export async function embedExeIcon(exePath, iconPath) {
+export async function embedExeIcon(exePath, iconPath, { productName } = {}) {
 	const { Data, NtExecutable, NtExecutableResource, Resource } = require("resedit");
 	const executable = NtExecutable.from(await readFile(exePath));
 	const res = NtExecutableResource.from(executable);
@@ -31,6 +31,16 @@ export async function embedExeIcon(exePath, iconPath) {
 		ICON_LANGUAGE_ID,
 		iconFile.icons.map((icon) => icon.data),
 	);
+	if (productName) {
+		const existing = Resource.VersionInfo.fromEntries(res.entries);
+		for (const info of existing.length ? existing : [Resource.VersionInfo.createEmpty()]) {
+			const languages = info.getAllLanguagesForStringValues();
+			for (const language of languages.length ? languages : [{ lang: ICON_LANGUAGE_ID, codepage: 1200 }]) {
+				info.setStringValues(language, { ...info.getStringValues(language), ProductName: productName, FileDescription: productName });
+			}
+			info.outputToResourceEntries(res.entries);
+		}
+	}
 	res.outputResource(executable);
 	await writeFile(exePath, Buffer.from(executable.generate()));
 	return iconFile.icons.length;

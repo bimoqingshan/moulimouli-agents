@@ -31,7 +31,7 @@ export interface DiagnosticsExportDialogViewLabels {
 	readonly showInFolder: string;
 	readonly failed: string;
 	/** 次要入口：打开 GitHub 的 Bug 反馈页，只是渠道之一。 */
-	readonly openIssue: string;
+	readonly openIssue?: string;
 	readonly close: string;
 }
 
@@ -45,7 +45,7 @@ export interface DiagnosticsExportDialogViewProps {
 	readonly errorMessage?: string;
 	readonly onExport: () => void;
 	readonly onShowInFolder: () => void;
-	readonly onOpenIssue: () => void;
+	readonly onOpenIssue?: () => void;
 	readonly onClose: () => void;
 }
 
@@ -204,15 +204,17 @@ export function DiagnosticsExportDialogView({
 									{exporting ? labels.exporting : labels.export}
 								</button>
 							)}
-							<button
-								type="button"
-								onClick={onOpenIssue}
-								className="inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-[12.5px] text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
-							>
-								<span className="icon-[mdi--github] h-3.5 w-3.5" />
-								{labels.openIssue}
-								<span className="icon-[mdi--open-in-new] h-3.5 w-3.5" />
-							</button>
+							{onOpenIssue && labels.openIssue && (
+								<button
+									type="button"
+									onClick={onOpenIssue}
+									className="inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-[12.5px] text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+								>
+									<span className="icon-[mdi--github] h-3.5 w-3.5" />
+									{labels.openIssue}
+									<span className="icon-[mdi--open-in-new] h-3.5 w-3.5" />
+								</button>
+							)}
 						</div>
 					</motion.div>
 				</motion.div>

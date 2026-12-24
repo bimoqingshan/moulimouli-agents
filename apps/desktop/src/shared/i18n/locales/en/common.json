@@ -1423,7 +1423,7 @@
 		"stepsTitle": "How to report",
 		"stepExport": "Click the button below and choose where to save the package",
 		"stepDescribe": "Write down what went wrong and how to reproduce it",
-		"stepAttach": "Send the package along with your description to the developers: attach it to a GitHub issue, or share it through a direct message or however you usually reach them",
+		"stepAttach": "Send the package and your description to the developers through your usual support channel",
 		"export": "Export diagnostics…",
 		"exporting": "Exporting…",
 		"saved": "Saved to ",

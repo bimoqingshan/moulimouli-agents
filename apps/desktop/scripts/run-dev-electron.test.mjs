@@ -5,7 +5,6 @@ import { join } from "node:path";
 import test from "node:test";
 import {
 	findMissingElectronRuntimeFiles,
-	readDevAppIconId,
 	resolveDevExeIconPath,
 	resolveDevLaunchEnvironment,
 } from "./run-dev-electron.mjs";
@@ -85,10 +84,9 @@ test("dev 壳把当前选中的图标嵌入 electron.exe", () => {
 		writeFileSync(join(projectRoot, "build", "icons", "pixel", "coding.ico"), "x");
 		writeFileSync(join(homePath, "desktop-config.json"), JSON.stringify({ appIconId: "coding" }));
 
-		assert.equal(readDevAppIconId(homePath), "coding");
 		assert.equal(
 			resolveDevExeIconPath({ projectRoot, homePath }),
-			join(projectRoot, "build", "icons", "pixel", "coding.ico"),
+			join(projectRoot, "build", "icon.ico"),
 		);
 	} finally {
 		rmSync(projectRoot, { recursive: true, force: true });

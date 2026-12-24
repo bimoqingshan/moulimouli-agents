@@ -73,7 +73,7 @@ const BUILTIN_NAV_ITEMS = [
 		type: "route",
 		path: "/agents" as const,
 		labelKey: "sidebar.nav.agents",
-		icon: "icon-[solar--bot-linear]",
+		icon: "icon-mouli",
 	},
 	{
 		type: "route",

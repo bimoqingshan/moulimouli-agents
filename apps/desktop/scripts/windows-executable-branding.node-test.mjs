@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { Data, NtExecutable, NtExecutableResource, Resource } from "resedit";
+import { embedExeIcon } from "./embed-exe-icon.mjs";
 import { verifyWindowsLayoutBranding } from "./windows-executable-branding.mjs";
 
 const vettaIconPath = join(import.meta.dirname, "..", "build", "icon.ico");
@@ -28,15 +29,17 @@ test("Windows layout branding rejects an unbranded application behind a branded 
 	const applicationPath = join(root, "versions", "1.2.3", "Astravia.exe");
 	try {
 		await mkdir(join(root, "versions", "1.2.3"), { recursive: true });
-		await writeExecutable(launcherPath, { productName: "Astravia", iconPath: vettaIconPath });
-		await writeExecutable(applicationPath, { productName: "Astravia", iconPath: vettaIconPath });
+		await writeExecutable(launcherPath, { productName: "MouliMouli", iconPath: vettaIconPath });
+		await writeExecutable(applicationPath, { productName: "MouliMouli", iconPath: vettaIconPath });
 		await verifyWindowsLayoutBranding(root, "1.2.3");
 
 		await writeExecutable(applicationPath, { productName: "Electron", iconPath: vettaIconPath });
 		await assert.rejects(() => verifyWindowsLayoutBranding(root, "1.2.3"), /has product name Electron/);
+		await embedExeIcon(applicationPath, vettaIconPath, { productName: "MouliMouli" });
+		await verifyWindowsLayoutBranding(root, "1.2.3");
 
-		await writeExecutable(applicationPath, { productName: "Astravia", iconPath: otherIconPath });
-		await assert.rejects(() => verifyWindowsLayoutBranding(root, "1.2.3"), /does not use the Astravia icon/);
+		await writeExecutable(applicationPath, { productName: "MouliMouli", iconPath: otherIconPath });
+		await assert.rejects(() => verifyWindowsLayoutBranding(root, "1.2.3"), /does not use the MouliMouli icon/);
 	} finally {
 		await rm(root, { recursive: true, force: true });
 	}

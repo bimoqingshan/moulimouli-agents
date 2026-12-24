@@ -1,8 +1,7 @@
 import { PixelMarioBlocks } from "@shared/components/mario/PixelMarioBlocks";
 import { Button } from "@shared/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@shared/components/ui/popover";
-import { SegmentedControl } from "@shared/components/ui/segmented-control";
-import { SELECT_TRIGGER_CLASS, Switch } from "@astravia-org/ui";
+import { SELECT_TRIGGER_CLASS } from "@astravia-org/ui";
 import { cn } from "@shared/lib/utils";
 import { PluginBackgroundLayer } from "@shared/components/plugin-decor/PluginBackgroundLayer";
 import {
@@ -16,6 +15,7 @@ import { memo, useEffect, useRef, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
 import { SettingsAiAssist } from "../ai-assist";
 import type { ChatBackgroundId } from "@shared/theme/chat-appearance";
+import { APP_ICON_DEFAULT_PREVIEW } from "../app-icon-previews";
 import { SETTINGS_SECTION } from "../registry";
 import { ChatAppearanceSettings } from "./ChatAppearanceSettings";
 import { ColorThemePicker } from "./ColorThemePicker";
@@ -23,11 +23,8 @@ import { DownloadButtonPreview } from "./DownloadButtonPreview";
 import { MotionSelect, SettingHeading, SettingRow, SettingSection } from "@astravia-org/theme-ui/settings";
 
 import { type UiFontFamily, fontStack } from "@shared/theme/ui-font";
-import type { AppIconId } from "@/shared/app-icon";
 import { useSettingsPageHeader } from "./useSettingsPageHeader";
 import type {
-	AppearanceAppIconGroup,
-	AppearanceAppIconOption,
 	AppearanceCursorOption,
 	AppearanceOrnamentOption,
 	AppearanceFontOption,
@@ -600,95 +597,6 @@ function SquircleIcon({ className, src }: { className?: string; src: string }): 
 	);
 }
 
-/**
- * 单个入口：显示当前图标与名字，点开 popover 在里面挑。无背景卡片。
- * 图标按风格分组，popover 顶部用分段器切换，每次打开先停在当前图标所在的那组。
- */
-function AppIconPicker({
-	groups,
-	onSelect,
-}: {
-	groups: AppearanceAppIconGroup[];
-	onSelect: (id: AppIconId) => void;
-}): JSX.Element | null {
-	const [open, setOpen] = useState(false);
-	const activeGroup = groups.find((group) => group.options.some((option) => option.active)) ?? groups[0];
-	const [tabId, setTabId] = useState(activeGroup?.id);
-	const current = activeGroup?.options.find((option) => option.active) ?? activeGroup?.options[0];
-	if (!current) return null;
-	const shownGroup = groups.find((group) => group.id === tabId) ?? activeGroup;
-	return (
-		<Popover
-			open={open}
-			onOpenChange={(next) => {
-				if (next) setTabId(activeGroup?.id);
-				setOpen(next);
-			}}
-		>
-			<PopoverTrigger asChild>
-				<button
-					type="button"
-					className={cn(
-						"group flex h-10 items-center gap-2 rounded-lg px-2 text-[12px] font-medium outline-none transition-colors",
-						SELECT_TRIGGER_CLASS,
-					)}
-				>
-					<SquircleIcon src={current.preview} className="h-6 w-6 shrink-0" />
-					<span className="min-w-0 flex-1 truncate text-left text-foreground">{current.label}</span>
-					<span className="icon-[mdi--chevron-down] ml-auto h-4 w-4 shrink-0 text-muted-foreground" />
-				</button>
-			</PopoverTrigger>
-			<PopoverContent align="end" className="w-[380px] p-3">
-				<SegmentedControl
-					className="mb-3 flex w-full [&>button]:flex-1"
-					items={groups.map((group) => ({ key: group.id, label: group.label }))}
-					value={shownGroup?.id ?? groups[0]?.id ?? "classic"}
-					onChange={setTabId}
-				/>
-				{/* 五列下每组都正好两行，切换分组时 popover 高度不变。 */}
-				<div className="grid grid-cols-5 gap-x-3 gap-y-3">
-					{shownGroup?.options.map((option) => (
-						<button
-							key={option.id}
-							type="button"
-							title={option.label}
-							onClick={() => {
-								onSelect(option.id);
-								setOpen(false);
-							}}
-							className="group flex w-full min-w-0 flex-col items-center gap-1.5 outline-none"
-						>
-							<span className="relative">
-								<SquircleIcon
-									src={option.preview}
-									className={cn(
-										"h-14 w-14 transition-transform group-hover:scale-105",
-										option.active ? "" : "opacity-90 group-hover:opacity-100",
-									)}
-								/>
-								{option.active && (
-									<span className="absolute -bottom-0.5 -right-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-primary">
-										<span className="icon-[mdi--check] h-3 w-3 text-primary-foreground" />
-									</span>
-								)}
-							</span>
-							{/* 名字放在图标宽度内截断：长名字（历史配置里的原始 id）不能横向压到邻格上。 */}
-							<span
-								className={cn(
-									"block w-full truncate text-center text-[11px]",
-									option.active ? "font-medium text-foreground" : "text-muted-foreground",
-								)}
-							>
-								{option.label}
-							</span>
-						</button>
-					))}
-				</div>
-			</PopoverContent>
-		</Popover>
-	);
-}
-
 function DecorPicker({
 	active,
 	ariaLabel,
@@ -766,7 +674,10 @@ export function AppearanceSettingsView({ model }: { model: AppearanceSettingsMod
 						data-setting-section-id={SETTINGS_SECTION["appearance-app-icon"].id}
 					>
 						<SettingRow title={model.labels.sections.appIcon} border={false}>
-							<AppIconPicker groups={model.appIconGroups} onSelect={model.actions.setAppIcon} />
+							<div className="flex items-center gap-2 text-sm text-foreground">
+								<SquircleIcon src={APP_ICON_DEFAULT_PREVIEW} className="size-6 shrink-0" />
+								<span>{model.labels.appName}</span>
+							</div>
 						</SettingRow>
 					</div>
 					{/*
@@ -861,7 +772,7 @@ export function AppearanceSettingsView({ model }: { model: AppearanceSettingsMod
 							id={SETTINGS_SECTION["appearance-cursor"].id}
 							data-setting-section-id={SETTINGS_SECTION["appearance-cursor"].id}
 						>
-							<SettingRow title={model.labels.sections.cursor} description={model.labels.cursorHint}>
+							<SettingRow title={model.labels.sections.cursor} description={model.labels.cursorHint} border={false}>
 								<DecorPicker
 									active={model.cursorOptions.find((option) => option.active)?.label}
 									ariaLabel={model.labels.sections.cursor}
@@ -872,17 +783,6 @@ export function AppearanceSettingsView({ model }: { model: AppearanceSettingsMod
 								</DecorPicker>
 							</SettingRow>
 						</div>
-						<SettingRow
-							title={model.labels.githubStarPrompt}
-							description={model.labels.githubStarPromptHint}
-							border={false}
-						>
-							<Switch
-								checked={model.githubStarVisible}
-								onCheckedChange={(checked) => model.actions.setGithubStarVisible(checked)}
-								aria-label={model.labels.githubStarPrompt}
-							/>
-						</SettingRow>
 					</SettingSection>
 			</div>
 

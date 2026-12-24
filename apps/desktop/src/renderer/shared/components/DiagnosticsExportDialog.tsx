@@ -14,7 +14,6 @@ export function DiagnosticsExportDialog(): JSX.Element {
 			errorMessage={model.errorMessage}
 			onExport={model.onExport}
 			onShowInFolder={model.onShowInFolder}
-			onOpenIssue={model.onOpenIssue}
 			onClose={model.onClose}
 		/>
 	);

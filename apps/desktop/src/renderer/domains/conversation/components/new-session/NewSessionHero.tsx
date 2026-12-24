@@ -8,7 +8,6 @@ import type {
 import { AgentAvatarView } from "@astravia-org/theme-ui/chat/AgentAvatarView";
 import { type CSSProperties, useRef } from "react";
 import { easeOut } from "./constants";
-import { GithubStarHeroLink } from "./GithubStarHeroLink";
 import "./NewSessionHero.css";
 import { HeroOrnamentSlot } from "./ornament/HeroOrnamentSlot";
 
@@ -37,7 +36,6 @@ export function NewSessionHero({
 			identity={identity}
 			mounted={mounted}
 			subtitle={subtitle}
-			subtitleTrailing={<GithubStarHeroLink />}
 		/>
 	);
 }

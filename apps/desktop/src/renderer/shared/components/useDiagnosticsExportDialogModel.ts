@@ -5,10 +5,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { isMac, isWindows } from "../lib/platform";
 
-/** 反馈页：渠道之一，用户也可以私下把诊断包发给开发者。 */
-export const DIAGNOSTICS_ISSUE_URL =
-	"https://github.com/maomaochong-ai/open-astravia/issues/new?template=bug-report.yml";
-
 export interface DiagnosticsExportDialogModel {
 	readonly visible: boolean;
 	readonly phase: DiagnosticsExportDialogPhase;
@@ -17,7 +13,6 @@ export interface DiagnosticsExportDialogModel {
 	readonly labels: DiagnosticsExportDialogViewLabels;
 	readonly onExport: () => void;
 	readonly onShowInFolder: () => void;
-	readonly onOpenIssue: () => void;
 	readonly onClose: () => void;
 }
 
@@ -69,10 +64,6 @@ export function useDiagnosticsExportDialogModel(): DiagnosticsExportDialogModel 
 		if (savedPath) void window.astravia.shell.showItemInFolder(savedPath);
 	}, [savedPath]);
 
-	const onOpenIssue = useCallback(() => {
-		void window.astravia.shell.openExternal(DIAGNOSTICS_ISSUE_URL);
-	}, []);
-
 	const onClose = useCallback(() => setOpen(false), [setOpen]);
 
 	return {
@@ -103,12 +94,10 @@ export function useDiagnosticsExportDialogModel(): DiagnosticsExportDialogModel 
 					? t("diagnosticsExport.showInExplorer")
 					: t("diagnosticsExport.showInFolder"),
 			failed: t("diagnosticsExport.failed"),
-			openIssue: t("diagnosticsExport.openIssue"),
 			close: t("diagnosticsExport.close"),
 		},
 		onExport,
 		onShowInFolder,
-		onOpenIssue,
 		onClose,
 	};
 }

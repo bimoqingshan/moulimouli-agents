@@ -2,7 +2,7 @@
 // 打包时放进 Astravia.app/Contents/PlugIns/，由 Info.plist 的 NSDockTilePlugIn 指向它。
 //
 // darwin-only，由 prepare-pack.js 调用。开发态没有 .app 包，Dock 不会加载插件，因此 dev 不需要它。
-// 编成 arm64 + x86_64 通用二进制，交叉打包另一架构时也能用。
+// 显式指定打包架构时只编译对应切片，未指定时生成通用二进制。
 //
 // 用法：node build-dock-tile-plugin.js --out <dir>
 
@@ -58,7 +58,11 @@ rmSync(bundlePath, { recursive: true, force: true });
 mkdirSync(macosDir, { recursive: true });
 
 const executablePath = join(macosDir, EXECUTABLE);
-const slices = ["arm64", "x86_64"].map((arch) => {
+const vendorPlatform = process.env.ASTRAVIA_VENDOR_PLATFORM;
+let architectures = ["arm64", "x86_64"];
+if (vendorPlatform === "darwin-arm64") architectures = ["arm64"];
+if (vendorPlatform === "darwin-x64") architectures = ["x86_64"];
+const slices = architectures.map((arch) => {
 	const slicePath = join(outDir, `${EXECUTABLE}-${arch}`);
 	execFileSync(
 		"swiftc",

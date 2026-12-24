@@ -1,4 +1,4 @@
-import { createWriteStream } from "node:fs";
+import { createWriteStream, existsSync } from "node:fs";
 import { chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { spawn } from "node:child_process";
 import { Readable } from "node:stream";
@@ -120,7 +120,8 @@ async function installBaseline(installerPath, installRoot) {
 		child.once("error", reject);
 		child.once("exit", (code) => (code === 0 ? resolve() : reject(new Error(`ditto exited with ${code}`))));
 	});
-	const appPath = join(extractedRoot, "Astravia.app");
+	const currentApp = join(extractedRoot, "MouliMouli.app");
+	const appPath = existsSync(currentApp) ? currentApp : join(extractedRoot, "Astravia.app");
 	const installedApp = join(installRoot, "Astravia.app");
 	await rm(installedApp, { recursive: true, force: true });
 	await rename(appPath, installedApp);

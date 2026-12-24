@@ -1,4 +1,3 @@
-import { useAppIcon } from "@shared/hooks/useAppIcon";
 import { useChatBackground } from "@shared/hooks/useChatBackground";
 import { useColorThemes } from "@shared/hooks/useColorThemes";
 import { useCursorStyle } from "@shared/hooks/useCustomCursor";
@@ -9,7 +8,7 @@ import { useNewSessionTexture } from "@shared/hooks/useNewSessionTexture";
 import { useTheme } from "@shared/hooks/useTheme";
 import { useUiFont } from "@shared/hooks/useUiFont";
 import { useUiZoom } from "@shared/hooks/useUiZoom";
-import { newSessionGithubStarVisibleAtom, pluginDecorAtom, type ThemeMode } from "@shared/store/atoms";
+import { pluginDecorAtom, type ThemeMode } from "@shared/store/atoms";
 import { CHAT_BACKGROUND_CATALOG, type ChatBackgroundId } from "@shared/theme/chat-appearance";
 import { type CursorStyle, STOAT_CURSOR_PREVIEW_URL } from "@shared/theme/cursor";
 import { NEW_SESSION_TEXTURE_CATALOG, type NewSessionTextureId } from "@shared/theme/new-session-texture";
@@ -19,15 +18,13 @@ import { useThemeRuntime } from "@shared/theme/runtime";
 import { THEME_MAP } from "@shared/theme/themes";
 import type { ThemeDef } from "@shared/theme/tokens";
 import type { UiFontFamily } from "@shared/theme/ui-font";
-import { useAtom, useAtomValue } from "jotai";
+import { useAtomValue } from "jotai";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { APP_ICON_GROUPS, type AppIconGroupId, type AppIconId } from "@/shared/app-icon";
 import { isAppearanceUiThemeEnabled } from "@/shared/feature-flags";
 import type { LanguagePreference } from "@/shared/i18n/config";
 import { UI_ZOOM_DEFAULT, UI_ZOOM_STEPS, uiZoomStepIndex } from "@/shared/ui-zoom";
 
-import { APP_ICON_PREVIEWS } from "../app-icon-previews";
 import { SETTINGS_SECTION } from "../registry";
 import { recordSettingsUsage } from "./recordSettingsUsage";
 
@@ -124,19 +121,6 @@ export interface AppearanceChatBackgroundOption {
 	pluginBackground?: PluginBackground;
 }
 
-export interface AppearanceAppIconOption {
-	active: boolean;
-	id: AppIconId;
-	label: string;
-	preview: string;
-}
-
-export interface AppearanceAppIconGroup {
-	id: AppIconGroupId;
-	label: string;
-	options: AppearanceAppIconOption[];
-}
-
 export interface AppearanceFontOption<T extends string = UiFontFamily> {
 	active: boolean;
 	hint: string;
@@ -155,16 +139,15 @@ export interface AppearanceSettingsModel {
 		/** 全局字体：界面、消息正文、代码与终端一起换。 */
 		setFont: (family: UiFontFamily) => void;
 		/** 应用图标：主进程立即换 Dock / 窗口图标并落盘。 */
-		setAppIcon: (id: AppIconId) => void;
 		/** 界面大小：只接受档位表里的值，主进程负责套用到主窗口。 */
 		setUiZoom: (factor: number) => void;
 		resetUiZoom: () => void;
 		setChatBackground: (id: ChatBackgroundId | PluginDecorId) => void;
 		/** 新会话页问候语末尾的「给 Astravia 点 Star」是否显示。 */
-		setGithubStarVisible: (visible: boolean) => void;
 	};
 	activeUiThemeId: string;
 	labels: {
+		appName: string;
 		/** 「新会话页装饰」这块合并区域的说明，点明装饰件与纹理只影响新会话页。 */
 		newSessionDecorHint: string;
 		newSessionDecorTitle: string;
@@ -187,8 +170,6 @@ export interface AppearanceSettingsModel {
 		cursorHint: string;
 		chatBackgroundHint: string;
 		title: string;
-		githubStarPrompt: string;
-		githubStarPromptHint: string;
 		uiZoomSliderLabel: string;
 		uiZoomReset: string;
 	};
@@ -198,7 +179,6 @@ export interface AppearanceSettingsModel {
 	mode: ThemeMode;
 	modeOptions: AppearanceModeOption[];
 	narrow: boolean;
-	appIconGroups: AppearanceAppIconGroup[];
 	ornamentId: OrnamentId | PluginDecorId;
 	ornamentOptions: AppearanceOrnamentOption[];
 	fontOptions: AppearanceFontOption[];
@@ -212,7 +192,6 @@ export interface AppearanceSettingsModel {
 	chatBackgroundId: ChatBackgroundId | PluginDecorId;
 	chatBackgroundOptions: AppearanceChatBackgroundOption[];
 	/** 新会话页右上角是否显示「给 Astravia 点 Star」。 */
-	githubStarVisible: boolean;
 	themeName: string;
 	themes: AppearanceColorThemeOption[];
 	uiThemes: AppearanceUiThemeOption[];
@@ -323,11 +302,9 @@ export function useAppearanceSettingsModel(): AppearanceSettingsModel {
 	const { mode, resolved: resolvedMode, themeName, setMode, setThemeName } = useTheme();
 	const { activeThemeId, availableThemes, selectTheme, status: themeRuntimeStatus } = useThemeRuntime();
 	const { languagePreference, setLanguage } = useLanguage();
-	const { iconId: appIconId, setIcon: setAppIcon } = useAppIcon();
 	const { ornament, setOrnament } = useHeroOrnament();
 	const { texture, setTexture } = useNewSessionTexture();
 	const decor = useAtomValue(pluginDecorAtom);
-	const [githubStarVisible, setGithubStarVisible] = useAtom(newSessionGithubStarVisibleAtom);
 	const { style: cursorStyle, setStyle: setCursorStyle } = useCursorStyle();
 	const { background, setBackground } = useChatBackground();
 	const { t } = useTranslation("settings");
@@ -335,20 +312,6 @@ export function useAppearanceSettingsModel(): AppearanceSettingsModel {
 
 	const { family: font, setFamily: setFont } = useUiFont();
 	const { factor: uiZoomFactor, setFactor: setUiZoomFactor, reset: resetUiZoomFactor } = useUiZoom();
-	const appIconGroups = useMemo<AppearanceAppIconGroup[]>(
-		() =>
-			APP_ICON_GROUPS.map((group) => ({
-				id: group.id,
-				label: t(`appIconGroup_${group.id}`),
-				options: group.icons.map((id) => ({
-					id,
-					active: appIconId === id,
-					label: t(`appIcon_${id}`),
-					preview: APP_ICON_PREVIEWS[id],
-				})),
-			})),
-		[appIconId, t],
-	);
 
 	const languages = useMemo<AppearanceLanguageOption[]>(
 		() => [
@@ -497,6 +460,7 @@ export function useAppearanceSettingsModel(): AppearanceSettingsModel {
 			newSessionDecorHint: t("newSessionDecorHint"),
 			newSessionDecorTitle: t("newSessionDecorTitle"),
 			ornamentHint: t("ornamentHint"),
+			appName: t("appName", { ns: "common" }),
 			sections: {
 				appIcon: t(SETTINGS_SECTION["appearance-app-icon"].titleKey),
 				language: t(SETTINGS_SECTION["appearance-language"].titleKey),
@@ -510,8 +474,6 @@ export function useAppearanceSettingsModel(): AppearanceSettingsModel {
 				theme: t(SETTINGS_SECTION["appearance-theme"].titleKey),
 				uiTheme: t(SETTINGS_SECTION["appearance-ui-theme"].titleKey),
 			},
-			githubStarPrompt: t("githubStarPrompt"),
-			githubStarPromptHint: t("githubStarPromptHint"),
 			textureHint: t("textureHint"),
 			cursorHint: t("cursorHint"),
 			chatBackgroundHint: t("chatBackgroundHint"),
@@ -547,15 +509,6 @@ export function useAppearanceSettingsModel(): AppearanceSettingsModel {
 				setBackground(id);
 				recordSettingsUsage({ tab: "appearance", action: "changed", target: "chat-background", value: id });
 			},
-			setGithubStarVisible: (visible) => {
-				setGithubStarVisible(visible);
-				recordSettingsUsage({
-					tab: "appearance",
-					action: "changed",
-					target: "github-star",
-					value: visible ? "shown" : "hidden",
-				});
-			},
 			setTexture: (id) => {
 				setTexture(id);
 				recordSettingsUsage({ tab: "appearance", action: "changed", target: "new-session-texture", value: id });
@@ -563,10 +516,6 @@ export function useAppearanceSettingsModel(): AppearanceSettingsModel {
 			setCursor: (style) => {
 				setCursorStyle(style);
 				recordSettingsUsage({ tab: "appearance", action: "changed", target: "cursor", value: style });
-			},
-			setAppIcon: (id) => {
-				setAppIcon(id);
-				recordSettingsUsage({ tab: "appearance", action: "changed", target: "app-icon", value: id });
 			},
 			setFont: (family) => {
 				setFont(family);
@@ -588,7 +537,6 @@ export function useAppearanceSettingsModel(): AppearanceSettingsModel {
 		}),
 		[
 			selectTheme,
-			setAppIcon,
 			setLanguage,
 			setMode,
 			setOrnament,
@@ -599,7 +547,6 @@ export function useAppearanceSettingsModel(): AppearanceSettingsModel {
 			setFont,
 			setUiZoomFactor,
 			resetUiZoomFactor,
-			setGithubStarVisible,
 		],
 	);
 
@@ -612,7 +559,6 @@ export function useAppearanceSettingsModel(): AppearanceSettingsModel {
 		mode,
 		modeOptions,
 		narrow,
-		appIconGroups,
 		ornamentId: ornament.id,
 		ornamentOptions,
 		showUiTheme: isAppearanceUiThemeEnabled(),
@@ -622,7 +568,6 @@ export function useAppearanceSettingsModel(): AppearanceSettingsModel {
 		cursorOptions,
 		chatBackgroundId: background.id,
 		chatBackgroundOptions,
-		githubStarVisible,
 		themeName,
 		themes,
 		font,

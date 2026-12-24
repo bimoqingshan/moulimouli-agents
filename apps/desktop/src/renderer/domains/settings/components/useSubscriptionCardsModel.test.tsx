@@ -4,8 +4,6 @@ import type { ReactNode } from "react";
 import { cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const api = vi.hoisted(() => ({ createWebHandoff: vi.fn() }));
-vi.mock("@shared/lib/api", () => api);
 vi.mock("react-i18next", () => ({
 	useTranslation: () => ({
 		t: (key: string, params?: Record<string, unknown>) =>
@@ -17,10 +15,14 @@ vi.mock("@shared/store/model-catalog", () => ({
 }));
 
 import { remoteProvidersAtom, subscriptionStatusAtom } from "@shared/store/atoms";
+import { SubscriptionActions } from "./SubscriptionActions";
 import { SubscriptionCards } from "./SubscriptionCards";
 import { selectPrimaryCloudProvider, useSubscriptionCardsModel } from "./useSubscriptionCardsModel";
 
 const openExternal = vi.fn(async (_url: string) => undefined);
+const cloudRequest = vi.fn();
+const handoffUrl = "https://portal.example.com/auth/handoff?token=abc&next=%2Fsubscriptions";
+const handoffResponse = { ok: true, status: 200, code: 0, data: { url: handoffUrl, expires_in: 120 } };
 
 function wrapper({ children }: { readonly children: ReactNode }): JSX.Element {
 	return <Provider store={createStore()}>{children}</Provider>;
@@ -29,10 +31,11 @@ function wrapper({ children }: { readonly children: ReactNode }): JSX.Element {
 describe("useSubscriptionCardsModel 升级入口", () => {
 	beforeEach(() => {
 		openExternal.mockClear();
-		api.createWebHandoff.mockReset();
+		cloudRequest.mockReset();
 		Object.defineProperty(window, "astravia", {
 			configurable: true,
 			value: {
+				cloud: { request: cloudRequest },
 				subscription: { getStatus: vi.fn(async () => ({ status: null })) },
 				shell: { openExternal },
 			},
@@ -43,22 +46,21 @@ describe("useSubscriptionCardsModel 升级入口", () => {
 		vi.clearAllMocks();
 	});
 
-	it("向当前企业后台申请一次性交接码，并在系统浏览器打开 SaaS 升级页", async () => {
-		api.createWebHandoff.mockResolvedValue({
-			url: "http://127.0.0.1:8790/upgrade?handoff=abc",
-			expires_in: 120,
+	it("点击升级套餐时请求跳转到订阅页，并使用系统浏览器打开后端返回的地址", async () => {
+		cloudRequest.mockResolvedValue(handoffResponse);
+		render(<SubscriptionActions />, { wrapper });
+		fireEvent.click(screen.getByRole("button", { name: "upgradePlan" }));
+		expect(cloudRequest).toHaveBeenCalledWith({
+			path: "/auth/web-handoff",
+			method: "POST",
+			body: { next: "/subscriptions" },
 		});
-		const { result } = renderHook(() => useSubscriptionCardsModel(), { wrapper });
-		result.current.actions.upgrade?.();
-		await waitFor(() => expect(api.createWebHandoff).toHaveBeenCalledTimes(1));
-		await waitFor(() =>
-			expect(openExternal).toHaveBeenCalledWith("http://127.0.0.1:8790/upgrade?handoff=abc"),
-		);
+		await waitFor(() => expect(openExternal).toHaveBeenCalledWith(handoffUrl));
 	});
 
 	it("申请交接码失败时不打开空地址并提示错误", async () => {
 		const warn = vi.spyOn(console, "error").mockImplementation(() => {});
-		api.createWebHandoff.mockRejectedValue(new Error("network down"));
+		cloudRequest.mockRejectedValue(new Error("network down"));
 		const { result } = renderHook(() => useSubscriptionCardsModel(), { wrapper });
 		result.current.actions.upgrade?.();
 		await waitFor(() => expect(warn).toHaveBeenCalled());
@@ -67,8 +69,8 @@ describe("useSubscriptionCardsModel 升级入口", () => {
 	});
 
 	it("交接码尚未返回时重复点击不会重复申请", async () => {
-		let resolveHandoff: ((value: { url: string; expires_in: number }) => void) | undefined;
-		api.createWebHandoff.mockReturnValue(
+		let resolveHandoff: ((value: typeof handoffResponse) => void) | undefined;
+		cloudRequest.mockReturnValue(
 			new Promise((resolve) => {
 				resolveHandoff = resolve;
 			}),
@@ -76,8 +78,8 @@ describe("useSubscriptionCardsModel 升级入口", () => {
 		const { result } = renderHook(() => useSubscriptionCardsModel(), { wrapper });
 		result.current.actions.upgrade?.();
 		result.current.actions.upgrade?.();
-		expect(api.createWebHandoff).toHaveBeenCalledTimes(1);
-		resolveHandoff?.({ url: "http://127.0.0.1:8790/upgrade?handoff=abc", expires_in: 120 });
+		expect(cloudRequest).toHaveBeenCalledTimes(1);
+		resolveHandoff?.(handoffResponse);
 		await waitFor(() => expect(openExternal).toHaveBeenCalledTimes(1));
 	});
 });

@@ -125,7 +125,12 @@ export default async function windowsVersionLayout(context) {
 	if (publishConfig?.provider) {
 		await writeWindowsAppUpdateConfig({ appOutDir: context.appOutDir, version, publishConfig });
 	}
-	await embedPackagedAppIcons({ appOutDir: context.appOutDir, version, iconPath });
+	await embedPackagedAppIcons({
+		appOutDir: context.appOutDir,
+		version,
+		iconPath,
+		embed: (path, icon) => embedExeIcon(path, icon, { productName: context.packager.appInfo.productName }),
+	});
 	// 签名必须放在所有 PE 写入之后（图标/版本资源已落完），否则签名会被后续写入作废。
 	const signing = windowsSigningFromEnv();
 	if (signing) {

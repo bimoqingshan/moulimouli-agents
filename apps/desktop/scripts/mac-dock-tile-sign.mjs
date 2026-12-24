@@ -93,7 +93,7 @@ export async function signDockTilePlugin(context) {
 			return;
 		}
 
-		const bundlePath = join(context.appOutDir, "Astravia.app", "Contents", "PlugIns", PLUGIN_BUNDLE_NAME);
+		const bundlePath = join(context.appOutDir, `${context.packager.appInfo.productFilename}.app`, "Contents", "PlugIns", PLUGIN_BUNDLE_NAME);
 		if (!existsSync(bundlePath)) {
 			throw new Error(`[dock-tile-sign] missing plugin bundle: ${bundlePath}`);
 		}

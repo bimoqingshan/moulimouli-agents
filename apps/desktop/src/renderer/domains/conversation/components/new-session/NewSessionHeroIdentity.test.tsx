@@ -7,7 +7,7 @@ import { createElement, type ReactNode, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetAgentTeamDirectoryForTest } from "@shared/agent-teams/agent-team-directory";
 import { NewSessionAgentSelector } from "./NewSessionAgentSelector";
-import { DefaultNewSessionHero } from "./NewSessionHero";
+import { NewSessionHero } from "./NewSessionHero";
 import type { NewSessionTargetKey } from "./target";
 import { useNewSessionTargetIdentity } from "./useNewSessionTargetIdentity";
 
@@ -50,7 +50,7 @@ function Harness(): JSX.Element {
 	return (
 		<>
 			<NewSessionAgentSelector selectedKey={targetKey} onSelect={setTargetKey} />
-			<DefaultNewSessionHero
+			<NewSessionHero
 				avatarAutoplay={false}
 				greetingTitle="Hi, Ada"
 				identity={identity}
@@ -95,6 +95,7 @@ describe("new session hero identity", () => {
 
 		expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Hi, Ada");
 		expect(screen.getByText("今天想做点什么")).toBeDefined();
+		expect(screen.queryByRole("button", { name: "githubStar.title" })).toBeNull();
 	});
 
 	it("shows the picked agent's name, description and avatar in place of the greeting", async () => {

@@ -103,7 +103,7 @@ describe("useUpdateRestartDialogModel", () => {
 		expect(result.current.updateOpen).toBe(false);
 	});
 
-	it("跨多个版本更新：更早的各版折叠列出，可打开完整更新记录", () => {
+	it("跨多个版本更新时，在弹窗内折叠列出各版说明", () => {
 		const { result } = setup();
 		open(result, {
 			phase: "available",
@@ -121,12 +121,11 @@ describe("useUpdateRestartDialogModel", () => {
 			{ id: "1.1.0", note: "- 1.1", title: "updateDialog.versionHeading" },
 		]);
 		expect(result.current.model.earlierTitle).toBe("updateDialog.earlierTitle");
-		expect(result.current.model.viewAll?.label).toBe("updateDialog.viewAll");
-		act(() => result.current.model.viewAll?.onClick());
-		expect(shell.openExternal).toHaveBeenCalledWith("https://github.com/maomaochong-ai/open-astravia/releases");
+		expect(result.current.model.viewAll).toBeUndefined();
+		expect(result.current.model.githubStar).toBeUndefined();
 	});
 
-	it("只跨一个版本时不显示更早的版本和完整记录入口", () => {
+	it("只跨一个版本时仅展示当前版本的更新说明", () => {
 		const { result } = setup();
 		open(result, { phase: "available", currentVersion: "1.0.0", latestVersion: "1.1.0", releaseNote: "- 新" });
 		expect(result.current.model.earlierReleaseNotes).toBeUndefined();

@@ -182,14 +182,14 @@ func diagnosticsDir() string {
 func launchFailureMessage(chinese bool, exitCode int, dir string) string {
 	code := uint32(exitCode)
 	if chinese {
-		return fmt.Sprintf("Astravia 没能启动（退出代码 0x%08X）。\n\n"+
-			"常见原因是安全软件拦截了 Astravia，或显卡驱动异常。可以把 Astravia 的安装目录加入安全软件的信任列表后再试。\n\n"+
+		return fmt.Sprintf("MouliMouli 没能启动（退出代码 0x%08X）。\n\n"+
+			"常见原因是安全软件拦截了 MouliMouli，或显卡驱动异常。可以把 MouliMouli 的安装目录加入安全软件的信任列表后再试。\n\n"+
 			"反馈问题时，请附上这个目录里的日志和崩溃转储：\n%s\n\n"+
 			"现在打开这个目录吗？", code, dir)
 	}
-	return fmt.Sprintf("Astravia could not start (exit code 0x%08X).\n\n"+
-		"This is usually caused by security software blocking Astravia, or by a graphics driver problem. "+
-		"Try adding the Astravia install folder to your security software's allow list, then start Astravia again.\n\n"+
+	return fmt.Sprintf("MouliMouli could not start (exit code 0x%08X).\n\n"+
+		"This is usually caused by security software blocking MouliMouli, or by a graphics driver problem. "+
+		"Try adding the MouliMouli install folder to your security software's allow list, then start MouliMouli again.\n\n"+
 		"When reporting the problem, please attach the logs and crash dumps from this folder:\n%s\n\n"+
 		"Open this folder now?", code, dir)
 }

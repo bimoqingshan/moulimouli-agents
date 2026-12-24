@@ -1423,7 +1423,7 @@
 		"stepsTitle": "怎么反馈",
 		"stepExport": "点下面的按钮，选好位置保存诊断包",
 		"stepDescribe": "写下遇到的问题和复现步骤",
-		"stepAttach": "把诊断包和问题描述一起发给开发者：可以附在 GitHub Issue 里，也可以通过私聊等你们平时沟通的方式发送",
+		"stepAttach": "通过平时的沟通渠道，将诊断包和问题描述一起发给开发者",
 		"export": "导出诊断包…",
 		"exporting": "正在导出…",
 		"saved": "已保存到 ",

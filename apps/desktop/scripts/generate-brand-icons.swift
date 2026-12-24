@@ -14,7 +14,11 @@ func require(_ condition: @autoclosure () -> Bool, _ message: String) throws {
     }
 }
 
-func renderIcon(size: Int, dock: Bool = false) throws -> Data {
+enum IconStyle {
+    case app, dock, menuBar
+}
+
+func renderIcon(size: Int, style: IconStyle = .app) throws -> Data {
     guard let source = NSImage(contentsOf: logoPath),
           let sourceCG = source.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
         throw NSError(domain: "MouliMouliIconGenerator", code: 2, userInfo: [NSLocalizedDescriptionKey: "Unable to read \(logoPath.path)"])
@@ -38,17 +42,22 @@ func renderIcon(size: Int, dock: Bool = false) throws -> Data {
     NSGraphicsContext.saveGraphicsState()
     NSGraphicsContext.current = context
     context.imageInterpolation = .high
-    if !dock {
+    if style == .app {
         let inset = CGFloat(size) * 0.08
         let rounded = CGRect(x: inset, y: inset, width: CGFloat(size) - inset * 2, height: CGFloat(size) - inset * 2)
         NSColor(calibratedRed: 0.035, green: 0.043, blue: 0.075, alpha: 1).setFill()
         NSBezierPath(roundedRect: rounded, xRadius: CGFloat(size) * 0.22, yRadius: CGFloat(size) * 0.22).fill()
     }
 
-    let side = CGFloat(size) * (dock ? 0.86 : 0.76)
+    let side = CGFloat(size) * (style == .app ? 0.76 : 0.86)
     let rect = CGRect(x: (CGFloat(size) - side) / 2, y: (CGFloat(size) - side) / 2, width: side, height: side)
     NSGraphicsContext.current?.cgContext.interpolationQuality = .high
     NSGraphicsContext.current?.cgContext.draw(sourceCG, in: rect)
+    if style == .menuBar {
+        context.cgContext.setBlendMode(.sourceIn)
+        context.cgContext.setFillColor(NSColor.black.cgColor)
+        context.cgContext.fill(CGRect(x: 0, y: 0, width: size, height: size))
+    }
     NSGraphicsContext.restoreGraphicsState()
 
     guard let data = bitmap.representation(using: .png, properties: [:]) else {
@@ -92,7 +101,13 @@ do {
     try FileManager.default.createDirectory(at: buildDirectory, withIntermediateDirectories: true)
 
     try renderIcon(size: 512).write(to: buildDirectory.appendingPathComponent("icon.png"), options: .atomic)
-    try renderIcon(size: 1024, dock: true).write(to: buildDirectory.appendingPathComponent("icon-dock.png"), options: .atomic)
+    try renderIcon(size: 1024, style: .dock).write(to: buildDirectory.appendingPathComponent("icon-dock.png"), options: .atomic)
+
+    let menuBarDirectory = buildDirectory.appendingPathComponent("tray/mac", isDirectory: true)
+    try FileManager.default.createDirectory(at: menuBarDirectory, withIntermediateDirectories: true)
+    for (size, name) in [(22, "trayTemplate.png"), (44, "trayTemplate@2x.png")] {
+        try renderIcon(size: size, style: .menuBar).write(to: menuBarDirectory.appendingPathComponent(name), options: .atomic)
+    }
 
     let icoEntries = try iconSizes.map { ($0, try renderIcon(size: $0)) }
     try writeICO(icoEntries, to: buildDirectory.appendingPathComponent("icon.ico"))
@@ -113,7 +128,7 @@ do {
     process.waitUntilExit()
     try require(process.terminationStatus == 0, "iconutil failed with exit code \(process.terminationStatus)")
     try FileManager.default.removeItem(at: iconset)
-    print("Generated icon.png, icon.ico, icon.icns, and icon-dock.png from \(logoPath.path)")
+    print("Generated app, Dock, and macOS menu bar icons from \(logoPath.path)")
 } catch {
     fputs("[generate-brand-icons] \(error.localizedDescription)\n", stderr)
     exit(1)

@@ -178,7 +178,7 @@ export function useSubscriptionCardsModel(): SubscriptionCardsModel {
 		upgradeInFlight.current = true;
 		// desktop 不内嵌收银台：向当前企业后台申请一次性交接码，再用系统浏览器打开 SaaS 升级页。
 		recordSettingsUsage({ tab: "subscription", action: "selected", target: "upgrade-saas-page" });
-		void createWebHandoff()
+		void createWebHandoff("/subscriptions")
 			.then((handoff) => window.astravia.shell.openExternal(handoff.url))
 			.catch((error: unknown) => {
 				console.error("[SubscriptionCards] upgrade handoff failed", error);

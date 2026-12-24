@@ -846,7 +846,7 @@ const extraResources = resolveExtraResources();
 // Write electron-builder config
 const builderConfig = {
 	appId: "com.astravia.desktop",
-	productName: "Astravia",
+	productName: "MouliMouli",
 	executableName: "Astravia",
 	// Linux 桌面入口名与 Wayland/X11 的 app_id 必须一致，否则固定到程序坞后找不到窗口。
 	// 这件事由下文的 linux.syncDesktopName 完成：它读应用 package.json 的 desktopName。
@@ -860,7 +860,7 @@ const builderConfig = {
 	...(releaseInfo ? { releaseInfo } : {}),
 	files: ["**/*", ...extraResources.map(({ from }) => `!${from}/**/*`), `!${macDockTileStageDir}/**/*`],
 	protocols: {
-		name: "Astravia",
+		name: "MouliMouli",
 		schemes: ["astravia"],
 	},
 	fileAssociations: [ASTRAVIA_PLUGIN_FILE_ASSOCIATION],
@@ -900,6 +900,7 @@ const builderConfig = {
 		//   - NSLocalNetworkUsageDescription：macOS 14+ 触发本地网络权限弹窗
 		//   - NSBonjourServices：协助 TCC 识别 app 需要本地网络访问
 		extendInfo: {
+			CFBundleDisplayName: "MouliMouli",
 			// 应用没运行时 Dock 加载的图标插件，见 native/dock-tile。
 			NSDockTilePlugIn: "AstraviaDockTile.docktileplugin",
 			NSAppTransportSecurity: {
@@ -923,6 +924,7 @@ const builderConfig = {
 	// 之后弹原生密码框对 /Applications/Astravia.app 执行 xattr -dr com.apple.quarantine。
 	// 签名+公证构建不存在「已损坏」问题，退回两图标常规版式。
 	dmg: {
+		title: "MouliMouli ${version}",
 		background: "build/background.png",
 		window: { width: 660, height: 440 },
 		iconSize: 100,

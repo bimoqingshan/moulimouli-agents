@@ -39,6 +39,11 @@
 @source inline("icon-[solar--folder-with-files-linear]");
 @source inline("icon-[mdi--source-branch]");
 
+@utility icon-mouli {
+	background-color: currentColor;
+	mask: url("/icon.png") center / contain no-repeat;
+}
+
 @custom-variant dark (&:is([data-mode="dark"] *));
 /* Radix sets data-state="open"|"closed"; @astravia-org/ui uses data-open:/data-closed: utilities. */
 @custom-variant data-open (&:is([data-state="open"]));
