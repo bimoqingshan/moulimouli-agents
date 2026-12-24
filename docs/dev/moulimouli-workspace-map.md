@@ -8,7 +8,7 @@
 
 | 项目 | 本机路径 | Git 远端 | 当前/开发分支 | 核心职责 | 推荐本地端口 |
 | --- | --- | --- | --- | --- | --- |
-| **客户端栈**（本仓） | `/Users/apple/Desktop/moulimouli-agents` | `open-astravia` 二开 | `moulimouli/dev`（基于 `main` `0.6.53`） | Electron 桌面端（Win/Mac/Linux）、CLI、插件/主题 SDK、品牌换皮与移动端遥控 | Vite Dev |
+| **客户端栈**（本仓） | `/Users/apple/Desktop/moulimouli-agents` | `open-astravia` 二开 | `moulimouli/dev`（基于 `main` `0.6.54`） | Electron 桌面端（Win/Mac/Linux）、CLI、插件/主题 SDK、品牌换皮与移动端遥控 | Vite Dev |
 | **一体化商业后端与模型网关** | `/Users/apple/Desktop/moulimouli-api` | `https://github.com/bimoqingshan/moulimouli-api.git` | `codex/upstream-sync-guide` | 统一账号、支付、订阅、兑换码、Relay 网关；并通过隔离的 `client_v1_*` 垂直切片提供 `/api/v1/*`、`/llm/v1/*` 与首页「产品」下拉菜单 | `3000` |
 | *早期 BFF 原型（已归档参考）* | `/Users/apple/Desktop/moulimouli-cloud` | `https://github.com/bimoqingshan/moulimouli-cloud.git` | `main` | 早期 Bun/SQLite 独立 BFF 原型，已由 `moulimouli-api` 的 `client_v1_*` 切片合并取代，不再作为运行必需组件 | — |
 

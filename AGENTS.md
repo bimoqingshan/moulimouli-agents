@@ -12,7 +12,7 @@ Astravia 是一套 AI Agent 产品栈。**本仓库是客户端侧的开源仓�
 
 ## MouliMouli 二开与品牌规约（强制）
 
-本仓库当前基于 OpenAstravia `0.6.53` 进行 **MouliMouli** 商业化二开（分支 `moulimouli/dev`），所有后续会话必须遵守以下红线：
+本仓库当前基于 OpenAstravia `0.6.54` 进行 **MouliMouli** 商业化二开（分支 `moulimouli/dev`），所有后续会话必须遵守以下红线：
 
 - **双仓一体化架构**：本仓是客户端栈；统一商业后端、Web 门户与模型网关在 `/Users/apple/Desktop/moulimouli-api`（通过隔离的 `client_v1_*` 垂直切片提供 `/api/v1/*` 与 `/llm/v1/*`）。早期原型 `/Users/apple/Desktop/moulimouli-cloud` 仅作归档参考，不再作为运行依赖。
 - **用户可见层品牌红线（严禁新写 `Astravia` 或 `MaoMao`）**：

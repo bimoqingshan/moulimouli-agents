@@ -32,6 +32,10 @@ public struct AppPlatform {
 	public var configureManager: ((inout ChannelManagerOptions) -> Void)?
 	public var configurePairing: ((inout PairingFlowOptions) -> Void)?
 	public var inviteLookup = InviteCodeLookup()
+	/// Where the plugin view files fetched from the desktop are kept, so a launch need not fetch them
+	/// again. The system may clear it. Nil keeps them in the temporary directory.
+	public var pluginAssetsDirectory: URL?
+
 
 	public init(settings: KeyValueStore, secrets: KeyValueStore, cache: SessionCache, createTransport: @escaping TransportFactory, deviceName: String, onTurnEnd: (() -> Void)? = nil) {
 		self.settings = settings
@@ -47,6 +51,19 @@ public struct AppPlatform {
 	}
 }
 
+/// Per-session observable container so streaming events in a background session
+/// never invalidate the view currently displaying another session.
+@Observable
+public final class TranscriptBox {
+	public internal(set) var state: TranscriptState
+	/// Incremented whenever a full history snapshot (cache or desktop) replaces items.
+	public internal(set) var historyGeneration = 0
+
+	init(_ state: TranscriptState = .empty) {
+		self.state = state
+	}
+}
+
 /// The phone's whole state and every user action (port of the zustand `app-store.ts`).
 @Observable
 public final class AppModel {
@@ -55,6 +72,7 @@ public final class AppModel {
 	static let projectsKeyPrefix = "astravia.projects."
 	static let modelsKeyPrefix = "astravia.models."
 	static let lastModelKeyPrefix = "astravia.lastModel."
+	static let favoriteModelsKey = "astravia.favoriteModels"
 
 	public private(set) var ready = false
 	public private(set) var paired = false
@@ -77,6 +95,8 @@ public final class AppModel {
 	/// The model and level last used on this desktop, to start or switch a session;
 	/// New Session starts on it. Kept across launches.
 	public private(set) var lastModelChoice = ModelChoice()
+	/// User-starred model keys (`provider/modelId`), kept across launches.
+	public private(set) var favoriteModelKeys: Set<String> = []
 	/// Skills the composer may reference, per project; "" holds the global ones.
 	/// In memory only: `loadSkills` refreshes a list each time the picker opens.
 	public private(set) var skillCatalogs: [String: SkillCatalog] = [:]
@@ -95,6 +115,11 @@ public final class AppModel {
 	/// The desktop's pointer shape while the remote desktop is open; nil until it says, or
 	/// from a desktop that cannot (the phone then draws a plain arrow).
 	public private(set) var screenCursor: RemoteScreenCursor?
+	/// The tools whose calls a plugin draws in a web view, and the host page's version.
+	/// Empty until the desktop that declares `pluginViews` has answered.
+	public private(set) var pluginViews: RemotePluginViews = .empty
+	/// What the plugin view web views are served from; replaced with each desktop.
+	@ObservationIgnored public private(set) var pluginAssets: PluginAssetCache
 
 	@ObservationIgnored private let platform: AppPlatform
 	@ObservationIgnored private let pairingStore: PairingStore
@@ -104,6 +129,7 @@ public final class AppModel {
 	@ObservationIgnored private var flow: PairingFlow?
 	@ObservationIgnored private var unsubscribe: [() -> Void] = []
 	@ObservationIgnored private var transcriptSave: [String: Task<Void, Never>] = [:]
+	@ObservationIgnored private var transcriptBoxes: [String: TranscriptBox] = [:]
 	@ObservationIgnored private var active = true
 	/// The remote desktop page is open; the desktop captures only while it is and the app is in front.
 	@ObservationIgnored private var screenOpen = false
@@ -119,6 +145,7 @@ public final class AppModel {
 	public init(platform: AppPlatform) {
 		self.platform = platform
 		pairingStore = PairingStore(settings: platform.settings, secrets: platform.secrets)
+		pluginAssets = PluginAssetCache(directory: Self.pluginAssetsDirectory(platform, desktopKey: nil), fetch: { _ in throw PluginViewError.offline })
 	}
 
 	public var online: Bool { link.isUsable }
@@ -130,6 +157,45 @@ public final class AppModel {
 	}
 
 	public func transcript(_ sessionId: String) -> TranscriptState { transcripts[sessionId] ?? .empty }
+
+	/// Observable container scoped to a single session; reading `.state` does not subscribe to
+	/// updates in other sessions.
+	public func transcriptBox(_ sessionId: String) -> TranscriptBox {
+		if let existing = transcriptBoxes[sessionId] { return existing }
+		let box = TranscriptBox(_transcripts[sessionId] ?? .empty)
+		transcriptBoxes[sessionId] = box
+		return box
+	}
+
+	private func setTranscript(_ sessionId: String, _ next: TranscriptState, historyLoaded: Bool = false) {
+		let previous = _transcripts[sessionId]
+		if previous != next {
+			transcripts[sessionId] = next
+		}
+		if let box = transcriptBoxes[sessionId] {
+			if box.state != next { box.state = next }
+			if historyLoaded { box.historyGeneration += 1 }
+		} else if historyLoaded {
+			let box = TranscriptBox(next)
+			box.historyGeneration = 1
+			transcriptBoxes[sessionId] = box
+		}
+	}
+
+	private func removeTranscript(_ sessionId: String) {
+		transcripts[sessionId] = nil
+		if let box = transcriptBoxes.removeValue(forKey: sessionId) {
+			box.state = .empty
+		}
+	}
+
+	private func resetAllTranscripts() {
+		transcripts = [:]
+		for box in transcriptBoxes.values {
+			box.state = .empty
+		}
+		transcriptBoxes.removeAll()
+	}
 
 	public func session(_ sessionId: String) -> RemoteSessionSummary? { sessions.first { $0.id == sessionId } }
 
@@ -143,6 +209,12 @@ public final class AppModel {
 		pairingStore.load()
 		identity = LinkIdentity(identity: pairingStore.getIdentity(), deviceId: loadDeviceId(), deviceName: platform.deviceName)
 		preferences = Preferences.decode(platform.settings.get(Self.preferencesKey))
+		if let raw = platform.settings.get(Self.favoriteModelsKey),
+		   let data = raw.data(using: .utf8),
+		   let keys = try? JSONDecoder().decode([String].self, from: data)
+		{
+			favoriteModelKeys = Set(keys)
+		}
 		if let current = pairingStore.getCurrent() { attachManager(current) }
 		ready = true
 	}
@@ -260,8 +332,11 @@ public final class AppModel {
 		newSessionModels = []
 		skillCatalogs = [:]
 		lastModelChoice = ModelChoice()
-		transcripts = [:]
+		resetAllTranscripts()
 		fileCache.removeAll()
+		pluginViews = .empty
+		let assets = pluginAssets
+		Task { await assets.removeAll() }
 		link = .offline
 	}
 
@@ -310,9 +385,10 @@ public final class AppModel {
 		skillCatalogs = [:]
 		lastModelChoice = platform.settings.get(Self.lastModelKeyPrefix + key)
 			.flatMap { try? JSONDecoder().decode(ModelChoice.self, from: Data($0.utf8)) } ?? ModelChoice()
-		transcripts = [:]
+		resetAllTranscripts()
 		freshSessions = []
 		fileCache.removeAll()
+		resetPluginViews(for: key)
 		link = .offline
 		startManager(record)
 	}
@@ -335,10 +411,13 @@ public final class AppModel {
 		let manager = ChannelManager(options: options)
 		self.manager = manager
 		unsubscribe.append(manager.subscribe { [weak self] next in
-			guard let self else { return }
+				guard let self else { return }
 			let wasOnline = self.link.isUsable
+			let couldShowViews = self.canShowPluginViews
 			self.link = next
 			if !wasOnline, next.isUsable { Task { await self.refreshSessions() } }
+			// The desktop's capabilities arrive after the link is up, so this is also where a phone first learns it may ask.
+			if !couldShowViews, self.canShowPluginViews { Task { await self.refreshPluginViews() } }
 		})
 		unsubscribe.append(manager.onEvent { [weak self] event in self?.handleEvent(event) })
 		manager.setForeground(active)
@@ -411,19 +490,24 @@ public final class AppModel {
 	// MARK: Events
 
 	private func dispatch(_ sessionId: String, _ action: TranscriptAction) {
-		let next = TranscriptReducer.reduce(transcripts[sessionId] ?? .empty, action)
-		transcripts[sessionId] = next
+		let current = _transcripts[sessionId] ?? .empty
+		let next = TranscriptReducer.reduce(current, action)
+		let historyLoaded: Bool = if case .history = action { true } else { false }
+		setTranscript(sessionId, next, historyLoaded: historyLoaded)
 		scheduleTranscriptSave(sessionId, next)
 	}
 
-	private static let cachedItems = 160
+	/// Matches `historyPage` so restoring from disk never loads 4x more rows than the
+	/// desktop's first page, avoiding a sudden height collapse when live history arrives.
+	static let cachedItems = historyPage
 
 	private func scheduleTranscriptSave(_ sessionId: String, _ transcript: TranscriptState) {
 		guard let key = desktopKey, !transcript.stale, transcript.loaded else { return }
 		transcriptSave[sessionId]?.cancel()
-		transcriptSave[sessionId] = schedule(after: 400) { [weak self] in
+		let delayMs: Double = transcript.sessionState.status.isActive ? 1_000 : 400
+		transcriptSave[sessionId] = schedule(after: delayMs) { [weak self] in
 			self?.transcriptSave[sessionId] = nil
-			// The newest pages only: what the chat fetched scrolling back is not worth reopening on.
+			// The newest page only: what the chat fetched scrolling back is not worth reopening on.
 			self?.platform.cache.saveTranscript(key, sessionId, Array(transcript.items.suffix(Self.cachedItems)))
 		}
 	}
@@ -506,12 +590,19 @@ public final class AppModel {
 			}
 		case .sessionResync:
 			awaitingOutput.removeAll()
-			transcripts = transcripts.mapValues { TranscriptReducer.reduce($0, .resync) }
+			let resynced = _transcripts.mapValues { TranscriptReducer.reduce($0, .resync) }
+			transcripts = resynced
+			for (sid, state) in resynced {
+				transcriptBoxes[sid]?.state = state
+			}
 			Task { await refreshSessions() }
 		case .deviceStatus:
 			followRelay(RemoteAPI.readDeviceStatus(event.payload)?.relayBaseUrl)
 			// Sent on every connection: a desktop that lost the phone for a moment forgot it was watching.
 			if screenOpen, active { syncScreen() }
+		case .pluginViews:
+			// A desktop that did not declare the capability is not asked, and what it pushes is not trusted either.
+			if link.desktop?.pluginViews == true, let views = RemoteAPI.readPluginViews(event.payload) { adoptPluginViews(views) }
 		case .screenStatus:
 			if screenOpen, active, let status = RemoteAPI.readScreenStatus(event.payload) { screen = status }
 		case .screenCursor:
@@ -563,13 +654,16 @@ public final class AppModel {
 	/// prompt and would wipe it off the chat. The chat already has everything then.
 	public func openSession(_ sessionId: String) async {
 		platform.signals?.withdraw(sessionId)
-		let fresh = freshSessions.remove(sessionId) != nil && transcripts[sessionId]?.stale == false
-		if transcripts[sessionId] == nil, let key = desktopKey, let cached = platform.cache.loadTranscript(key, sessionId) {
+		let fresh = freshSessions.remove(sessionId) != nil && _transcripts[sessionId]?.stale == false
+		if _transcripts[sessionId] == nil, let key = desktopKey,
+		   let cached = await platform.cache.loadTranscriptAsync(key, sessionId),
+		   _transcripts[sessionId] == nil
+		{
 			var restored = TranscriptState.empty
-			restored.items = cached
+			restored.items = Array(cached.suffix(Self.cachedItems))
 			restored.loaded = true
 			restored.stale = true
-			transcripts[sessionId] = restored
+			setTranscript(sessionId, restored, historyLoaded: true)
 		}
 		do {
 			let manager = try requireManager()
@@ -781,7 +875,7 @@ public final class AppModel {
 			at: WallClock.nowMs(),
 			attachments: attachments.map { TranscriptAttachment(kind: $0.kind, name: $0.name) }
 		))
-		transcripts[localId] = transcript
+		setTranscript(localId, transcript, historyLoaded: true)
 		startingSessions.insert(localId)
 		rememberModel(ModelChoice(modelKey: modelKey, thinkingLevel: thinkingLevel))
 		Task {
@@ -789,13 +883,15 @@ public final class AppModel {
 			do {
 				let target = try await createSession(projectCwd: projectCwd)
 				// Hand the chat over before anything is sent, so the desktop's events land in it.
-				transcripts[target] = transcripts.removeValue(forKey: localId)
+				let handedOver = _transcripts[localId] ?? .empty
+				removeTranscript(localId)
+				setTranscript(target, handedOver, historyLoaded: true)
 				startedSessions[localId] = target
 				await configure(target, modelKey: modelKey, thinkingLevel: thinkingLevel)
 				try await deliver(target, trimmed, attachments: attachments, echo: false)
 				freshSessions.insert(target)
 			} catch {
-				transcripts[localId] = nil
+				removeTranscript(localId)
 				reportError(error)
 				onFailure()
 			}
@@ -919,7 +1015,7 @@ public final class AppModel {
 		do {
 			_ = try await requireManager().request(.sessionDelete, sessionId: sessionId)
 			sessions.removeAll { $0.id == sessionId }
-			transcripts[sessionId] = nil
+			removeTranscript(sessionId)
 			models[sessionId] = nil
 			// Saving the list without it drops its cached transcript too.
 			if let key = desktopKey { platform.cache.saveSessions(key, sessions) }
@@ -989,12 +1085,120 @@ public final class AppModel {
 		return manager
 	}
 
+	// MARK: Plugin views
+
+	/// The desktop declares `pluginViews` and the link is up: the only time the phone sends those requests.
+	public var canShowPluginViews: Bool { link.isUsable && link.desktop?.pluginViews == true }
+
+	/// The plugin that draws `toolName`'s calls, if the desktop has one.
+	public func pluginView(for toolName: String) -> RemotePluginView? { pluginViews.view(for: toolName) }
+
+	/// Reads the desktop's view list; also the answer to `file_changed`.
+	public func refreshPluginViews() async {
+		guard canShowPluginViews, let manager else { return }
+		do {
+			let result = try await manager.request(.pluginViews)
+			guard self.manager === manager, let views = RemoteAPI.readPluginViews(result) else { return }
+			adoptPluginViews(views)
+		} catch {
+			if !(error is LinkOfflineError) { log.error("plugin.views failed: \(String(describing: type(of: error)), privacy: .public)") }
+		}
+	}
+
+	private func adoptPluginViews(_ views: RemotePluginViews) {
+		guard views != pluginViews else { return }
+		pluginViews = views
+		let assets = pluginAssets
+		Task { await assets.retain(views) }
+	}
+
+	private func resetPluginViews(for desktopKey: String) {
+		pluginViews = .empty
+		pluginAssets = PluginAssetCache(
+			directory: Self.pluginAssetsDirectory(platform, desktopKey: desktopKey),
+			fetch: { [weak self] request in
+				guard let self else { throw PluginViewError.offline }
+				return try await self.fetchPluginAsset(request)
+			},
+			onStale: { [weak self] in
+				Task { @MainActor in await self?.refreshPluginViews() }
+			},
+			chunkBytes: { [weak self] in
+				await self?.pluginAssetChunkBytes()
+			}
+		)
+	}
+
+	private static func pluginAssetsDirectory(_ platform: AppPlatform, desktopKey: String?) -> URL {
+		let root = platform.pluginAssetsDirectory ?? FileManager.default.temporaryDirectory.appending(path: "AstraviaPluginViews", directoryHint: .isDirectory)
+		// Each desktop has its own plugins, and a revision means nothing across two of them.
+		return root.appending(path: PluginAssetCache.component(String((desktopKey ?? "none").prefix(32))), directoryHint: .isDirectory)
+	}
+
+	private func pluginAssetChunkBytes() -> Int? {
+		RemoteFileReader.chunkBytes(on: link.channel)
+	}
+
+	private func fetchPluginAsset(_ request: RemotePluginAssetRequest) async throws -> RemotePluginAssetChunk {
+		let manager = try requirePluginViewManager()
+		guard let chunk = RemoteAPI.readPluginAssetChunk(try await manager.request(.pluginAsset, payload: request.json)) else {
+			throw PluginViewError.failed("malformed plugin.asset answer")
+		}
+		return chunk
+	}
+
+	/// One call of the session with its whole arguments and result; a view cannot be drawn from the previews the transcript keeps.
+	public func toolCall(_ sessionId: String, toolCallId: String) async throws(PluginViewError) -> RemoteToolCall {
+		do {
+			let manager = try requirePluginViewManager()
+			guard let call = RemoteAPI.readToolCall(try await manager.request(.toolCall, payload: ["toolCallId": .string(toolCallId)], sessionId: sessionId)) else {
+				throw PluginViewError.failed("malformed tool.call answer")
+			}
+			return call
+		} catch {
+			throw PluginViewError.from(error)
+		}
+	}
+
+	/// A view's call into its plugin's storage, run by the plugin on the desktop with its own permissions.
+	public func callPlugin(pluginId: String, method: String, args: [JSONValue]) async throws(PluginViewError) -> JSONValue {
+		do {
+			// Only the three storage methods are the phone's to send, whatever the page asks for.
+			guard RemotePluginCallMethod(rawValue: method) != nil else { throw PluginViewError.failed("method not available on the phone: \(method)") }
+			let manager = try requirePluginViewManager()
+			let payload: JSONValue = ["pluginId": .string(pluginId), "method": .string(method), "args": .array(args)]
+			return try await manager.request(.pluginCall, payload: payload)?["result"] ?? .null
+		} catch {
+			throw PluginViewError.from(error)
+		}
+	}
+
+	private func requirePluginViewManager() throws -> ChannelManager {
+		let manager = try requireManager()
+		guard online else { throw LinkOfflineError() }
+		guard link.desktop?.pluginViews == true else { throw PluginViewError.unsupportedDesktop }
+		return manager
+	}
+
 	public func setPreferences(_ update: (inout Preferences) -> Void) {
 		var next = preferences
 		update(&next)
 		preferences = next
 		if let data = try? JSONEncoder().encode(next), let text = String(data: data, encoding: .utf8) {
 			platform.settings.set(Self.preferencesKey, text)
+		}
+	}
+
+	public func toggleFavoriteModel(_ key: String) {
+		if favoriteModelKeys.contains(key) {
+			favoriteModelKeys.remove(key)
+		} else {
+			favoriteModelKeys.insert(key)
+		}
+		if let data = try? JSONEncoder().encode(favoriteModelKeys.sorted()),
+		   let text = String(data: data, encoding: .utf8)
+		{
+			platform.settings.set(Self.favoriteModelsKey, text)
 		}
 	}
 

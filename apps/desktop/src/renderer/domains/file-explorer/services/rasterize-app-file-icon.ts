@@ -116,6 +116,7 @@ export interface AppFileDragIconEntry {
  */
 export async function cacheAppFileDragIcons(
 	entries: readonly AppFileDragIconEntry[],
+	iconTheme = "builtin",
 	cacheDragIcon: (path: string, pngDataUrl: string) => void = (path, png) =>
 		window.astravia.fs.cacheDragIcon(path, png),
 ): Promise<void> {
@@ -123,7 +124,7 @@ export async function cacheAppFileDragIcons(
 	for (const entry of entries) {
 		if (!entry.path || seen.has(entry.path)) continue;
 		seen.add(entry.path);
-		const iconClass = getFileIcon(entry.name, entry.isDirectory, false);
+		const iconClass = getFileIcon(entry.name, entry.isDirectory, false, iconTheme);
 		const png = await rasterizeAppFileIconClass(iconClass);
 		if (png) cacheDragIcon(entry.path, png);
 	}

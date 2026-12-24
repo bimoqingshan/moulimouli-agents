@@ -37,6 +37,7 @@ export type { SettingSectionMeta } from "../settings/SettingChrome";
 export { SettingHeading, SettingRow, SettingSection } from "../settings/SettingChrome";
 export type { FileIconProps } from "../shared/FileIcon";
 export { FileIcon } from "../shared/FileIcon";
+export { FileIconThemeProvider, useFileIconThemeId } from "../shared/FileIconThemeContext";
 export type { KbdProps, KbdSize, KbdVariant } from "../shared/Kbd";
 export { Kbd } from "../shared/Kbd";
 export type { KbdKey, KbdPlatform } from "../shared/kbd-keys";
