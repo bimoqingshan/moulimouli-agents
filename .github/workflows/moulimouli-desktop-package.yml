@@ -89,7 +89,7 @@ jobs:
           const allTargets = {
             "macos-arm64": {
               platform: "macos-arm64",
-              runner: "macos-26",
+              runner: "macos-latest",
               command: "dist:mac:arm64",
               macArch: "arm64",
             },
