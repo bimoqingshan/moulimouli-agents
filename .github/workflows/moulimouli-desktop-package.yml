@@ -46,6 +46,11 @@ on:
         type: string
         required: false
         default: ""
+      source_run_id:
+        description: "Optional existing workflow run ID to publish already-built artifacts without rebuilding."
+        type: string
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -58,6 +63,7 @@ jobs:
     outputs:
       version: ${{ steps.resolve.outputs.version }}
       release_tag: ${{ steps.resolve.outputs.release_tag }}
+      should_build: ${{ steps.resolve.outputs.should_build }}
       matrix: ${{ steps.resolve.outputs.matrix }}
 
     steps:
@@ -70,6 +76,7 @@ jobs:
           TARGETS: ${{ inputs.targets }}
           FULL_FORMATS: ${{ inputs.full_formats }}
           RELEASE_TAG_INPUT: ${{ inputs.release_tag }}
+          SOURCE_RUN_ID: ${{ inputs.source_run_id }}
           SERVER_URL: ${{ inputs.server_url }}
           SITE_URL: ${{ inputs.site_url }}
           UPDATE_URL: ${{ inputs.update_url }}
@@ -83,6 +90,28 @@ jobs:
           const version = String(desktopPkg.version || "").trim();
           if (!version) {
             throw new Error("Missing version in apps/desktop/package.json");
+          }
+
+          const releaseTag = (process.env.RELEASE_TAG_INPUT || "").trim() || `moulimouli-v${version}`;
+          const sourceRunId = (process.env.SOURCE_RUN_ID || "").trim();
+          const outputPath = process.env.GITHUB_OUTPUT;
+
+          if (sourceRunId) {
+            appendFileSync(outputPath, `version=${version}\n`);
+            appendFileSync(outputPath, `release_tag=${releaseTag}\n`);
+            appendFileSync(outputPath, "should_build=false\n");
+            appendFileSync(outputPath, 'matrix={"include":[]}\n');
+
+            const summaryLines = [
+              "## MouliMouli Desktop Publish Plan",
+              "",
+              `- **Version**: \`${version}\``,
+              `- **Source run ID**: \`${sourceRunId}\` (republish existing artifacts without rebuilding)`,
+              `- **Release tag**: \`${releaseTag}\``,
+              "",
+            ];
+            appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${summaryLines.join("\n")}\n`);
+            process.exit(0);
           }
 
           const fullFormats = process.env.FULL_FORMATS === "true";
@@ -126,12 +155,11 @@ jobs:
           }
 
           const include = selectedKeys.map((key) => allTargets[key]);
-          const releaseTag = (process.env.RELEASE_TAG_INPUT || "").trim() || `moulimouli-v${version}`;
           const matrixJson = JSON.stringify({ include });
 
-          const outputPath = process.env.GITHUB_OUTPUT;
           appendFileSync(outputPath, `version=${version}\n`);
           appendFileSync(outputPath, `release_tag=${releaseTag}\n`);
+          appendFileSync(outputPath, "should_build=true\n");
           appendFileSync(outputPath, `matrix=${matrixJson}\n`);
 
           const summaryLines = [
@@ -158,6 +186,7 @@ jobs:
   package:
     name: package ${{ matrix.platform }}
     needs: plan
+    if: needs.plan.outputs.should_build == 'true'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
     strategy:
@@ -392,16 +421,28 @@ jobs:
   publish-release:
     name: publish GitHub Release
     needs: [plan, package]
-    if: inputs.publish_github_release == true
+    if: ${{ !failure() && !cancelled() && (inputs.publish_github_release == true || inputs.source_run_id != '') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: write
+      actions: read
 
     steps:
-      - name: Download packaged installers
+      - name: Download packaged installers (this run)
+        if: inputs.source_run_id == ''
         uses: actions/download-artifact@v4
         with:
+          pattern: moulimouli-desktop-*
+          merge-multiple: true
+          path: dist-release
+
+      - name: Download packaged installers (source run)
+        if: inputs.source_run_id != ''
+        uses: actions/download-artifact@v4
+        with:
+          run-id: ${{ inputs.source_run_id }}
+          github-token: ${{ github.token }}
           pattern: moulimouli-desktop-*
           merge-multiple: true
           path: dist-release

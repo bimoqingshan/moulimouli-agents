@@ -28,6 +28,9 @@ describe("MouliMouli desktop package workflow contracts", () => {
 		expect(inputs.speech_input.default).toBe("false");
 		expect(inputs.full_formats.default).toBe(false);
 		expect(inputs.publish_github_release.default).toBe(false);
+		expect(inputs.source_run_id.default).toBe("");
+		expect(workflow.jobs.plan.outputs.should_build).toBe("$" + "{{ steps.resolve.outputs.should_build }}");
+		expect(workflow.jobs.package.if).toBe("needs.plan.outputs.should_build == 'true'");
 	});
 
 	it("uses shared CI dependency installation and Windows sandbox action in order", () => {
@@ -60,11 +63,21 @@ describe("MouliMouli desktop package workflow contracts", () => {
 		expect(buildStep.run).toContain("xvfb-run --auto-servernum");
 	});
 
-	it("publishes GitHub Release only when explicitly requested with contents write permission", () => {
+	it("publishes GitHub Release from either this run or a specified source run", () => {
 		const publishJob = workflow.jobs["publish-release"];
 		expect(publishJob).toBeDefined();
 		expect(publishJob.needs).toEqual(["plan", "package"]);
-		expect(publishJob.if).toBe("inputs.publish_github_release == true");
-		expect(publishJob.permissions).toEqual({ contents: "write" });
+		expect(publishJob.if).toContain("inputs.publish_github_release == true");
+		expect(publishJob.if).toContain("inputs.source_run_id != ''");
+		expect(publishJob.permissions).toEqual({ contents: "write", actions: "read" });
+
+		const thisRunDownload = publishJob.steps.find((step) => step.name === "Download packaged installers (this run)");
+		const sourceRunDownload = publishJob.steps.find(
+			(step) => step.name === "Download packaged installers (source run)",
+		);
+		expect(thisRunDownload.if).toBe("inputs.source_run_id == ''");
+		expect(thisRunDownload.with["run-id"]).toBeUndefined();
+		expect(sourceRunDownload.if).toBe("inputs.source_run_id != ''");
+		expect(sourceRunDownload.with["run-id"]).toBe("$" + "{{ inputs.source_run_id }}");
 	});
 });
