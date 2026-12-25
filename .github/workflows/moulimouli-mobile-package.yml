@@ -1,0 +1,292 @@
+name: MouliMouli Mobile Package
+
+on:
+  workflow_dispatch:
+    inputs:
+      targets:
+        description: "Mobile platforms to build: all (Android + iOS), android, or ios."
+        type: choice
+        options:
+          - all
+          - android
+          - ios
+        default: all
+      publish_github_release:
+        description: "Create or update a GitHub Release with the packaged APK/IPA and print direct download links."
+        type: boolean
+        default: true
+      release_tag:
+        description: "Optional GitHub Release tag (defaults to moulimouli-v<apps/desktop/package.json version>)."
+        type: string
+        required: false
+        default: ""
+      ios_runner:
+        description: "macOS runner label for iOS archive (macos-26-intel avoids macos-26 arm64 capacity queues)."
+        type: choice
+        options:
+          - macos-26-intel
+          - macos-26
+        default: macos-26-intel
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    name: resolve mobile packaging plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.resolve.outputs.version }}
+      release_tag: ${{ steps.resolve.outputs.release_tag }}
+      build_android: ${{ steps.resolve.outputs.build_android }}
+      build_ios: ${{ steps.resolve.outputs.build_ios }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve mobile targets and version
+        id: resolve
+        shell: bash
+        env:
+          TARGETS: ${{ inputs.targets }}
+          RELEASE_TAG_INPUT: ${{ inputs.release_tag }}
+          PUBLISH_RELEASE: ${{ inputs.publish_github_release }}
+          IOS_RUNNER: ${{ inputs.ios_runner }}
+        run: |
+          node <<'EOF'
+          const { appendFileSync, readFileSync } = require("node:fs");
+
+          const desktopPkg = JSON.parse(readFileSync("apps/desktop/package.json", "utf8"));
+          const version = String(desktopPkg.version || "").trim();
+          if (!version) {
+            throw new Error("Missing version in apps/desktop/package.json");
+          }
+
+          const targets = (process.env.TARGETS || "all").trim();
+          const buildAndroid = targets === "all" || targets === "android";
+          const buildIos = targets === "all" || targets === "ios";
+          if (!buildAndroid && !buildIos) {
+            throw new Error(`Unsupported targets input: ${targets}`);
+          }
+
+          const releaseTag = (process.env.RELEASE_TAG_INPUT || "").trim() || `moulimouli-v${version}`;
+          const outputPath = process.env.GITHUB_OUTPUT;
+          appendFileSync(outputPath, `version=${version}\n`);
+          appendFileSync(outputPath, `release_tag=${releaseTag}\n`);
+          appendFileSync(outputPath, `build_android=${buildAndroid}\n`);
+          appendFileSync(outputPath, `build_ios=${buildIos}\n`);
+
+          const summaryLines = [
+            "## MouliMouli Mobile Package Plan",
+            "",
+            `- **Version**: \`${version}\``,
+            `- **Build Android**: \`${buildAndroid}\``,
+            `- **Build iOS**: \`${buildIos}\` (runner: \`${process.env.IOS_RUNNER}\`)`,
+            `- **Publish GitHub Release**: \`${process.env.PUBLISH_RELEASE}\``,
+            `- **Release tag**: \`${releaseTag}\``,
+            "",
+          ];
+          appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${summaryLines.join("\n")}\n`);
+          EOF
+
+  android:
+    name: build signed Android APK
+    needs: plan
+    if: needs.plan.outputs.build_android == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Prepare Android release signing
+        id: android-signing
+        env:
+          ASTRAVIA_ANDROID_KEYSTORE_BASE64: ${{ secrets.ASTRAVIA_ANDROID_KEYSTORE_BASE64 }}
+          ASTRAVIA_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ASTRAVIA_ANDROID_KEYSTORE_PASSWORD }}
+          ASTRAVIA_ANDROID_KEY_ALIAS: ${{ secrets.ASTRAVIA_ANDROID_KEY_ALIAS }}
+          ASTRAVIA_ANDROID_KEY_PASSWORD: ${{ secrets.ASTRAVIA_ANDROID_KEY_PASSWORD }}
+        run: node scripts/release/prepare-android-release.mjs
+
+      - name: Require Android signing credentials
+        shell: bash
+        env:
+          SIGNING_AVAILABLE: ${{ steps.android-signing.outputs.android_signing_available }}
+        run: |
+          if [ "${SIGNING_AVAILABLE}" != "true" ]; then
+            echo "::error::Missing ASTRAVIA_ANDROID_KEYSTORE_* repository secrets." >&2
+            exit 1
+          fi
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools platforms;android-36 build-tools;36.0.0
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-disabled: true
+
+      - name: Test Android host logic
+        working-directory: apps/mobile/client-android
+        run: bash ./gradlew --no-daemon :shared:testAndroidHostTest
+
+      - name: Build signed Android release APK
+        working-directory: apps/mobile/client-android
+        env:
+          ASTRAVIA_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ASTRAVIA_ANDROID_KEYSTORE_PASSWORD }}
+          ASTRAVIA_ANDROID_KEY_ALIAS: ${{ secrets.ASTRAVIA_ANDROID_KEY_ALIAS }}
+          ASTRAVIA_ANDROID_KEY_PASSWORD: ${{ secrets.ASTRAVIA_ANDROID_KEY_PASSWORD }}
+        run: bash ./gradlew --no-daemon -PastraviaSplitApks=true :androidApp:assembleRelease
+
+      - name: Verify and stage Android APK
+        shell: bash
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          set -euo pipefail
+          node scripts/release/prepare-android-release.mjs --stage-apk apps/mobile/client-android/androidApp/build/outputs/apk/release
+          "${ANDROID_HOME}/build-tools/36.0.0/apksigner" verify --verbose "${ASTRAVIA_ANDROID_APK_PATH}"
+
+          OUT_DIR="${RUNNER_TEMP}/moulimouli-mobile-android"
+          mkdir -p "${OUT_DIR}"
+          OUT_APK="MouliMouli-${VERSION}-android-arm64.apk"
+          cp "${ASTRAVIA_ANDROID_APK_PATH}" "${OUT_DIR}/${OUT_APK}"
+          (cd "${OUT_DIR}" && sha256sum "${OUT_APK}" > SHA256SUMS-android-arm64.txt)
+          cat "${OUT_DIR}/SHA256SUMS-android-arm64.txt"
+
+      - name: Upload Android APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: moulimouli-mobile-android
+          path: ${{ runner.temp }}/moulimouli-mobile-android/*
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0
+          overwrite: true
+
+      - name: Clean Android signing key
+        if: always()
+        shell: bash
+        run: |
+          if [ -n "${ASTRAVIA_ANDROID_KEYSTORE_PATH:-}" ]; then
+            rm -f -- "${ASTRAVIA_ANDROID_KEYSTORE_PATH}"
+          fi
+
+  ios:
+    name: build unsigned iOS IPA
+    needs: plan
+    if: needs.plan.outputs.build_ios == 'true'
+    runs-on: ${{ inputs.ios_runner }}
+    timeout-minutes: 60
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Test AstraviaKit localization and core logic
+        working-directory: apps/mobile/client-apple/AstraviaKit
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! swift test --no-parallel; then
+            echo "::notice::Retrying swift test after compiling Localizable.xcstrings into test bundle"
+            xcrun xcstringstool compile Sources/AstraviaKit/Resources/Localizable.xcstrings \
+              --output-directory "$(swift build --show-bin-path)/AstraviaKit_AstraviaKit.bundle"
+            swift test --no-parallel
+          fi
+
+      - name: Generate Xcode project
+        working-directory: apps/mobile/client-apple
+        run: |
+          brew install xcodegen
+          xcodegen generate
+
+      - name: Build unsigned iOS IPA
+        working-directory: apps/mobile/client-apple
+        run: scripts/build-ios-ipa.sh
+
+      - name: Stage iOS IPA and checksum
+        shell: bash
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          set -euo pipefail
+          OUT_DIR="${RUNNER_TEMP}/moulimouli-mobile-ios"
+          mkdir -p "${OUT_DIR}"
+          OUT_IPA="MouliMouli-${VERSION}-ios.ipa"
+          cp apps/mobile/client-apple/build/ios/Astravia-ios.ipa "${OUT_DIR}/${OUT_IPA}"
+          (cd "${OUT_DIR}" && shasum -a 256 "${OUT_IPA}" > SHA256SUMS-ios.txt)
+          cat "${OUT_DIR}/SHA256SUMS-ios.txt"
+
+      - name: Upload iOS IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: moulimouli-mobile-ios
+          path: ${{ runner.temp }}/moulimouli-mobile-ios/*
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0
+          overwrite: true
+
+  publish-release:
+    name: publish mobile GitHub Release assets
+    needs: [plan, android, ios]
+    if: ${{ !failure() && !cancelled() && inputs.publish_github_release == true }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download packaged mobile artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: moulimouli-mobile-*
+          merge-multiple: true
+          path: dist-mobile
+
+      - name: Upload mobile assets to GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.plan.outputs.release_tag }}
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          FILES=(dist-mobile/*)
+          if [ "${#FILES[@]}" -eq 0 ]; then
+            echo "No downloaded artifacts found in dist-mobile." >&2
+            exit 1
+          fi
+
+          if ! gh release view "${RELEASE_TAG}" --repo "${GH_REPO}" > /dev/null 2>&1; then
+            gh release create "${RELEASE_TAG}" \
+              --repo "${GH_REPO}" \
+              --title "MouliMouli v${VERSION}" \
+              --notes "MouliMouli packaged installers for v${VERSION}."
+          fi
+
+          gh release upload "${RELEASE_TAG}" "${FILES[@]}" --repo "${GH_REPO}" --clobber
+
+          {
+            echo "## Published Mobile Release Downloads"
+            echo ""
+            echo "Release: \`${RELEASE_TAG}\`"
+            echo ""
+            echo "| File | Direct Download URL |"
+            echo "| --- | --- |"
+            for file in "${FILES[@]}"; do
+              name="$(basename "${file}")"
+              echo "| \`${name}\` | https://github.com/${GH_REPO}/releases/download/${RELEASE_TAG}/${name} |"
+            done
+          } >> "${GITHUB_STEP_SUMMARY}"

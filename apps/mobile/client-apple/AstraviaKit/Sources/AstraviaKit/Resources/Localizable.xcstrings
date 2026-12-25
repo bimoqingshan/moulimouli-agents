@@ -41,13 +41,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Open Astravia to answer"
+            "value": "Open MouliMouli to answer"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "打开 Astravia 回答"
+            "value": "打开 MouliMouli 回答"
           }
         }
       }
@@ -104,13 +104,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Open Astravia for the latest"
+            "value": "Open MouliMouli for the latest"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "打开 Astravia 查看最新进度"
+            "value": "打开 MouliMouli 查看最新进度"
           }
         }
       }
@@ -592,13 +592,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tell Astravia what to do…"
+            "value": "Tell MouliMouli what to do…"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "指示 Astravia…"
+            "value": "指示 MouliMouli…"
           }
         }
       }
@@ -660,13 +660,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Allow the microphone and speech recognition for Astravia in Settings to dictate."
+            "value": "Allow the microphone and speech recognition for MouliMouli in Settings to dictate."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "需要在「设置」中允许 Astravia 使用麦克风和语音识别才能听写。"
+            "value": "需要在「设置」中允许 MouliMouli 使用麦克风和语音识别才能听写。"
           }
         }
       }
@@ -1136,13 +1136,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Astravia needs your choice"
+            "value": "MouliMouli needs your choice"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "Astravia 需要你的选择"
+            "value": "MouliMouli 需要你的选择"
           }
         }
       }
@@ -1915,7 +1915,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Update Astravia on your computer to view its files here."
+            "value": "Update MouliMouli on your computer to view its files here."
           }
         },
         "zh-Hans": {
@@ -2590,13 +2590,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Open Astravia Desktop on your computer and click “Connect Phone” in the top-right corner, then scan the code. You can also scan from Settings."
+            "value": "Open MouliMouli Desktop on your computer and click “Connect Phone” in the top-right corner, then scan the code. You can also scan from Settings."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "打开电脑上的 Astravia Desktop，点击右上角「手机扫码连接」后扫码配对；之后也可以在设置里重新扫码。"
+            "value": "打开电脑上的 MouliMouli Desktop，点击右上角「手机扫码连接」后扫码配对；之后也可以在设置里重新扫码。"
           }
         }
       }
@@ -3078,13 +3078,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This isn't a Astravia pairing code"
+            "value": "This isn't a MouliMouli pairing code"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "这不是 Astravia 的配对码"
+            "value": "这不是 MouliMouli 的配对码"
           }
         }
       }
@@ -3129,13 +3129,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "On your computer, open Astravia → Settings → Remote access. The 8-character code is next to the QR code. Works even when your phone is not next to the computer."
+            "value": "On your computer, open MouliMouli → Settings → Remote access. The 8-character code is next to the QR code. Works even when your phone is not next to the computer."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "在电脑上的 Astravia 打开「设置 → 远程连接」，二维码旁有 8 位连接码。手机不在电脑旁也能用。"
+            "value": "在电脑上的 MouliMouli 打开「设置 → 远程连接」，二维码旁有 8 位连接码。手机不在电脑旁也能用。"
           }
         }
       }
@@ -3350,13 +3350,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Looking for Astravia on your local network..."
+            "value": "Looking for MouliMouli on your local network..."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "正在监听局域网中的 Astravia 节点..."
+            "value": "正在监听局域网中的 MouliMouli 节点..."
           }
         }
       }
@@ -3469,13 +3469,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Open Astravia Desktop on your computer and click “Connect Phone” in the top-right corner to pair"
+            "value": "Open MouliMouli Desktop on your computer and click “Connect Phone” in the top-right corner to pair"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "打开电脑上的 Astravia Desktop，点击右上角「手机扫码连接」即可快速绑定"
+            "value": "打开电脑上的 MouliMouli Desktop，点击右上角「手机扫码连接」即可快速绑定"
           }
         }
       }
@@ -3554,13 +3554,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "On first connection, iPhone asks for Local Network access. Allow it; if you declined, turn it back on in Settings → Astravia."
+            "value": "On first connection, iPhone asks for Local Network access. Allow it; if you declined, turn it back on in Settings → MouliMouli."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "iPhone 首次连接会询问「本地网络」权限，请选择允许；拒绝后可到 设置 → Astravia 里重新打开。"
+            "value": "iPhone 首次连接会询问「本地网络」权限，请选择允许；拒绝后可到 设置 → MouliMouli 里重新打开。"
           }
         }
       }
@@ -3758,13 +3758,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "View only: taps and typing won’t reach the computer until Astravia is allowed in System Settings → Privacy & Security → Accessibility on the Mac."
+            "value": "View only: taps and typing won’t reach the computer until MouliMouli is allowed in System Settings → Privacy & Security → Accessibility on the Mac."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "只能看、不能操作：请在 Mac 的「系统设置 → 隐私与安全性 → 辅助功能」里允许 Astravia，手机上的点按和键盘才会生效。"
+            "value": "只能看、不能操作：请在 Mac 的「系统设置 → 隐私与安全性 → 辅助功能」里允许 MouliMouli，手机上的点按和键盘才会生效。"
           }
         }
       }
@@ -3860,13 +3860,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Turn on “Access away from this network” in Astravia on your computer to see its screen here."
+            "value": "Turn on “Access away from this network” in MouliMouli on your computer to see its screen here."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "请在电脑上的 Astravia「设置 → 远程连接」里打开「允许在外网访问」，才能在这里查看它的屏幕。"
+            "value": "请在电脑上的 MouliMouli「设置 → 远程连接」里打开「允许在外网访问」，才能在这里查看它的屏幕。"
           }
         }
       }
@@ -3877,13 +3877,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Remote control is off for this iPhone. Turn it on in Astravia on your computer: Settings → Remote access → this iPhone."
+            "value": "Remote control is off for this iPhone. Turn it on in MouliMouli on your computer: Settings → Remote access → this iPhone."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "这部 iPhone 的远程控制还没打开。请在电脑上的 Astravia「设置 → 远程连接」里，打开这部 iPhone 的「远程控制」。"
+            "value": "这部 iPhone 的远程控制还没打开。请在电脑上的 MouliMouli「设置 → 远程连接」里，打开这部 iPhone 的「远程控制」。"
           }
         }
       }
@@ -4047,13 +4047,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Your computer hasn’t let Astravia record its screen yet. On the Mac, open System Settings → Privacy & Security → Screen Recording, turn on Astravia, then restart Astravia."
+            "value": "Your computer hasn’t let MouliMouli record its screen yet. On the Mac, open System Settings → Privacy & Security → Screen Recording, turn on MouliMouli, then restart MouliMouli."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "电脑还没允许 Astravia 录制屏幕。请在 Mac 的「系统设置 → 隐私与安全性 → 屏幕录制」里打开 Astravia，然后重启 Astravia。"
+            "value": "电脑还没允许 MouliMouli 录制屏幕。请在 Mac 的「系统设置 → 隐私与安全性 → 屏幕录制」里打开 MouliMouli，然后重启 MouliMouli。"
           }
         }
       }
@@ -4098,13 +4098,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Update Astravia on your computer to see its screen from this iPhone."
+            "value": "Update MouliMouli on your computer to see its screen from this iPhone."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "请把电脑上的 Astravia 更新到最新版本，才能在 iPhone 上查看它的屏幕。"
+            "value": "请把电脑上的 MouliMouli 更新到最新版本，才能在 iPhone 上查看它的屏幕。"
           }
         }
       }
