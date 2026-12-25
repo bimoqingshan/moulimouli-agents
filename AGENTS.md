@@ -22,7 +22,7 @@ Astravia 是一套 AI Agent 产品栈。**本仓库是客户端侧的开源仓�
   - 内置桌面宠物角色名：`Mouli`
   - 所有新增或修改的用户可见文案（i18n 译文、弹窗、菜单、提示、标题、aria 属性）一律使用上述 MouliMouli 品牌名。
 - **上游低冲突保留边界（严禁随意重命名）**：
-  - 保留 `appId=com.astravia.desktop`、`executableName=Astravia`、`astravia://` URL Scheme（含 `astravia://oauth/callback`）、`~/.astravia` 配置目录、`ASTRAVIA_*` 环境变量前缀、`@astravia/*` workspace 包名与既有 i18n JSON 键名（只改译文值，不改键名）。
+  - 保留 `appId=com.astravia.desktop`、顶层 `executableName=Astravia`（Windows `Astravia.exe` / Linux `Astravia`，保护启动器、更新器与桌面入口兼容）、`astravia://` URL Scheme（含 `astravia://oauth/callback`）、`~/.astravia` 配置目录、`ASTRAVIA_*` 环境变量前缀、`@astravia/*` workspace 包名与既有 i18n JSON 键名（只改译文值，不改键名）。macOS 使用 `mac.executableName=MouliMouli`（`MouliMouli.app`）。
   - `apps/desktop/scripts/build-appshot-helper.js` 的 `APP_NAME` 已改为 `MouliMouli Computer Use`，但保留原 `BUNDLE_ID` 以兼容内部契约。
 - 详细双仓地图、接口契约与本地启动排障见 [`docs/dev/moulimouli-workspace-map.md`](docs/dev/moulimouli-workspace-map.md) 与 [`docs/dev/cloud-bff-newapi-contract.md`](docs/dev/cloud-bff-newapi-contract.md)。
 

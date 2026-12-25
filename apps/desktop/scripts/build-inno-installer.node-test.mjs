@@ -101,11 +101,11 @@ test("maps each Windows architecture to the electron-builder unpacked directory"
 
 test("names supplemental Windows packages per architecture", () => {
 	assert.deepEqual(windowsSupplementalArtifactNames("1.2.3"), [
-		"Astravia-1.2.3-win-x64.msi",
-		"Astravia-1.2.3-win-x64.zip",
+		"MouliMouli-1.2.3-win-x64.msi",
+		"MouliMouli-1.2.3-win-x64.zip",
 	]);
 	assert.deepEqual(windowsSupplementalArtifactNames("1.2.3", "arm64"), [
-		"Astravia-1.2.3-win-arm64.msi",
-		"Astravia-1.2.3-win-arm64.zip",
+		"MouliMouli-1.2.3-win-arm64.msi",
+		"MouliMouli-1.2.3-win-arm64.zip",
 	]);
 });

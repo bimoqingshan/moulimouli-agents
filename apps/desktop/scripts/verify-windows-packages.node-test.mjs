@@ -25,8 +25,8 @@ async function createLayout(root, version, { withUpdateFeed = true } = {}) {
 
 test("Windows supplemental package names are stable and versioned", () => {
 	assert.deepEqual(windowsSupplementalArtifactNames("1.2.3"), [
-		"Astravia-1.2.3-win-x64.msi",
-		"Astravia-1.2.3-win-x64.zip",
+		"MouliMouli-1.2.3-win-x64.msi",
+		"MouliMouli-1.2.3-win-x64.zip",
 	]);
 });
 

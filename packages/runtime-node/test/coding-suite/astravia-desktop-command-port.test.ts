@@ -34,6 +34,47 @@ describe("Node Astravia Desktop command port", () => {
 		expect(requestedFiles).toEqual([nodePath.join("/home/test/.astravia", "desktop-config.json")]);
 	});
 
+	it("prefers MouliMouli.app on macOS and falls back to Astravia.app", async () => {
+		const mouliPath = "/Applications/MouliMouli.app/Contents/MacOS/MouliMouli";
+		const legacyPath = "/Applications/Astravia.app/Contents/MacOS/Astravia";
+		const both = createNodeAstraviaDesktopCommandPort({
+			platform: "darwin",
+			environment: {},
+			astraviaHomePath: "/home/test/.astravia",
+			fileExists: async (filePath) => filePath === mouliPath || filePath === legacyPath,
+			readTextFile: async () => {
+				throw new Error("ENOENT");
+			},
+		});
+		await expect(both.locate()).resolves.toEqual({ path: mouliPath, staleConfiguredPath: undefined });
+
+		const legacyOnly = createNodeAstraviaDesktopCommandPort({
+			platform: "darwin",
+			environment: {},
+			astraviaHomePath: "/home/test/.astravia",
+			fileExists: async (filePath) => filePath === legacyPath,
+			readTextFile: async () => {
+				throw new Error("ENOENT");
+			},
+		});
+		await expect(legacyOnly.locate()).resolves.toEqual({ path: legacyPath, staleConfiguredPath: undefined });
+	});
+
+	it("prefers Programs\\MouliMouli\\Astravia.exe on Windows", async () => {
+		const mouliPath = nodePath.join("C:\\Users\\me\\AppData\\Local", "Programs", "MouliMouli", "Astravia.exe");
+		const legacyPath = nodePath.join("C:\\Users\\me\\AppData\\Local", "Programs", "Astravia", "Astravia.exe");
+		const port = createNodeAstraviaDesktopCommandPort({
+			platform: "win32",
+			environment: { LOCALAPPDATA: "C:\\Users\\me\\AppData\\Local" },
+			astraviaHomePath: "/home/test/.astravia",
+			fileExists: async (filePath) => filePath === mouliPath || filePath === legacyPath,
+			readTextFile: async () => {
+				throw new Error("ENOENT");
+			},
+		});
+		await expect(port.locate()).resolves.toEqual({ path: mouliPath, staleConfiguredPath: undefined });
+	});
+
 	it("reports a stale configured path when a default executable is available", async () => {
 		const port = createNodeAstraviaDesktopCommandPort({
 			platform: "darwin",

@@ -64,6 +64,7 @@ import {
 } from "./windows-taskbar-identity";
 
 const localAppData = "C:\\Users\\me\\AppData\\Local";
+const mouliMouliLauncher = `${localAppData}\\Programs\\MouliMouli\\Astravia.exe`;
 const defaultLauncher = `${localAppData}\\Programs\\Astravia\\Astravia.exe`;
 const storeExecutable = `${localAppData}\\Astravia\\versions\\0.6.39\\Astravia.exe`;
 const iconDirectory = `${localAppData}\\Astravia\\icons`;
@@ -91,8 +92,11 @@ describe("resolveWindowsLauncher", () => {
 		expect(launcher?.path).toBe(custom);
 	});
 
-	it("后台更新后没有开始菜单项：回落到默认安装目录，也没有则放弃", () => {
+	it("后台更新后优先回落到 Programs\\MouliMouli，缺失时兼容旧目录 Programs\\Astravia", () => {
 		const paths = { execPath: storeExecutable, localAppData };
+		expect(resolveWindowsLauncher(paths, existing(mouliMouliLauncher, defaultLauncher))?.path).toBe(
+			mouliMouliLauncher,
+		);
 		expect(resolveWindowsLauncher(paths, existing(defaultLauncher))?.path).toBe(defaultLauncher);
 		expect(resolveWindowsLauncher(paths, existing())).toBeUndefined();
 	});
@@ -190,15 +194,18 @@ describe("快捷方式跟随应用图标", () => {
 	it("换图标后任务栏固定项、桌面快捷方式与已开窗口一起换，换回默认后一起还原", async () => {
 		const identity = start();
 		let windowIcon: string | undefined;
+		let relaunchDisplayName: string | undefined;
 		const window = {
 			isDestroyed: () => false,
-			setAppDetails: (details: { appIconPath?: string }) => {
+			setAppDetails: (details: { appIconPath?: string; relaunchDisplayName?: string }) => {
 				windowIcon = details.appIconPath;
+				relaunchDisplayName = details.relaunchDisplayName;
 			},
 		};
 		windows.onWindowCreated?.({}, window);
 		windows.open.push(window);
 		expect(windowIcon).toBe("E:\\Astravia\\Astravia.exe");
+		expect(relaunchDisplayName).toBe("MouliMouli");
 
 		windows.appIcon = "mini";
 		await identity.sync();
@@ -220,6 +227,27 @@ describe("快捷方式跟随应用图标", () => {
 		windows.appIcon = "rabbit";
 		await Promise.all([first, identity.sync()]);
 		expect(icons()).toEqual([`${iconDirectory}\\rabbit.ico`, `${iconDirectory}\\rabbit.ico`]);
+	});
+
+	it("同步桌面与开始菜单中的 MouliMouli.lnk 快捷方式", async () => {
+		const mouliMouliStartMenu =
+			"C:\\Users\\me\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\MouliMouli\\MouliMouli.lnk";
+		const mouliMouliDesktop = "C:\\Users\\me\\Desktop\\MouliMouli.lnk";
+		windows.shortcuts.set(mouliMouliStartMenu, {
+			target: "E:\\Astravia\\Astravia.exe",
+			appUserModelId: WINDOWS_APP_USER_MODEL_ID,
+			icon: "",
+		});
+		windows.shortcuts.set(mouliMouliDesktop, {
+			target: "E:\\Astravia\\Astravia.exe",
+			appUserModelId: WINDOWS_APP_USER_MODEL_ID,
+			icon: "",
+		});
+		windows.appIcon = "mini";
+		await start().sync();
+		const mini = `${iconDirectory}\\mini.ico`;
+		expect(windows.shortcuts.get(mouliMouliStartMenu)?.icon).toBe(mini);
+		expect(windows.shortcuts.get(mouliMouliDesktop)?.icon).toBe(mini);
 	});
 
 	it("用默认图标时，不覆盖用户自己在快捷方式属性里换的图标", async () => {

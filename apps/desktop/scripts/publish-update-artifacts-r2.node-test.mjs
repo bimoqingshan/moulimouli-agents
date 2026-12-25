@@ -16,7 +16,7 @@ import {
 test("contentTypeFor publishes native package formats with package media types", () => {
 	assert.equal(contentTypeFor("astravia_1.2.3_amd64.deb"), "application/vnd.debian.binary-package");
 	assert.equal(contentTypeFor("astravia-1.2.3.x86_64.rpm"), "application/x-rpm");
-	assert.equal(contentTypeFor("Astravia-1.2.3-win-x64.msi"), "application/x-msi");
+	assert.equal(contentTypeFor("MouliMouli-1.2.3-win-x64.msi"), "application/x-msi");
 });
 
 test("stagedMetadataPrefix keeps pending metadata out of the live update directory", () => {
@@ -34,17 +34,17 @@ test("collectArtifacts uploads updater files and matching Windows supplements be
 			),
 			writeFile(join(directory, "Astravia Setup 1.2.3.exe"), "installer"),
 			writeFile(join(directory, "Astravia Setup 1.2.3.exe.blockmap"), "blockmap"),
-			writeFile(join(directory, "Astravia-1.2.3-win-x64.msi"), "msi"),
-			writeFile(join(directory, "Astravia-1.2.3-win-x64.zip"), "zip"),
+			writeFile(join(directory, "MouliMouli-1.2.3-win-x64.msi"), "msi"),
+			writeFile(join(directory, "MouliMouli-1.2.3-win-x64.zip"), "zip"),
 			writeFile(join(directory, "Astravia Setup 1.2.2.exe"), "stale"),
-			writeFile(join(directory, "Astravia-1.2.2-win-x64.msi"), "stale"),
+			writeFile(join(directory, "MouliMouli-1.2.2-win-x64.msi"), "stale"),
 		]);
 
 		assert.deepEqual(await collectArtifacts(directory), [
 			"Astravia Setup 1.2.3.exe",
 			"Astravia Setup 1.2.3.exe.blockmap",
-			"Astravia-1.2.3-win-x64.msi",
-			"Astravia-1.2.3-win-x64.zip",
+			"MouliMouli-1.2.3-win-x64.msi",
+			"MouliMouli-1.2.3-win-x64.zip",
 			"latest.yml",
 		]);
 	} finally {

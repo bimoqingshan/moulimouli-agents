@@ -60,3 +60,17 @@ test("the codemode asset names the runtime resolves are the ones the pack step r
 	const source = readFileSync(join(desktopRoot, "src/main/agent-runtime/codemode-assets.ts"), "utf8");
 	for (const fileName of DESKTOP_MAIN_REQUIRED_OUTPUTS) assert.ok(source.includes(`"${fileName}"`), fileName);
 });
+
+test("macOS packaging sets executableName to MouliMouli while keeping top-level Astravia for Windows/Linux", () => {
+	const source = readFileSync(join(desktopRoot, "scripts/prepare-pack.js"), "utf8");
+	assert.match(source, /productName:\s*"MouliMouli",\s*executableName:\s*"Astravia"/);
+	assert.match(source, /\bmac:\s*\{\s*executableName:\s*"MouliMouli",/);
+});
+
+test("Windows installer uses MouliMouli for default install directory and installer filename", () => {
+	const iss = readFileSync(join(desktopRoot, "build/installer.iss"), "utf8");
+	const innoScript = readFileSync(join(desktopRoot, "scripts/build-inno-installer.mjs"), "utf8");
+	assert.match(iss, /^DefaultDirName=\{localappdata\}\\Programs\\MouliMouli$/m);
+	assert.match(iss, /^OutputBaseFilename=MouliMouli-\{#AppVersion\}-win-\{#Arch\}$/m);
+	assert.ok(innoScript.includes("const fileName = `MouliMouli-${version}-win-${arch}.exe`;"));
+});

@@ -124,7 +124,7 @@ async function main() {
 
 	const publishConfig = Array.isArray(builderConfig.publish) ? builderConfig.publish[0] : undefined;
 	assertAppUpdateConfig(sourceDir, version, publishConfig);
-	const fileName = `Astravia-${version}-win-${arch}.exe`;
+	const fileName = `MouliMouli-${version}-win-${arch}.exe`;
 	const verificationManifestPath = join(releaseDir, `${fileName}.files.json`);
 	await writeInnoVerificationManifest(join(sourceDir, "versions", version), verificationManifestPath, version);
 

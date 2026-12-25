@@ -16,7 +16,7 @@
 
 | 层级 | 必须使用（MouliMouli） | 刻意保留（上游兼容 / 低冲突） |
 | --- | --- | --- |
-| 应用与产品名 | `MouliMouli` / `MouliMouli Desktop` | `appId=com.astravia.desktop`、`executableName=Astravia` |
+| 应用与产品名 | `MouliMouli` / `MouliMouli Desktop`、`MouliMouli.app`（`mac.executableName=MouliMouli`）、Windows 安装包名与默认安装目录 `MouliMouli` | `appId=com.astravia.desktop`、顶层 `executableName=Astravia`（Windows `Astravia.exe` / Linux `Astravia`，保护启动器、更新器与桌面入口兼容） |
 | 云服务商与模型目录 | `MouliMouli Cloud` / `MouliMouli Go`（key: `moulimouli-cloud`） | `ASTRAVIA_*` 环境变量前缀、`astravia://` URL Scheme（含 `astravia://oauth/callback`） |
 | macOS 前台窗口辅助程序 | `MouliMouli Computer Use` / `MouliMouli Computer Use.app` | 原 `BUNDLE_ID`（兼容内部 IPC 契约） |
 | 内置桌面宠物 | `Mouli`（禁止再出现 `MaoMao`） | 原素材路径与 i18n JSON 键名（只改译文值） |

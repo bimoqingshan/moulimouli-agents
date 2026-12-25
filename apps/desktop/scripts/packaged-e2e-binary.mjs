@@ -29,10 +29,14 @@ export function resolvePackagedE2eAppImagePath(packageRoot, version) {
 	if (typeof version !== "string" || !PACKAGE_VERSION_PATTERN.test(version)) {
 		throw new Error(`Linux packaged E2E has an invalid application version: ${String(version)}`);
 	}
-	const appImagePath = join(packageRoot, "release", `Astravia-${version}.AppImage`);
-	if (existsSync(appImagePath)) return appImagePath;
+	const candidates = [
+		join(packageRoot, "release", `MouliMouli-${version}.AppImage`),
+		join(packageRoot, "release", `Astravia-${version}.AppImage`),
+	];
+	const found = candidates.find((candidate) => existsSync(candidate));
+	if (found) return found;
 	throw new Error(
-		`Linux packaged E2E AppImage not found: ${appImagePath}. Run bun run dist:linux:test first.`,
+		`Linux packaged E2E AppImage not found: ${candidates.join(" or ")}. Run bun run dist:linux:test first.`,
 	);
 }
 
@@ -65,10 +69,13 @@ export function resolvePackagedE2eBinaryPath(packageRoot, platform = process.pla
 			? [resolveWindowsVersionedBinary(join(releaseRoot, "win-unpacked"))]
 			: platform === "darwin"
 				? [
+						join(releaseRoot, "mac-arm64", "MouliMouli.app", "Contents", "MacOS", "MouliMouli"),
 						join(releaseRoot, "mac-arm64", "MouliMouli.app", "Contents", "MacOS", "Astravia"),
 						join(releaseRoot, "mac-arm64", "Astravia.app", "Contents", "MacOS", "Astravia"),
+						join(releaseRoot, "mac", "MouliMouli.app", "Contents", "MacOS", "MouliMouli"),
 						join(releaseRoot, "mac", "MouliMouli.app", "Contents", "MacOS", "Astravia"),
 						join(releaseRoot, "mac", "Astravia.app", "Contents", "MacOS", "Astravia"),
+						join(releaseRoot, "mac-x64", "MouliMouli.app", "Contents", "MacOS", "MouliMouli"),
 						join(releaseRoot, "mac-x64", "MouliMouli.app", "Contents", "MacOS", "Astravia"),
 						join(releaseRoot, "mac-x64", "Astravia.app", "Contents", "MacOS", "Astravia"),
 					]

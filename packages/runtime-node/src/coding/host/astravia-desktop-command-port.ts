@@ -67,10 +67,16 @@ async function findAstraviaExecutable(
 	const candidates =
 		options.platform === "win32"
 			? [
+					nodePath.join(options.environment.LOCALAPPDATA ?? "", "Programs", "MouliMouli", "Astravia.exe"),
+					nodePath.join(options.environment.ProgramFiles ?? "C:\\Program Files", "MouliMouli", "Astravia.exe"),
 					nodePath.join(options.environment.LOCALAPPDATA ?? "", "Programs", "Astravia", "Astravia.exe"),
 					nodePath.join(options.environment.ProgramFiles ?? "C:\\Program Files", "Astravia", "Astravia.exe"),
 				]
-			: ["/Applications/Astravia.app/Contents/MacOS/Astravia", "/usr/local/bin/astravia-desktop"];
+			: [
+					"/Applications/MouliMouli.app/Contents/MacOS/MouliMouli",
+					"/Applications/Astravia.app/Contents/MacOS/Astravia",
+					"/usr/local/bin/astravia-desktop",
+				];
 	for (const candidate of candidates) {
 		if (candidate && (await options.fileExists(candidate))) {
 			return { path: candidate, staleConfiguredPath: configuredPath };

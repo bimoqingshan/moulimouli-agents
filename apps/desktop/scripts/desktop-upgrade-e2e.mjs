@@ -122,10 +122,11 @@ async function installBaseline(installerPath, installRoot) {
 	});
 	const currentApp = join(extractedRoot, "MouliMouli.app");
 	const appPath = existsSync(currentApp) ? currentApp : join(extractedRoot, "Astravia.app");
-	const installedApp = join(installRoot, "Astravia.app");
+	const installedApp = join(installRoot, basename(appPath));
 	await rm(installedApp, { recursive: true, force: true });
 	await rename(appPath, installedApp);
-	return join(installedApp, "Contents", "MacOS", "Astravia");
+	const currentExecutable = join(installedApp, "Contents", "MacOS", "MouliMouli");
+	return existsSync(currentExecutable) ? currentExecutable : join(installedApp, "Contents", "MacOS", "Astravia");
 }
 
 function statePath(home) {

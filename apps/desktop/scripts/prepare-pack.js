@@ -865,6 +865,7 @@ const builderConfig = {
 	},
 	fileAssociations: [ASTRAVIA_PLUGIN_FILE_ASSOCIATION],
 	mac: {
+		executableName: "MouliMouli",
 		target: ["dmg", "zip"],
 		category: "public.app-category.productivity",
 		icon: "build/icon.icns",
@@ -921,7 +922,7 @@ const builderConfig = {
 	// 位置必须与那里的 ICON_CENTERS_X_2X 对齐）。
 	// 未签名构建为三图标：多出的「修复已损坏.app」由 scripts/build-mac-repair-helper.js
 	// osacompile 生成，用户首次需 control-click → 「打开」绕过 Gatekeeper，
-	// 之后弹原生密码框对 /Applications/Astravia.app 执行 xattr -dr com.apple.quarantine。
+	// 之后弹原生密码框对 /Applications/MouliMouli.app 执行 xattr -dr com.apple.quarantine。
 	// 签名+公证构建不存在「已损坏」问题，退回两图标常规版式。
 	dmg: {
 		title: "MouliMouli ${version}",
@@ -931,7 +932,7 @@ const builderConfig = {
 		iconTextSize: 12,
 		contents: macSigning.enabled
 			? [
-					{ x: 180, y: 200, type: "file" }, // Astravia.app（electron-builder 自动填入产物路径）
+					{ x: 180, y: 200, type: "file" }, // MouliMouli.app（electron-builder 自动填入产物路径）
 					{ x: 480, y: 200, type: "link", path: "/Applications" },
 				]
 			: [

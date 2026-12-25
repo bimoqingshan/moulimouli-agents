@@ -10,14 +10,54 @@ import {
 	stagePackagedE2eAppImage,
 } from "./packaged-e2e-binary.mjs";
 
-test("Linux unpacked E2E uses the built AppImage as the updater runtime image", async () => {
+test("Linux unpacked E2E prefers MouliMouli AppImage and falls back to Astravia AppImage", async () => {
 	const packageRoot = await mkdtemp(join(tmpdir(), "astravia-packaged-e2e-"));
-	const appImage = join(packageRoot, "release", "Astravia-1.2.3.AppImage");
+	const legacyAppImage = join(packageRoot, "release", "Astravia-1.2.3.AppImage");
+	const currentAppImage = join(packageRoot, "release", "MouliMouli-1.2.3.AppImage");
 	await mkdir(join(packageRoot, "release"), { recursive: true });
-	await writeFile(appImage, "appimage");
+	await writeFile(legacyAppImage, "legacy");
 
 	try {
-		assert.equal(resolvePackagedE2eAppImagePath(packageRoot, "1.2.3"), appImage);
+		assert.equal(resolvePackagedE2eAppImagePath(packageRoot, "1.2.3"), legacyAppImage);
+		await writeFile(currentAppImage, "current");
+		assert.equal(resolvePackagedE2eAppImagePath(packageRoot, "1.2.3"), currentAppImage);
+	} finally {
+		await rm(packageRoot, { recursive: true, force: true });
+	}
+});
+
+test("macOS packaged E2E prefers MouliMouli.app/Contents/MacOS/MouliMouli", async () => {
+	const packageRoot = await mkdtemp(join(tmpdir(), "astravia-packaged-e2e-mac-"));
+	const currentBinary = join(
+		packageRoot,
+		"release",
+		"mac-arm64",
+		"MouliMouli.app",
+		"Contents",
+		"MacOS",
+		"MouliMouli",
+	);
+	const legacyBinary = join(
+		packageRoot,
+		"release",
+		"mac-arm64",
+		"Astravia.app",
+		"Contents",
+		"MacOS",
+		"Astravia",
+	);
+	await mkdir(join(packageRoot, "release", "mac-arm64", "MouliMouli.app", "Contents", "MacOS"), {
+		recursive: true,
+	});
+	await mkdir(join(packageRoot, "release", "mac-arm64", "Astravia.app", "Contents", "MacOS"), {
+		recursive: true,
+	});
+	await writeFile(legacyBinary, "legacy");
+
+	try {
+		assert.equal(resolvePackagedE2eBinaryPath(packageRoot, "darwin"), legacyBinary);
+		await writeFile(currentBinary, "current");
+		assert.equal(resolvePackagedE2eBinaryPath(packageRoot, "darwin"), currentBinary);
 	} finally {
 		await rm(packageRoot, { recursive: true, force: true });
 	}

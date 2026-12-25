@@ -50,6 +50,7 @@ export function resolveWindowsLauncher(
 	const storeVersionsRoot = win32.join(paths.localAppData, "Astravia", "versions");
 	const installed = [
 		paths.startMenuTarget,
+		win32.join(paths.localAppData, "Programs", "MouliMouli", EXECUTABLE_NAME),
 		win32.join(paths.localAppData, "Programs", "Astravia", EXECUTABLE_NAME),
 	].find(
 		(candidate): candidate is string =>
@@ -151,12 +152,22 @@ export function initWindowsTaskbarIdentity(): { sync(): Promise<void> } | undefi
 		"Windows",
 		"Start Menu",
 		"Programs",
+		"MouliMouli",
+	);
+	const legacyStartMenuDir = win32.join(
+		app.getPath("appData"),
+		"Microsoft",
+		"Windows",
+		"Start Menu",
+		"Programs",
 		"Astravia",
 	);
 	const launcher = resolveWindowsLauncher({
 		execPath: process.execPath,
 		localAppData,
-		startMenuTarget: readShortcutTarget(win32.join(startMenuDir, "Astravia.lnk")),
+		startMenuTarget:
+			readShortcutTarget(win32.join(startMenuDir, "MouliMouli.lnk")) ??
+			readShortcutTarget(win32.join(legacyStartMenuDir, "Astravia.lnk")),
 	});
 	app.setAppUserModelId(WINDOWS_APP_USER_MODEL_ID);
 	if (!launcher) return undefined;
@@ -187,7 +198,7 @@ export function initWindowsTaskbarIdentity(): { sync(): Promise<void> } | undefi
 			appIconPath: selectedIcon() ?? launcher.path,
 			appIconIndex: 0,
 			relaunchCommand: `"${launcher.path}"`,
-			relaunchDisplayName: "Astravia",
+			relaunchDisplayName: "MouliMouli",
 		});
 	};
 	app.on("browser-window-created", (_event, window) => applyWindowDetails(window));
@@ -205,7 +216,8 @@ export function initWindowsTaskbarIdentity(): { sync(): Promise<void> } | undefi
 		// 旧版本固定出来的快捷方式可能叫 Electron.lnk，任务栏目录不能按名字筛。
 		await repairShortcutsIn(pinnedDir, /\.lnk$/i, launcher, icon);
 		await repairShortcutsIn(startMenuDir, /\.lnk$/i, launcher, icon);
-		await repairShortcutsIn(app.getPath("desktop"), /astravia.*\.lnk$/i, launcher, icon);
+		await repairShortcutsIn(legacyStartMenuDir, /\.lnk$/i, launcher, icon);
+		await repairShortcutsIn(app.getPath("desktop"), /(?:moulimouli|astravia).*\.lnk$/i, launcher, icon);
 	};
 
 	let pending: Promise<void> = Promise.resolve();
