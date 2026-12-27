@@ -9,4 +9,4 @@
 export const DEFAULT_MARKETPLACE_SOURCE_ID = "astravia-official";
 export const OFFICIAL_MARKETPLACE_REPOSITORY = "https://github.com/bimoqingshan/moulimouli-official-marketplace";
 export const OFFICIAL_MARKETPLACE_NAME = "MouliMouli Official";
-export const OFFICIAL_MARKETPLACE_REF = "main";
+export const OFFICIAL_MARKETPLACE_REF = "gh-pages";
