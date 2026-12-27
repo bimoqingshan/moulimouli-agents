@@ -133,4 +133,8 @@ describe("wrapHostApiConfigCache", () => {
 		expect(callsA).toBe(2);
 		expect(callsB).toBe(1);
 	});
+
+	it("returns undefined without throwing when api is missing", () => {
+		expect(wrapHostApiConfigCache(undefined as unknown as Partial<DesktopApi>)).toBeUndefined();
+	});
 });

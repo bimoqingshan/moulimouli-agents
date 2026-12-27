@@ -20,6 +20,7 @@ const PROJECT_MUTATING_METHODS = new Set(["create", "open", "remove", "archive",
  * - 缓存状态严格绑定到传入的 `api` 实例，不会跨实例或跨测试泄漏。
  */
 export function wrapHostApiConfigCache<T extends Partial<DesktopApi>>(api: T, options: ConfigCacheOptions = {}): T {
+	if (!api || typeof api !== "object") return api;
 	const rawConfig = api.config;
 	if (!rawConfig || typeof rawConfig.get !== "function") return api;
 
