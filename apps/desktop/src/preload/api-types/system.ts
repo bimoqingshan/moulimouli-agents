@@ -125,6 +125,7 @@ export interface PermissionsSnapshot {
 export interface DesktopPermissionsApi {
 	checkAll(): Promise<PermissionsSnapshot>;
 	openPane(kind: PermissionKind): Promise<void>;
+	resetHelper(): Promise<PermissionsSnapshot>;
 }
 
 /** 托管运行时(环境管理面板)。 */

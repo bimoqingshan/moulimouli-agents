@@ -290,7 +290,9 @@ export function resetHelperPermissions(): Promise<void> {
 					});
 				}),
 		),
-	).then(() => undefined);
+	).then(() => {
+		requestedHelperServices.clear();
+	});
 }
 
 // ----- 捕获主流程 -------------------------------------------------------------

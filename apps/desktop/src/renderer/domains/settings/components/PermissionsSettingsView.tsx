@@ -6,12 +6,14 @@ export function PermissionsSettingsView({ model }: { model: PermissionsSettingsM
 	return (
 		<ThemePermissionsSettingsView
 			error={model.error}
+			helperRecovery={model.helperRecovery}
 			labels={model.labels}
 			section={SETTINGS_SECTION["permissions-system"]}
 			onOpen={(id) => void model.actions.open(id as Parameters<typeof model.actions.open>[0])}
 			items={model.items.map((item) => ({
 				id: item.kind,
 				title: item.title,
+				description: item.description,
 				hideStatus: item.hideStatus,
 				status: model.snapshot ? model.snapshot[item.field] : "unknown",
 			}))}

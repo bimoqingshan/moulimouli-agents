@@ -362,6 +362,7 @@ export function createSystemApi(
 		permissions: {
 			checkAll: () => ipc.invoke("astravia:permissions:check-all"),
 			openPane: (kind) => ipc.invoke("astravia:permissions:open-pane", kind),
+			resetHelper: () => ipc.invoke("astravia:permissions:reset-helper"),
 		},
 	};
 }

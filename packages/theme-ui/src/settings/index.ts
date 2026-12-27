@@ -160,6 +160,7 @@ export { NotificationSoundStage } from "./NotificationSoundStage";
 export type {
 	PermissionItemView,
 	PermissionStatusView,
+	PermissionsHelperRecoveryView,
 	PermissionsSettingsViewLabels,
 	PermissionsSettingsViewProps,
 } from "./PermissionsSettingsView";

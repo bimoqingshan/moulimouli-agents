@@ -3,6 +3,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const spawned = vi.hoisted(() => [] as FakeChild[]);
+const execCalls = vi.hoisted(() => [] as Array<{ file: string; args: string[] }>);
 
 interface FakeChild {
 	args: string[];
@@ -29,7 +30,8 @@ vi.mock("node:child_process", async () => {
 	}
 	return {
 		spawn: (_bin: string, args: string[]) => new Child(args),
-		execFile: (_file: string, _args: unknown, callback?: unknown) => {
+		execFile: (file: string, args: unknown, callback?: unknown) => {
+			execCalls.push({ file, args: Array.isArray(args) ? args.map(String) : [] });
 			if (typeof callback === "function") callback(null);
 		},
 	};
@@ -53,6 +55,7 @@ const permissionsPayload = { accessibility: false, screenRecording: false };
 describe("requestHelperPermissions", () => {
 	beforeEach(() => {
 		spawned.length = 0;
+		execCalls.length = 0;
 		vi.resetModules();
 		Object.defineProperty(process, "platform", { configurable: true, value: "darwin" });
 	});
@@ -76,5 +79,26 @@ describe("requestHelperPermissions", () => {
 
 		spawned[1]?.finish(permissionsPayload);
 		await second;
+	});
+
+	it("clears requestedHelperServices after resetting TCC records", async () => {
+		const { hasRequestedHelperPermissions, requestHelperPermissions, resetHelperPermissions } = await import(
+			"./appshot-service.js"
+		);
+
+		const req = requestHelperPermissions("accessibility");
+		expect(hasRequestedHelperPermissions("accessibility")).toBe(true);
+		await vi.waitFor(() => expect(spawned).toHaveLength(1));
+		spawned[0]?.finish(permissionsPayload);
+		await req;
+
+		await resetHelperPermissions();
+
+		expect(execCalls).toEqual([
+			{ file: "/usr/bin/tccutil", args: ["reset", "Accessibility", "com.astravia.appshot"] },
+			{ file: "/usr/bin/tccutil", args: ["reset", "ScreenCapture", "com.astravia.appshot"] },
+		]);
+		expect(hasRequestedHelperPermissions("accessibility")).toBe(false);
+		expect(hasRequestedHelperPermissions("screen-recording")).toBe(false);
 	});
 });

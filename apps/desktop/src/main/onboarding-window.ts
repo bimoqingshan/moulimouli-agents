@@ -10,6 +10,7 @@ import { getAppLogger } from "./logger.js";
 import { iconPath } from "./window-manager.js";
 
 const log = getAppLogger("onboarding-window");
+const renderLog = getAppLogger("onboarding-renderer", "render");
 const isMac = process.platform === "darwin";
 
 const appRoot = app.isPackaged ? app.getAppPath() : process.cwd();
@@ -89,6 +90,19 @@ export function createOnboardingWindow(): BrowserWindow {
 		});
 	}
 	onboardingWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+	onboardingWindow.webContents.on("before-input-event", (event, input) => {
+		if (input.type === "keyDown" && input.key === "Escape") {
+			event.preventDefault();
+			closeOnboardingWindow();
+		}
+	});
+	onboardingWindow.webContents.on("console-message", (_event, level, message, line, sourceId) => {
+		if (level >= 3) {
+			renderLog.error(`[${sourceId}:${line}] ${message}`);
+		} else if (level === 2) {
+			renderLog.warn(`[${sourceId}:${line}] ${message}`);
+		}
+	});
 	onboardingWindow.webContents.on("preload-error", (_event, preloadPathForError, error) => {
 		log.error("preload-error", { preloadPath: preloadPathForError, error });
 	});

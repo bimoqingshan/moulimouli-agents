@@ -6,6 +6,7 @@ import {
 	checkHelperPermissions,
 	hasRequestedHelperPermissions,
 	requestHelperPermissions,
+	resetHelperPermissions,
 } from "../appshot/appshot-service.js";
 import { HELPER_REGISTERED_PANES, PANE_URLS, type PermissionKind } from "./permission-panes.js";
 
@@ -21,6 +22,7 @@ interface PermissionsSnapshot {
 const CHANNELS = {
 	CHECK_ALL: "astravia:permissions:check-all",
 	OPEN_PANE: "astravia:permissions:open-pane",
+	RESET_HELPER: "astravia:permissions:reset-helper",
 } as const;
 
 // 受 TCC 保护的探测目标。优先选机器上一定存在的路径；
@@ -106,8 +108,16 @@ export function registerPermissionsIpc(): () => void {
 		await shell.openExternal(PANE_URLS[permissionKind]);
 	});
 
+	ipcMain.handle(CHANNELS.RESET_HELPER, async () => {
+		if (process.platform === "darwin") {
+			await resetHelperPermissions();
+		}
+		return snapshot();
+	});
+
 	return () => {
 		ipcMain.removeHandler(CHANNELS.CHECK_ALL);
 		ipcMain.removeHandler(CHANNELS.OPEN_PANE);
+		ipcMain.removeHandler(CHANNELS.RESET_HELPER);
 	};
 }

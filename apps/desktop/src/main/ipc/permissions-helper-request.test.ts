@@ -7,6 +7,9 @@ const requestHelperPermissions = vi.fn(async (service?: string) => {
 	if (service) requested.add(service);
 	return { accessibility: false, screenRecording: false };
 });
+const resetHelperPermissions = vi.fn(async () => {
+	requested.clear();
+});
 
 vi.mock("electron", () => ({
 	ipcMain: {
@@ -25,6 +28,7 @@ vi.mock("../appshot/appshot-service.js", () => ({
 	checkHelperPermissions: async () => ({ accessibility: false, screenRecording: false }),
 	hasRequestedHelperPermissions: (service?: string) => (service ? requested.has(service) : requested.size > 0),
 	requestHelperPermissions,
+	resetHelperPermissions,
 }));
 
 async function openPane(kind: string): Promise<void> {
@@ -41,6 +45,7 @@ describe("permissions open-pane", () => {
 		requested.clear();
 		openExternal.mockClear();
 		requestHelperPermissions.mockClear();
+		resetHelperPermissions.mockClear();
 		// 权限面板只对 macOS 生效。
 		Object.defineProperty(process, "platform", { configurable: true, value: "darwin" });
 	});
@@ -73,5 +78,28 @@ describe("permissions open-pane", () => {
 			"screen-recording",
 		]);
 		expect(openExternal).toHaveBeenCalledTimes(3);
+	});
+
+	it("resets helper TCC records and allows re-registering on the next open-pane", async () => {
+		const { registerPermissionsIpc } = await import("./permissions.js");
+		registerPermissionsIpc();
+		const openHandler = handlers.get("astravia:permissions:open-pane");
+		const resetHandler = handlers.get("astravia:permissions:reset-helper");
+		expect(openHandler).toBeDefined();
+		expect(resetHandler).toBeDefined();
+
+		await openHandler!({}, "accessibility");
+		expect(requestHelperPermissions).toHaveBeenCalledTimes(1);
+
+		const snapshot = await resetHandler!({});
+		expect(resetHelperPermissions).toHaveBeenCalledTimes(1);
+		expect(snapshot).toMatchObject({
+			accessibility: "denied",
+			screenRecording: "denied",
+		});
+
+		await openHandler!({}, "accessibility");
+		expect(requestHelperPermissions).toHaveBeenCalledTimes(2);
+		expect(requestHelperPermissions).toHaveBeenLastCalledWith("accessibility");
 	});
 });
