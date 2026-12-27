@@ -29,10 +29,11 @@ function inside(root: string, cwd: string): boolean {
  * `remaining` 是删除之后还在的会话。
  */
 export async function discardSnapshotIfUnused(
-	api: DesktopWorktreesApi,
+	api: DesktopWorktreesApi | undefined,
 	sessionCwd: string,
 	remaining: readonly { readonly cwd: string }[],
 ): Promise<void> {
+	if (!api?.describeSnapshot) return;
 	const snapshot = await api.describeSnapshot(sessionCwd).catch(() => null);
 	if (!snapshot) return;
 	if (remaining.some((session) => inside(snapshot.worktreePath, session.cwd))) return;

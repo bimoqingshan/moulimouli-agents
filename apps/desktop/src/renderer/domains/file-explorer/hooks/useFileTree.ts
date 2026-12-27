@@ -109,21 +109,30 @@ export function useFileTree(cwdOverride?: string | null) {
 		return visibleCacheFactoryRef.current.compute(rootCwd, cache, preferences);
 	}, [cache, rootCwd, preferences]);
 
+	const inFlightLoadsRef = useRef<Map<string, Promise<void>>>(new Map());
+
 	const loadDir = useCallback(
-		async (dirPath: string) => {
-			setLoadingDirs((prev) => new Set([...prev, dirPath]));
-			try {
-				const entries = await window.astravia.fs.readDir(dirPath);
-				setCache((prev) => new Map([...prev, [dirPath, entries as FsEntry[]]]));
-			} catch (err) {
-				console.error("Failed to load directory:", dirPath, err);
-			} finally {
-				setLoadingDirs((prev) => {
-					const next = new Set(prev);
-					next.delete(dirPath);
-					return next;
-				});
-			}
+		(dirPath: string): Promise<void> => {
+			const existing = inFlightLoadsRef.current.get(dirPath);
+			if (existing) return existing;
+			const task = (async () => {
+				setLoadingDirs((prev) => new Set([...prev, dirPath]));
+				try {
+					const entries = await window.astravia.fs.readDir(dirPath);
+					setCache((prev) => new Map([...prev, [dirPath, entries as FsEntry[]]]));
+				} catch (err) {
+					console.error("Failed to load directory:", dirPath, err);
+				} finally {
+					inFlightLoadsRef.current.delete(dirPath);
+					setLoadingDirs((prev) => {
+						const next = new Set(prev);
+						next.delete(dirPath);
+						return next;
+					});
+				}
+			})();
+			inFlightLoadsRef.current.set(dirPath, task);
+			return task;
 		},
 		[setCache, setLoadingDirs],
 	);
@@ -333,12 +342,26 @@ export function useFileTree(cwdOverride?: string | null) {
 				});
 				return;
 			}
-			setCache(new Map());
-			setExpandedDirs(restored);
+			setCache((prev) => {
+				const next = new Map<string, FsEntry[]>();
+				for (const [key, value] of prev) {
+					if (key === rootCwd || isSubPath(key, rootCwd)) next.set(key, value);
+				}
+				return next;
+			});
+			setExpandedDirs((prev) => {
+				const next = new Set(restored);
+				for (const directory of prev) {
+					if (isSubPath(directory, rootCwd)) next.add(directory);
+				}
+				return next;
+			});
 			setLoadingDirs(new Set([rootCwd]));
 			void loadDir(rootCwd);
 			void Promise.all(
-				[...restored].filter((directory) => isSubPath(directory, rootCwd)).map((directory) => loadDir(directory)),
+				[...restored]
+					.filter((directory) => isSubPath(directory, rootCwd) && !cacheRef.current.has(directory))
+					.map((directory) => loadDir(directory)),
 			);
 			return;
 		}

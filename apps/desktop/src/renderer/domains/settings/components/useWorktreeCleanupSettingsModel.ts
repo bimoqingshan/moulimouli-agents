@@ -37,9 +37,10 @@ export function useWorktreeCleanupSettingsModel(): StorageAutoCleanupView {
 	const [settings, setSettings] = useState<WorktreeCleanupSettings>(WORKTREE_CLEANUP_OFF);
 
 	useEffect(() => {
+		const getConfig = window.astravia?.config?.get;
+		if (!getConfig) return;
 		let cancelled = false;
-		void window.astravia.config
-			.get()
+		void getConfig()
 			.then((config) => {
 				if (!cancelled) setSettings(normalizeWorktreeCleanup(config.worktreeCleanup));
 			})

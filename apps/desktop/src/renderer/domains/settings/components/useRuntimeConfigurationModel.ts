@@ -74,14 +74,17 @@ export function useRuntimeConfigurationModel(scope: "agent" | "experimental" = "
 	);
 
 	useEffect(() => {
+		const runtimeConfiguration = window.astravia?.runtimeConfiguration;
+		if (!runtimeConfiguration) return;
 		let cancelled = false;
 		const load = async (): Promise<void> => {
-			const next = await window.astravia.runtimeConfiguration.list();
+			const next = await runtimeConfiguration.list();
 			if (!cancelled) setCatalog(next);
 		};
 		void load();
-		const unsubscribe = window.astravia.runtimeConfiguration.onChanged(() => void load());
-		const unsubscribeProviders = window.astravia.plugins.onOcrProvidersChanged(() => void load());
+		const unsubscribe = runtimeConfiguration.onChanged(() => void load());
+		const unsubscribeProviders =
+			window.astravia?.plugins?.onOcrProvidersChanged?.(() => void load()) ?? (() => undefined);
 		return () => {
 			cancelled = true;
 			unsubscribe();

@@ -116,8 +116,10 @@ describe("能力页布局", () => {
 		render(<AbilitiesPageView model={makeModel({ setScope })} />);
 		const scope = document.querySelector('[data-tour="capabilities-scope"]');
 		expect(scope).toBeTruthy();
-		// 页头槽位在滚动容器之外。
-		expect(scope?.closest(".overflow-y-auto")).toBeNull();
+		// 切换控件与页面主标题同处于吸顶页头容器内。
+		const stickyHeader = scope?.closest(".sticky");
+		expect(stickyHeader).toBeTruthy();
+		expect(stickyHeader?.contains(screen.getByRole("heading", { level: 1 }))).toBe(true);
 		fireEvent.click(screen.getByRole("button", { name: "个人" }));
 		expect(setScope).toHaveBeenCalledWith("mine");
 	});

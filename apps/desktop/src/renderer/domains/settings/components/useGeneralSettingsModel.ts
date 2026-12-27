@@ -22,7 +22,11 @@ import { showToast } from "@shared/store/toast-atoms";
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { DEFAULT_NOTIFICATION_PREFERENCES, DEFAULT_NOTIFICATION_SOUND_ID } from "@/shared/notification-preferences";
+import {
+	DEFAULT_NOTIFICATION_PREFERENCES,
+	DEFAULT_NOTIFICATION_SOUND_ID,
+	normalizeNotificationPreferences,
+} from "@/shared/notification-preferences";
 import { SETTINGS_SECTION } from "../registry";
 import { recordSettingsUsage } from "./recordSettingsUsage";
 
@@ -135,7 +139,7 @@ export function useGeneralSettingsModel(): GeneralSettingsModel {
 	useEffect(() => {
 		void window.astravia.config.get().then((config) => {
 			setNotificationsEnabled(config.notificationsEnabled !== false);
-			setNotificationPreferences(config.notificationPreferences);
+			setNotificationPreferences(normalizeNotificationPreferences(config.notificationPreferences));
 			const mode = config.defaultExecutionMode ?? "full-access";
 			setExecutionMode(mode);
 			localStorage.setItem("astravia-session-execution-mode", mode);

@@ -332,6 +332,7 @@ describe("OpenMarketplaceService", () => {
 				hostApiVersion,
 				rootDir,
 				fetchArchive: async () => response(source),
+				fetchManifest: async () => manifestResponse(source),
 				installAbility: async (_root, ability) => {
 					installed.push(ability.version);
 				},
@@ -580,10 +581,12 @@ describe("OpenMarketplaceService", () => {
 			type: "http" as const,
 			url: "https://mcp.example.com",
 		}));
+		const zip = pluginBundleArchive();
 		const service = new OpenMarketplaceService({
 			appVersion: APP_VERSION,
 			rootDir,
-			fetchArchive: async () => response(pluginBundleArchive()),
+			fetchArchive: async () => response(zip),
+			fetchManifest: async () => manifestResponse(zip),
 			prepareMcpAbility,
 		});
 		await service.refresh();
@@ -769,10 +772,12 @@ describe("OpenMarketplaceService", () => {
 		const installAbility = vi.fn(
 			async (_snapshotRoot: string, _ability: object, _origin: GitHubMarketplaceOrigin) => undefined,
 		);
+		const zip = pluginBundleArchive();
 		const service = new OpenMarketplaceService({
 			appVersion: APP_VERSION,
 			rootDir,
-			fetchArchive: async () => response(pluginBundleArchive()),
+			fetchArchive: async () => response(zip),
+			fetchManifest: async () => manifestResponse(zip),
 			installAbility,
 		});
 
@@ -1149,10 +1154,12 @@ describe("OpenMarketplaceService", () => {
 		const installAbility = vi.fn(
 			async (_snapshotRoot: string, _ability: object, _origin: GitHubMarketplaceOrigin) => undefined,
 		);
+		const zip = archive();
 		const service = new OpenMarketplaceService({
 			appVersion: APP_VERSION,
 			rootDir,
-			fetchArchive: async () => response(archive()),
+			fetchArchive: async () => response(zip),
+			fetchManifest: async () => manifestResponse(zip),
 			installAbility,
 		});
 		await service.refresh();

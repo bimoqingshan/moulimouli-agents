@@ -42,6 +42,7 @@ vi.mock("./useProjectsPanelModel", () => ({
 		({
 			activeSessionPath: "",
 			activeTeamSessionId: "",
+			archivedSessions: [],
 			batchProjects: [],
 			defaultConversationFilter: "conversation",
 			defaultProject: { cwd: "/work/conversations", type: "normal", isDefault: true, sessionCount: 0 },

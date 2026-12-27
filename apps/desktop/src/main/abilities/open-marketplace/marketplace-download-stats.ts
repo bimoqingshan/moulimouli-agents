@@ -87,8 +87,12 @@ export class MarketplaceDownloadStats {
 			this.nextRefreshAt = now + REFRESH_INTERVAL_MS;
 			if (sameCounts(this.counts ?? {}, counts)) return;
 			this.counts = counts;
+			try {
+				await this.writeCache(counts);
+			} catch (error) {
+				log.warn("marketplace download stats cache write failed", { url: this.options.url }, error);
+			}
 			this.options.onChange();
-			await this.writeCache(counts);
 		} catch (error) {
 			log.warn("marketplace download stats unavailable", { url: this.options.url }, error);
 		}

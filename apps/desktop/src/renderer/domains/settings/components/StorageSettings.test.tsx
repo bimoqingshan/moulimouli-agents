@@ -120,6 +120,7 @@ beforeEach(() => {
 	store.set(activeSessionAtom, null);
 	store.set(sessionInputDraftMapAtom, {});
 	(window as unknown as { astravia: unknown }).astravia = {
+		config: { get: async () => ({}), set: async () => undefined },
 		storage,
 		session: { listSessions: async () => [{ path: "/s/x.jsonl", name: "行业调研", firstMessage: "" }] },
 		conversationTags: { forgetConversations: async () => undefined },
