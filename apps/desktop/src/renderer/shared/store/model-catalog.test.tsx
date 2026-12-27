@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useModelOptions } from "../components/ModelSelect/useModelOptions";
 import { useModelCatalogSync } from "../hooks/useModelCatalogSync";
 import { authSignedInAtom, remoteProvidersAtom } from "./auth-atoms";
-import { localModelsConfigAtom, modelCatalog } from "./model-catalog";
+import { localModelsConfigAtom, modelCatalog, remoteProvidersLoadedAtom } from "./model-catalog";
 
 const LOCAL_CONFIG = { providers: {}, defaultModel: undefined };
 
@@ -33,6 +33,7 @@ beforeEach(() => {
 	const store = getDefaultStore();
 	store.set(authSignedInAtom, true);
 	store.set(remoteProvidersAtom, {});
+	store.set(remoteProvidersLoadedAtom, false);
 	store.set(localModelsConfigAtom, null);
 	modelCatalog.reset();
 });
@@ -107,5 +108,22 @@ describe("模型目录与选择器的同步", () => {
 		// 该构建里主进程没注册这个通道，调一次就报一次错，还会按 TTL 反复重来。
 		expect(models.fetchRemote).not.toHaveBeenCalled();
 		expect(result.current.options).toEqual([]);
+	});
+
+	it("fetchRemote 成功后将 remoteProvidersLoadedAtom 标记为已加载", async () => {
+		const store = getDefaultStore();
+		expect(store.get(remoteProvidersLoadedAtom)).toBe(false);
+		await modelCatalog.revalidate();
+		expect(store.get(remoteProvidersLoadedAtom)).toBe(true);
+	});
+
+	it("fetchRemote 抛错后也会将 remoteProvidersLoadedAtom 标记为已加载，避免永久等待", async () => {
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+		models.fetchRemote.mockRejectedValueOnce(new Error("network down"));
+		const store = getDefaultStore();
+		expect(store.get(remoteProvidersLoadedAtom)).toBe(false);
+		await modelCatalog.revalidate();
+		expect(store.get(remoteProvidersLoadedAtom)).toBe(true);
+		warn.mockRestore();
 	});
 });

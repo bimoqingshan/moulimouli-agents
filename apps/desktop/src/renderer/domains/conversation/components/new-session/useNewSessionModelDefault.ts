@@ -1,14 +1,21 @@
 import { activeSessionAtom, selectedModelAtom } from "@shared/store/atoms";
-import { localModelsConfigAtom } from "@shared/store/model-catalog-atoms";
+import {
+	localModelsConfigAtom,
+	remoteProvidersAtom,
+	remoteProvidersLoadedAtom,
+} from "@shared/store/model-catalog-atoms";
 import { readRecentChatModel, resolveNewChatModel } from "@shared/store/new-chat-model";
 import { showToast } from "@shared/store/toast-atoms";
 import { useAtomValue, useStore } from "jotai";
 import { useLayoutEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
+import { isCloudBuildEnabled } from "@/shared/feature-flags";
 
 /** Resolve the initial selection once, leaving any later choice in the composer to the user. */
 export function useNewSessionModelDefault(enabled: boolean): void {
 	const config = useAtomValue(localModelsConfigAtom);
+	const remoteProviders = useAtomValue(remoteProvidersAtom);
+	const remoteLoaded = useAtomValue(remoteProvidersLoadedAtom);
 	const store = useStore();
 	const { t } = useTranslation("settings");
 	const applied = useRef(false);
@@ -40,7 +47,12 @@ export function useNewSessionModelDefault(enabled: boolean): void {
 			previousModel.current,
 			readRecentChatModel(selected),
 			applied.current ? selected : null,
+			remoteProviders,
 		);
+		const remotePending = isCloudBuildEnabled() && !remoteLoaded && Object.keys(remoteProviders).length === 0;
+		if (remotePending && (unavailable !== null || key === null)) {
+			return;
+		}
 		applied.current = true;
 		if (key !== selected) {
 			store.set(selectedModelAtom, key);
@@ -60,5 +72,5 @@ export function useNewSessionModelDefault(enabled: boolean): void {
 		} else {
 			notice.current = null;
 		}
-	}, [config, enabled, store, t]);
+	}, [config, enabled, remoteLoaded, remoteProviders, store, t]);
 }

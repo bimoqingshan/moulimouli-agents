@@ -46,4 +46,37 @@ describe("resolveNewChatModel", () => {
 			unavailable: "local/first",
 		});
 	});
+
+	it("recognizes remote chat models, falls back to them when local is empty, and ignores non-text models", () => {
+		const remoteProviders = {
+			"moulimouli-cloud": {
+				models: [
+					{ id: "gpt-image-2", category: "image" },
+					{ id: "deepseek-v4.1-flash-1214", category: "text" },
+				],
+			},
+		};
+		expect(
+			resolveNewChatModel(
+				{ providers: {} },
+				null,
+				"moulimouli-cloud/deepseek-v4.1-flash-1214",
+				null,
+				remoteProviders,
+			),
+		).toEqual({
+			key: "moulimouli-cloud/deepseek-v4.1-flash-1214",
+			unavailable: null,
+		});
+		expect(
+			resolveNewChatModel({ providers: {} }, null, "moulimouli-cloud/gpt-image-2", null, remoteProviders),
+		).toEqual({
+			key: "moulimouli-cloud/deepseek-v4.1-flash-1214",
+			unavailable: "moulimouli-cloud/gpt-image-2",
+		});
+		expect(resolveNewChatModel({ providers: {} }, null, null, null, remoteProviders)).toEqual({
+			key: "moulimouli-cloud/deepseek-v4.1-flash-1214",
+			unavailable: null,
+		});
+	});
 });

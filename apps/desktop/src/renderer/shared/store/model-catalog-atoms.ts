@@ -13,3 +13,6 @@ export const localModelsConfigAtom = atom<ModelsConfigData | null>(null);
 
 /** 服务端下发的远程 provider catalog（Astravia Go 等）。 */
 export const remoteProvidersAtom = atom<Record<string, unknown>>({});
+
+/** 远程 provider catalog 是否已完成首次加载（区分冷启动尚未落定与确实为空/未登录）。 */
+export const remoteProvidersLoadedAtom = atom<boolean>(false);

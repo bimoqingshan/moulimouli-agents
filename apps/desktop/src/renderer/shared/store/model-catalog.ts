@@ -1,10 +1,10 @@
 import type { ModelsConfigData } from "@preload/api";
 import { getDefaultStore } from "jotai";
 import { isCloudBuildEnabled } from "@/shared/feature-flags";
-import { localModelsConfigAtom, remoteProvidersAtom } from "./model-catalog-atoms";
+import { localModelsConfigAtom, remoteProvidersAtom, remoteProvidersLoadedAtom } from "./model-catalog-atoms";
 import { createModelCatalogSync, type ModelCatalogSync } from "./model-catalog-sync";
 
-export { localModelsConfigAtom } from "./model-catalog-atoms";
+export { localModelsConfigAtom, remoteProvidersLoadedAtom } from "./model-catalog-atoms";
 
 /**
  * 应用级模型目录同步器：本地 models.json + 远程 provider catalog。
@@ -24,8 +24,15 @@ export const modelCatalog: ModelCatalogSync = createModelCatalogSync<ModelsConfi
 		const result = await window.astravia.models.fetchRemote();
 		return (result.providers ?? {}) as Record<string, unknown>;
 	},
-	applyRemote: (providers) => getDefaultStore().set(remoteProvidersAtom, providers),
+	applyRemote: (providers) => {
+		const store = getDefaultStore();
+		store.set(remoteProvidersAtom, providers);
+		store.set(remoteProvidersLoadedAtom, true);
+	},
 	onError: (source, error) => {
+		if (source === "remote") {
+			getDefaultStore().set(remoteProvidersLoadedAtom, true);
+		}
 		console.warn(`[modelCatalog] ${source} 目录刷新失败，继续沿用上次结果：`, error);
 	},
 });
