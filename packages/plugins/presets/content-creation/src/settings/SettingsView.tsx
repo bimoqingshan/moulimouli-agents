@@ -26,10 +26,15 @@ interface ProviderGroup {
 }
 
 const PROVIDER_GROUPS: readonly ProviderGroup[] = [
-	{ id: "openai", secrets: ["openaiApiKey"], plains: ["openaiModel"] },
+	{ id: "openai", secrets: ["openaiApiKey"], plains: ["openaiModel", "openaiAudioModel"] },
 	{ id: "replicate", secrets: ["replicateApiToken"], plains: [] },
 	{ id: "google", secrets: ["googleApiKey"], plains: [] },
-	{ id: "custom", secrets: ["customApiKey"], plains: ["customBaseUrl", "customModel", "customVideoModel"] },
+	{ id: "custom", secrets: ["customApiKey"], plains: ["customBaseUrl", "customModel", "customVideoModel", "customAudioModel"] },
+	{
+		id: "local-h3",
+		secrets: [],
+		plains: ["h3Bin", "h3ModelDir", "h3Loras", "h3Steps", "h3RamBudgetMib", "h3VramBudgetMib", "h3Gpu"],
+	},
 ];
 
 /** 卡片内的行分隔：与宿主设置行一样两端让出 px-4，1px 实线而不是描边。 */
@@ -313,15 +318,65 @@ export function ContentSettingsView({
 		void store.load();
 	}, [store]);
 	const plain = store.plainValues();
+	const navGroupIds = runtime
+		? ["cloud", ...PROVIDER_GROUPS.map((group) => group.id)]
+		: PROVIDER_GROUPS.map((group) => group.id);
+	const navGroupKey = navGroupIds.join(",");
+	const [activeGroup, setActiveGroup] = useState<string>(navGroupIds[0] ?? "");
+
+	useEffect(() => {
+		if (typeof IntersectionObserver === "undefined") return;
+		const ids = navGroupKey ? navGroupKey.split(",") : [];
+		const sections = ids
+			.map((id) => document.getElementById(`content-provider-${id}`))
+			.filter((element): element is HTMLElement => Boolean(element));
+		if (sections.length === 0) return;
+		const observer = new IntersectionObserver(
+			(entries) => {
+				const visible = entries
+					.filter((entry) => entry.isIntersecting)
+					.sort((left, right) => right.intersectionRatio - left.intersectionRatio)[0];
+				const sectionId = visible?.target.getAttribute("data-setting-section-id") ?? visible?.target.id ?? "";
+				const groupId = sectionId.replace(/^content-provider-/, "");
+				if (groupId) setActiveGroup(groupId);
+			},
+			{ rootMargin: "-20% 0px -60% 0px", threshold: [0, 0.25, 0.5, 1] },
+		);
+		for (const section of sections) observer.observe(section);
+		return () => observer.disconnect();
+	}, [navGroupKey]);
+
+	const jumpToGroup = (groupId: string) => {
+		setActiveGroup(groupId);
+		document.getElementById(`content-provider-${groupId}`)?.scrollIntoView?.({
+			behavior: "smooth",
+			block: "start",
+		});
+	};
 
 	return (
 		// 宿主把插件页铺满且不替它滚动（外层 overflow-hidden、插件根是 display: contents），滚动容器得自己给。
 		<div className="min-h-0 flex-1 overflow-y-auto" data-testid="content-settings">
 			<div className="mx-auto flex w-full max-w-2xl flex-col gap-2 px-6 pt-10 pb-5">
-				<div className="mb-4">
-					<h1 className="text-[15px] font-semibold text-foreground">{t("settings.page.title")}</h1>
-					<p className="mt-1 text-[12px] leading-relaxed text-muted-foreground">{t("settings.page.tagline")}</p>
+				<div className="otv-settings-header mb-4">
+					<h1 className="otv-settings-title">{t("settings.page.title")}</h1>
+					<p className="otv-settings-subtitle">{t("settings.page.tagline")}</p>
 				</div>
+
+				<nav className="otv-settings-nav" aria-label={t("settings.nav.label")}>
+					{navGroupIds.map((groupId) => (
+						<button
+							key={groupId}
+							type="button"
+							className="otv-settings-nav-item"
+							aria-current={activeGroup === groupId ? "true" : undefined}
+							data-testid={`settings-nav-${groupId}`}
+							onClick={() => jumpToGroup(groupId)}
+						>
+							{t(`settings.group.${groupId}.title`)}
+						</button>
+					))}
+				</nav>
 
 				{runtime ? <CloudModelsSection store={store} runtime={runtime} /> : null}
 
@@ -338,6 +393,9 @@ export function ContentSettingsView({
 							key={group.id}
 							section={{ id: `content-provider-${group.id}`, title: t(`settings.group.${group.id}.title`) }}
 						>
+							<p className="otv-settings-section-hint px-4 pt-2">
+								{t(`settings.group.${group.id}.description`)}
+							</p>
 							{rows.map((row, index) => (
 								<Fragment key={row.key}>
 									{index > 0 ? <RowDivider /> : null}
@@ -366,7 +424,7 @@ export function ContentSettingsView({
 					);
 				})}
 
-				<p className="px-4 text-[12px] leading-relaxed text-muted-foreground">
+				<p className="otv-settings-section-hint px-4">
 					{t("settings.page.footer", { count: CONTENT_SECRET_KEYS.length })}
 				</p>
 			</div>

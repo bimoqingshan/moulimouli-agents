@@ -13,9 +13,18 @@ export const CONTENT_PLAIN_DEFAULTS = {
 	defaultImageModel: "",
 	defaultVideoModel: "",
 	openaiModel: "gpt-image-2",
+	openaiAudioModel: "tts-1",
 	customBaseUrl: "",
 	customModel: "",
 	customVideoModel: "",
+	customAudioModel: "tts-1",
+	h3Bin: "h3-ncnn-vulkan",
+	h3ModelDir: "",
+	h3Loras: "",
+	h3Steps: "",
+	h3RamBudgetMib: "",
+	h3VramBudgetMib: "",
+	h3Gpu: "",
 } as const;
 
 export type ContentSecretKey = (typeof CONTENT_SECRET_KEYS)[number];
