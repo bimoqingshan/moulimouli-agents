@@ -1,5 +1,16 @@
 import { useTranslation } from "react-i18next";
-import { SettingsPageShellView } from "@astravia-org/theme-ui/settings";
+import { Button } from "@astravia-org/ui";
+import { SettingSection, SettingsPageShellView } from "@astravia-org/theme-ui/settings";
+import { remoteProvidersAtom } from "@shared/store/atoms";
+import { modelCatalog } from "@shared/store/model-catalog";
+import { useAtomValue } from "jotai";
+import { useState } from "react";
+import {
+	countModelsByCategory,
+	REMOTE_MODEL_CATEGORY_ORDER,
+	selectPrimaryCloudProviderEntry,
+	type RemoteProviderLike,
+} from "../../../../shared/model-classification";
 import { SettingsAiAssist } from "../ai-assist";
 import { useSettingsPageHeader } from "./useSettingsPageHeader";
 import { ModelTransportSettingsSection } from "./ModelTransportSettingsSection";
@@ -8,6 +19,62 @@ import { ModelsProvidersSection } from "./ModelsProvidersSection";
 import { PresetProvidersSection } from "./PresetProvidersSection";
 import type { ModelTransportSettingsModel } from "./useModelTransportSettingsModel";
 import type { ModelsSettingsModel } from "./useModelsSettingsModel";
+
+function CloudModelsSummarySection(): JSX.Element | null {
+	const { t } = useTranslation("settings");
+	const remoteProviders = useAtomValue(remoteProvidersAtom);
+	const [refreshing, setRefreshing] = useState(false);
+
+	const primary = selectPrimaryCloudProviderEntry(remoteProviders as Record<string, RemoteProviderLike>);
+	const models = primary?.[1]?.models ?? [];
+	if (models.length === 0) return null;
+
+	const counts = countModelsByCategory(models);
+	const handleRefresh = async (): Promise<void> => {
+		setRefreshing(true);
+		try {
+			await modelCatalog.revalidate({ force: true, sources: ["remote"] });
+		} finally {
+			setRefreshing(false);
+		}
+	};
+
+	return (
+		<SettingSection
+			section={{
+				id: "models-cloud",
+				title: t("cloudModelsSection.title"),
+				titleKey: "cloudModelsSection.title",
+			}}
+			title={t("cloudModelsSection.title")}
+			description={t("cloudModelsSection.description")}
+		>
+			<div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+				<div className="flex flex-wrap items-center gap-1.5">
+					{REMOTE_MODEL_CATEGORY_ORDER.map((category) =>
+						counts[category] > 0 ? (
+							<span
+								key={category}
+								className="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2.5 py-0.5 text-[11px] font-medium text-primary"
+							>
+								<span>{t(`modelCategory.${category}`)}</span>
+								<span className="tabular-nums opacity-80">{counts[category]}</span>
+							</span>
+						) : null,
+					)}
+				</div>
+				<Button
+					variant="outline"
+					size="sm"
+					disabled={refreshing}
+					onClick={() => void handleRefresh()}
+				>
+					{refreshing ? t("cloudModelsSection.refreshing") : t("cloudModelsSection.refresh")}
+				</Button>
+			</div>
+		</SettingSection>
+	);
+}
 
 export function ModelsSettingsView({
 	model,
@@ -73,6 +140,7 @@ export function ModelsSettingsView({
 						</div>
 					)}
 					<ModelsDefaultModelSection model={model} />
+					<CloudModelsSummarySection />
 					<PresetProvidersSection config={model.config} saveConfig={model.saveConfig} />
 					<ModelsProvidersSection model={model} />
 					<ModelTransportSettingsSection model={transport} />

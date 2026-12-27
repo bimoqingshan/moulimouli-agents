@@ -2,8 +2,12 @@
  * 应用代理在桌面端的装配点：把 desktop-config 与 models.json 接到 proxy-runtime。
  */
 
+import { isCloudBuildEnabled } from "../../shared/feature-flags.js";
+import { getCloudBridge } from "../cloud-bridge.js";
 import { readDesktopConfig } from "../config/desktop-config-store.js";
+import { DEFAULT_SERVER_URL } from "../constants.js";
 import { readModelsConfigSync } from "../models/model-settings-service.js";
+import { createCloudLlmFetchWrapper } from "./cloud-llm-auth-fetch.js";
 import { applyDesktopProxy } from "./proxy-runtime.js";
 
 /**
@@ -30,5 +34,9 @@ export function invalidateProxyProviderRouting(): void {
 export async function refreshDesktopProxy(): Promise<void> {
 	invalidateProxyProviderRouting();
 	const config = await readDesktopConfig();
-	await applyDesktopProxy(config.proxy, { readProviderUseProxy });
+	const wrapProviderFetch =
+		isCloudBuildEnabled() && DEFAULT_SERVER_URL
+			? createCloudLlmFetchWrapper({ serverUrl: DEFAULT_SERVER_URL, getBridge: getCloudBridge })
+			: undefined;
+	await applyDesktopProxy(config.proxy, { readProviderUseProxy, wrapProviderFetch });
 }

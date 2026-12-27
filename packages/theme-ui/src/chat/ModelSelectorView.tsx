@@ -41,6 +41,8 @@ export interface ModelSelectorOptionView {
 	readonly displayName: string;
 	/** 参与搜索匹配的附加标签。 */
 	readonly tags?: readonly string[];
+	/** 模型所属系列/厂商分类名（单服务商下跨多系列时用于分组小标题）。 */
+	readonly group?: string;
 	/** 来自远程目录（云端）；分组头会打上 `labels.cloudOnly` 徽章。 */
 	readonly remote?: boolean;
 	readonly supportsImage?: boolean;

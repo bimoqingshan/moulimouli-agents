@@ -43,8 +43,12 @@ export interface CloudBridge {
 		request: AstraviaGatewayRequest,
 		signal?: AbortSignal,
 	): Promise<AstraviaGatewayResponse<T>>;
+	/** 面向 `/llm/v1/*` 的带鉴权请求（自动注入短效 JWT 并支持 401 单飞刷新；非同源 CDN 不带鉴权头）。 */
+	fetchCloudLlm?(url: string, init?: RequestInit): Promise<Response>;
 	/** 主进程内部 token refresh（单飞）。 */
 	tryRefreshAccessToken(): Promise<CloudRefreshOutcome>;
+	/** 通知渲染层当前云端会话已明确失效，需要重新登录。 */
+	notifyUnauthorized?(reason: string): void;
 	/** 当前是否有可用的 Astravia 账号会话（强制改密待完成时视为未登录）。 */
 	isSignedIn(): boolean;
 }

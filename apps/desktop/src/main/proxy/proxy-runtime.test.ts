@@ -199,6 +199,30 @@ describe("应用代理设置流程", () => {
 
 		expect((await optionsSeenByProvider(model("deepseek")))?.fetch).toBeUndefined();
 	});
+
+	it("支持通过 wrapProviderFetch 在直连、代理和无效模式下叠加宿主策略", async () => {
+		const wrappedFetch = vi.fn(async () => new Response("wrapped"));
+		const wrapProviderFetch = vi.fn((_m: Model<Api>, base: unknown) => {
+			void base;
+			return wrappedFetch as never;
+		});
+
+		const h = harness((providerId) => (providerId === "deepseek" ? false : undefined));
+		await applyDesktopProxy(proxyConfig({ enabled: false }), { ...h.options, wrapProviderFetch });
+		expect((await optionsSeenByProvider(model("moulimouli-cloud")))?.fetch).toBe(wrappedFetch);
+
+		await applyDesktopProxy(proxyConfig(), { ...h.options, wrapProviderFetch });
+		expect((await optionsSeenByProvider(model("deepseek")))?.fetch).toBe(wrappedFetch);
+		expect(wrapProviderFetch).toHaveBeenLastCalledWith(
+			expect.objectContaining({ provider: "deepseek" }),
+			h.directFetch,
+		);
+
+		await applyDesktopProxy(proxyConfig({ host: "" }), { ...h.options, wrapProviderFetch });
+		const failing = (await optionsSeenByProvider(model("anthropic")))?.fetch;
+		await expect(failing?.("https://api.anthropic.com/v1/messages")).rejects.toThrow(/invalid/i);
+		expect((await optionsSeenByProvider(model("deepseek")))?.fetch).toBe(wrappedFetch);
+	});
 });
 
 describe("代理环境变量", () => {

@@ -34,7 +34,9 @@ import {
 	twoFactorLogin,
 } from "./auth/password-auth.js";
 import {
+	broadcastUnauthorized,
 	clearStoredSession,
+	fetchCloudLlm,
 	fetchRemoteProviders,
 	forgetRefreshToken,
 	readUsableServerToken,
@@ -142,6 +144,7 @@ export function startCloudMain(options: StartCloudMainOptions): CloudMainHandle 
 			});
 		}
 		scheduleProactiveRefresh();
+		void fetchRemoteProviders();
 		notifyMediaProvidersChanged();
 		// 通知不带令牌：渲染层只通过主进程会话状态判断登录态并自行拉取业务数据。
 		getMainWindow()?.webContents.send("astravia:auth:oauth-callback");
@@ -336,9 +339,15 @@ export function startCloudMain(options: StartCloudMainOptions): CloudMainHandle 
 	setCloudBridge({
 		fetchRemoteProviders,
 		requestGateway: requestAstraviaGateway,
+		fetchCloudLlm,
 		tryRefreshAccessToken,
+		notifyUnauthorized: broadcastUnauthorized,
 		isSignedIn: () => readUsableServerToken() !== undefined,
 	});
+	// 冷启动已登录时后台同步一次云端目录，确保媒体能力无需先打开设置页即可用。
+	if (readUsableServerToken()) {
+		void fetchRemoteProviders();
+	}
 
 	return {
 		handleProtocolUrl(parsed: URL): boolean {

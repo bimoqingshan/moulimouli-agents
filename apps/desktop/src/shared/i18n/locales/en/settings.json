@@ -2623,6 +2623,20 @@
 	"availableModels": "Available models",
 	"expandMoreModels": "Show {{count}} more",
 	"collapseMoreModels": "Show less",
+	"modelCategory": {
+		"all": "All",
+		"text": "Text & Chat",
+		"image": "Image Gen",
+		"video": "Video Gen",
+		"audio": "Audio & Speech",
+		"embedding": "Embeddings & Rerank"
+	},
+	"cloudModelsSection": {
+		"title": "MouliMouli Cloud Catalog",
+		"description": "Synced automatically with your online account. Text models power chat; image and video models connect directly to Content Creation and media tools.",
+		"refresh": "Refresh Cloud Catalog",
+		"refreshing": "Syncing…"
+	},
 	"tabAchievements": "Achievements",
 	"achievement": {
 		"title": "Achievements",

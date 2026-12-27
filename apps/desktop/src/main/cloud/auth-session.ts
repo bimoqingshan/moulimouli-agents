@@ -8,6 +8,7 @@
 
 import { app, BrowserWindow, ipcMain, powerMonitor } from "electron";
 import type { RefreshOutcome } from "../../preload/api.js";
+import { getDesktopMediaRuntime } from "../capabilities/media-providers.js";
 import { DEFAULT_SERVER_URL } from "../constants.js";
 import { readSettings, updateSettings } from "../ipc/settings.js";
 import { getAppLogger } from "../logger.js";
@@ -162,7 +163,7 @@ export async function tryRefreshAccessToken(): Promise<RefreshOutcome> {
  * - 第一次 401 → 尝试 refresh → 拿到新 token 后用新 token 重试一次
  * - refresh 失败或重试仍 401 → 广播 unauthorized，由渲染层决定 logout
  */
-async function authedGet(path: string, timeoutMs = 5000): Promise<Response | null> {
+async function authedGet(path: string, timeoutMs = 15_000): Promise<Response | null> {
 	let token = readUsableServerToken();
 	if (!token) return null;
 	const url = `${DEFAULT_SERVER_URL.replace(/\/$/, "")}${path}`;
@@ -202,6 +203,71 @@ async function authedGet(path: string, timeoutMs = 5000): Promise<Response | nul
 	return res;
 }
 
+function syncCloudMediaSafe(providers: Record<string, unknown> | null): void {
+	try {
+		const runtime = getDesktopMediaRuntime();
+		if (providers === null) runtime.cloudMediaProviders.clear();
+		else runtime.cloudMediaProviders.syncFromRemoteProviders(providers);
+	} catch {
+		// 媒体运行时尚未初始化（如早期启动或单测环境）时安全忽略。
+	}
+}
+
+function rewriteSameOriginCloudMediaPath(target: URL, serverOrigin: string): string {
+	if (target.origin !== serverOrigin) return target.toString();
+	if (/^\/v1\/(?:videos|images)(?:\/|$)/.test(target.pathname)) {
+		return `${target.origin}/llm${target.pathname}${target.search}${target.hash}`;
+	}
+	return target.toString();
+}
+
+function isReplayableInit(init: RequestInit | undefined): boolean {
+	return !(init?.body instanceof ReadableStream);
+}
+
+/**
+ * 面向 `/llm/v1/*`（含图片/视频生成、查询与内容下载）的带鉴权 fetch。
+ * - 同源请求注入当前 JWT，并在 401 时执行单飞 refresh + 单次重试；
+ * - 若返回的是同源 `/v1/videos/...` 或 `/v1/images/...` 下载地址，自动重写到 `/llm/v1/...`；
+ * - 非同源 CDN URL 绝不携带 Authorization，避免 JWT 泄露。
+ */
+export async function fetchCloudLlm(url: string, init?: RequestInit): Promise<Response> {
+	const serverOrigin = new URL(DEFAULT_SERVER_URL).origin;
+	const parsed = new URL(url, `${serverOrigin}/`);
+	if (parsed.origin !== serverOrigin) {
+		return fetch(parsed.toString(), init);
+	}
+	const targetUrl = rewriteSameOriginCloudMediaPath(parsed, serverOrigin);
+	let token = readUsableServerToken();
+	if (!token) {
+		return new Response(JSON.stringify({ error: { message: "Not signed in" } }), {
+			status: 401,
+			headers: { "Content-Type": "application/json" },
+		});
+	}
+	const sendWithToken = (accessToken: string): Promise<Response> => {
+		const headers = new Headers(init?.headers);
+		headers.set("Authorization", `Bearer ${accessToken}`);
+		return fetch(targetUrl, { ...init, headers });
+	};
+	let response = await sendWithToken(token);
+	if (response.status === 401 && !init?.signal?.aborted && isReplayableInit(init)) {
+		const outcome = await tryRefreshAccessToken();
+		if (outcome.status === "unauthorized") {
+			broadcastUnauthorized(`${parsed.pathname} 返回 401 且 refresh 失败`);
+			return response;
+		}
+		if (outcome.status === "transient") return response;
+		token = outcome.accessToken;
+		void response.body?.cancel?.();
+		response = await sendWithToken(token);
+		if (response.status === 401) {
+			broadcastUnauthorized(`${parsed.pathname} 用刚刷新的 token 重试仍返回 401`);
+		}
+	}
+	return response;
+}
+
 export async function fetchRemoteProviders(): Promise<RemoteProvidersResult> {
 	try {
 		const response = await authedGet("/providers/models.json");
@@ -211,8 +277,10 @@ export async function fetchRemoteProviders(): Promise<RemoteProvidersResult> {
 
 		const body = (await response.json()) as { code: number; data?: { providers?: Record<string, unknown> } };
 		if (body.code !== 0 || !body.data?.providers) {
+			syncCloudMediaSafe({});
 			return { providers: {} };
 		}
+		syncCloudMediaSafe(body.data.providers);
 		return { providers: body.data.providers };
 	} catch {
 		return { providers: {}, error: "服务器不可达" };
@@ -375,6 +443,7 @@ export function clearStoredSession(): void {
 		delete settings.serverPasswordChangePending;
 	});
 	syncCredentialFile(undefined);
+	syncCloudMediaSafe(null);
 	const runtime = peekSharedRuntime();
 	if (runtime) {
 		void runtime.reloadServerAuth(undefined).catch((err) => {

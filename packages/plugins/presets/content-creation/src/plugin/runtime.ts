@@ -105,6 +105,34 @@ export class ContentCreationPluginRuntime {
 		return () => this.modelListeners.delete(listener);
 	}
 
+	async refreshMediaProviders(): Promise<void> {
+		const refreshVersion = ++this.mediaProviderRefreshVersion;
+		const mediaProviders = await this.ctx.media.listProviders().catch((error: unknown) => {
+			this.ctx.ui.notify({ message: this.ctx.i18n.t("error.mediaProviderDiscovery"), error });
+			return [];
+		});
+		if (this.disposed || refreshVersion !== this.mediaProviderRefreshVersion) return;
+
+		const providers = createContentProviderRegistry(
+			this.ctx.network,
+			this.settings,
+			this.ctx.media,
+			this.ctx.jobs,
+			mediaProviders,
+		);
+		const nextGenerationRuntime = new ContentGenerationService(
+			this.workspace,
+			providers,
+			this.artifacts,
+			this.assetImports,
+			this.settings,
+		);
+		const previousGenerationRuntime = this.generationRuntime;
+		this.generationRuntime = nextGenerationRuntime;
+		previousGenerationRuntime?.dispose();
+		this.emitModelsChanged();
+	}
+
 	dispose(): void {
 		if (this.disposed) return;
 		this.disposed = true;
@@ -126,33 +154,6 @@ export class ContentCreationPluginRuntime {
 		this.settingsSubscription = { dispose: this.settings.subscribe(() => this.emitModelsChanged()) };
 		await this.settings.load();
 		await this.refreshMediaProviders();
-	}
-
-	private async refreshMediaProviders(): Promise<void> {
-		const refreshVersion = ++this.mediaProviderRefreshVersion;
-		const mediaProviders = await this.ctx.media.listProviders().catch((error: unknown) => {
-			this.ctx.ui.notify({ message: this.ctx.i18n.t("error.mediaProviderDiscovery"), error });
-			return [];
-		});
-		if (this.disposed || refreshVersion !== this.mediaProviderRefreshVersion) return;
-
-		const providers = createContentProviderRegistry(
-			this.ctx.network,
-			this.settings,
-			this.ctx.media,
-			this.ctx.jobs,
-			mediaProviders,
-		);
-		const nextGenerationRuntime = new ContentGenerationService(
-			this.workspace,
-			providers,
-			this.artifacts,
-			this.assetImports,
-		);
-		const previousGenerationRuntime = this.generationRuntime;
-		this.generationRuntime = nextGenerationRuntime;
-		previousGenerationRuntime?.dispose();
-		this.emitModelsChanged();
 	}
 
 	private emitModelsChanged(): void {

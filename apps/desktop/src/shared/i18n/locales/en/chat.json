@@ -986,7 +986,10 @@
 				"auth": {
 					"title": "Model key is invalid or expired",
 					"hint": "Update the key in model settings and try again.",
-					"action": "Open settings"
+					"action": "Open settings",
+					"cloudTitle": "MouliMouli Cloud session expired",
+					"cloudHint": "Your sign-in session is no longer valid. Sign in to your MouliMouli account again and try again.",
+					"cloudAction": "View account"
 				},
 				"server": {
 					"title": "The service is having trouble",

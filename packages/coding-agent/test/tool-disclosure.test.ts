@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import {
 	CORE_TOOL_NAMES,
 	isCoreTool,
+	MAX_INLINE_PLUGIN_TOOLS,
 	renderDeferredToolIndex,
 	resolveToolDisclosure,
 	summarizeToolForIndex,
@@ -110,6 +111,38 @@ describe("resolveToolDisclosure", () => {
 
 		expect([...result.listed.keys()]).toEqual(["read"]);
 		expect([...result.deferred.keys()]).toEqual(["render_pdf_page"]);
+	});
+
+	it("插件工具不超过上限时全部内联下发", () => {
+		const pluginEntries: Array<[string, RuntimeToolDefinition]> = Array.from(
+			{ length: MAX_INLINE_PLUGIN_TOOLS },
+			(_, i) => {
+				const [name, def] = tool(`plug_tool_${i}`, `Plugin tool ${i}.`);
+				return [name, { ...def, disclosureOrigin: "plugin" as const }];
+			},
+		);
+		const result = resolveToolDisclosure({
+			tools: new Map([tool("read"), ...pluginEntries]),
+			activated: new Set(),
+		});
+		expect(result.deferred.size).toBe(0);
+		expect(result.listed.size).toBe(1 + MAX_INLINE_PLUGIN_TOOLS);
+	});
+
+	it("插件工具超过上限时自动延后未激活插件工具，保留核心与已激活工具", () => {
+		const pluginCount = MAX_INLINE_PLUGIN_TOOLS + 6;
+		const pluginEntries: Array<[string, RuntimeToolDefinition]> = Array.from({ length: pluginCount }, (_, i) => {
+			const [name, def] = tool(`plug_tool_${i}`, `Plugin tool ${i}.`);
+			return [name, { ...def, disclosureOrigin: "plugin" as const }];
+		});
+		const result = resolveToolDisclosure({
+			tools: new Map([tool("read"), ...pluginEntries]),
+			activated: new Set(["plug_tool_0", "plug_tool_5"]),
+		});
+		expect([...result.listed.keys()]).toEqual(["read", "plug_tool_0", "plug_tool_5"]);
+		expect(result.deferred.size).toBe(pluginCount - 2);
+		expect(result.deferred.has("plug_tool_1")).toBe(true);
+		expect(result.deferred.has("plug_tool_0")).toBe(false);
 	});
 });
 

@@ -29,10 +29,16 @@ export interface ModelColumnEntry {
 	readonly providerLabel: string;
 }
 
+export type ModelColumnRow =
+	| { readonly kind: "section"; readonly id: string; readonly label: string; readonly count: number }
+	| { readonly kind: "model"; readonly entry: ModelColumnEntry };
+
 export interface ModelColumns {
 	readonly providers: readonly ModelProviderColumn[];
 	/** 当前服务商（或搜索时的全量）可见模型，顺序即渲染顺序。 */
 	readonly models: readonly ModelColumnEntry[];
+	/** 包含可选系列分组标题行与模型行的渲染序列。 */
+	readonly rows: readonly ModelColumnRow[];
 	/** 当前选中的服务商栏；搜索时为 null（不分栏）。 */
 	readonly activeProviderId: string | null;
 	readonly searching: boolean;
@@ -44,9 +50,40 @@ export function normalizeModelSearch(value: string): string {
 
 function matchesQuery(model: ModelSelectorOptionView, providerLabel: string, query: string): boolean {
 	if (!query) return true;
-	return [model.displayName, model.modelId, model.provider, providerLabel, ...(model.tags ?? [])].some((value) =>
-		normalizeModelSearch(value).includes(query),
-	);
+	return [
+		model.displayName,
+		model.modelId,
+		model.provider,
+		providerLabel,
+		model.group ?? "",
+		...(model.tags ?? []),
+	].some((value) => normalizeModelSearch(value).includes(query));
+}
+
+function buildRowsWithSections(entries: readonly ModelColumnEntry[]): ModelColumnRow[] {
+	const groupLabels = new Set<string>();
+	for (const entry of entries) {
+		const group = entry.model.group?.trim();
+		if (group) groupLabels.add(group);
+	}
+	if (groupLabels.size < 2) {
+		return entries.map((entry) => ({ kind: "model", entry }));
+	}
+	const buckets = new Map<string, ModelColumnEntry[]>();
+	for (const entry of entries) {
+		const label = entry.model.group?.trim() || "Other";
+		const list = buckets.get(label) ?? [];
+		list.push(entry);
+		buckets.set(label, list);
+	}
+	const rows: ModelColumnRow[] = [];
+	for (const [label, list] of buckets.entries()) {
+		rows.push({ kind: "section", id: `section:${label}`, label, count: list.length });
+		for (const entry of list) {
+			rows.push({ kind: "model", entry });
+		}
+	}
+	return rows;
 }
 
 /**
@@ -102,25 +139,35 @@ export function buildModelColumns(
 				if (matchesQuery(model, group.label, query)) models.push({ model, providerLabel: group.label });
 			}
 		}
-		return { providers: providerColumns, models, activeProviderId: null, searching };
+		return {
+			providers: providerColumns,
+			models,
+			rows: models.map((entry) => ({ kind: "model", entry })),
+			activeProviderId: null,
+			searching,
+		};
 	}
 
 	const activeProviderId =
 		options.activeProviderId ?? (favoriteModels.length > 0 ? FAVORITES_COLUMN_ID : (groups[0]?.provider ?? null));
 
 	if (activeProviderId === FAVORITES_COLUMN_ID) {
+		const models = favoriteModels.map((entry) => ({ model: entry.model, providerLabel: entry.providerLabel }));
 		return {
 			providers: providerColumns,
-			models: favoriteModels.map((entry) => ({ model: entry.model, providerLabel: entry.providerLabel })),
+			models,
+			rows: models.map((entry) => ({ kind: "model", entry })),
 			activeProviderId,
 			searching,
 		};
 	}
 
 	const group = groups.find((entry) => entry.provider === activeProviderId) ?? groups[0];
+	const models = (group?.models ?? []).map((model) => ({ model, providerLabel: group?.label ?? "" }));
 	return {
 		providers: providerColumns,
-		models: (group?.models ?? []).map((model) => ({ model, providerLabel: group?.label ?? "" })),
+		models,
+		rows: buildRowsWithSections(models),
 		activeProviderId: group?.provider ?? null,
 		searching,
 	};

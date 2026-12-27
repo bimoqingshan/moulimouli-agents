@@ -20,6 +20,12 @@ const DEFAULT_BACKGROUND_CHECK_MIN_GAP_MS = 30 * 60 * 1_000;
 // 失败提示，一下午就再也收不到新版本。失败后先按短间隔重试，用尽才把错误留在界面上。
 const DEFAULT_CHECK_RETRY_DELAYS_MS = [60_000, 300_000, 900_000];
 
+/** 服务端尚未部署更新清单时 SPA 回退会返回 HTML，electron-updater 报 YAML 解析错；此类情况静默回到 idle，避免反复刷屏报错。 */
+function isMalformedUpdateFeedError(error: unknown): boolean {
+	const message = error instanceof Error ? error.message : String(error);
+	return /YAMLException|Cannot parse update info/i.test(message);
+}
+
 export type UpdaterPhase = "idle" | "checking" | "available" | "downloading" | "ready" | "installing" | "error";
 
 export interface UpdaterState {
@@ -223,6 +229,13 @@ export class UpdaterService {
 			});
 			this.scheduleAutoDownload(this.autoDownloadDelayMs);
 		} catch (error) {
+			if (isMalformedUpdateFeedError(error)) {
+				const reason = error instanceof Error ? error.message : String(error);
+				console.warn("[updater] update feed is unavailable or malformed; skipping until next cycle:", reason);
+				this.resetCheckRetry();
+				this.setState({ phase: "idle", error: undefined });
+				return this.getState();
+			}
 			console.error("[updater] check failed", error);
 			this.setState({
 				phase: "error",

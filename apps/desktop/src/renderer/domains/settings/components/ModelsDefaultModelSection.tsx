@@ -1,5 +1,5 @@
 import { ModelSelect } from "@shared/components/ModelSelect";
-import { activeSessionAtom, reasoningByModelAtom, selectedModelAtom } from "@shared/store/atoms";
+import { activeSessionAtom, reasoningByModelAtom, remoteProvidersAtom, selectedModelAtom } from "@shared/store/atoms";
 import { readRecentChatModel, resolveNewChatModel } from "@shared/store/new-chat-model";
 import { SettingRow, SettingSection } from "@astravia-org/theme-ui/settings";
 import { useAtom, useAtomValue } from "jotai";
@@ -15,9 +15,18 @@ export function ModelsDefaultModelSection({ model }: { model: ModelsSettingsMode
 	const [reasoningByModel, setReasoningByModel] = useAtom(reasoningByModelAtom);
 	const selected = useAtomValue(selectedModelAtom);
 	const activeSession = useAtomValue(activeSessionAtom);
+	const remoteProviders = useAtomValue(remoteProvidersAtom);
 	const config = model.config;
 	const defaultModel = config?.defaultModel;
-	const effective = config ? resolveNewChatModel(config, activeSession ? selected : null, readRecentChatModel(selected)) : undefined;
+	const effective = config
+		? resolveNewChatModel(
+				config,
+				activeSession ? selected : null,
+				readRecentChatModel(selected),
+				null,
+				remoteProviders,
+			)
+		: undefined;
 	const followLabel = t("defaultModelSection.followSession");
 	const description = effective?.unavailable
 		? effective.key

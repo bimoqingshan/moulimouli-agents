@@ -1248,6 +1248,7 @@
 		"fewerProviders": "Collapse",
 		"refresh": "Refresh",
 		"refreshFailed": "Refresh failed",
+		"groupOther": "Other",
 		"visionBadge": "vision",
 		"favoritesHeader": "Favorites",
 		"favoritesEmpty": "No favorite models yet",

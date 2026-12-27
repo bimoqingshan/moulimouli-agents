@@ -197,6 +197,34 @@ describe("RuntimeModel", () => {
 
 		expect(await binding.credential?.resolve()).toBeUndefined();
 	});
+
+	it("resolves rotated credentials for an active binding without switching its bound model", async () => {
+		const alternate = model("test", "alternate", true);
+		let currentToken = "jwt-v1";
+		const resolve = vi.fn(async (candidate: Model<Api>) =>
+			candidate.id === "initial" ? currentToken : "alternate-key",
+		);
+		const runtime = createRuntime({
+			catalog: catalog([INITIAL_MODEL, alternate]),
+			credentials: {
+				resolve,
+				refreshAuth: async (token) => {
+					if (token !== undefined) currentToken = token;
+				},
+			},
+		});
+
+		const binding = await runtime.bind();
+		expect(await binding.credential?.resolve()).toBe("jwt-v1");
+
+		await runtime.refreshAuth("jwt-v2");
+		await runtime.selectModel("test/alternate", "always");
+
+		expect(await binding.credential?.resolve()).toBe("jwt-v2");
+
+		await runtime.refreshAuth(undefined);
+		expect(await binding.credential?.resolve()).toBeUndefined();
+	});
 });
 
 function createRuntime(

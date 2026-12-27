@@ -4,6 +4,7 @@ import { localModelsConfigAtom, remoteProvidersAtom } from "@shared/store/atoms"
 import { modelCatalog } from "@shared/store/model-catalog";
 import { useAtomValue } from "jotai";
 import { useEffect, useMemo, useState } from "react";
+import { type ClassifiableModelLike, isTextChatModel } from "../../../../shared/model-classification";
 import type { BatchProjectEditableData } from "../components/BatchProjectFormFields";
 import { normalizeConcurrency, normalizeTimeout, toBatchProjectApprovalJsonData } from "../utils/batchProjectFormData";
 import { useBatchTasks } from "./useBatchTasks";
@@ -35,11 +36,16 @@ function getProjectData(project: BatchProject | undefined): BatchProjectEditable
 
 function flattenModelKeys(config: ModelsConfigData, remoteProviders: ModelsConfigData["providers"]): string[] {
 	const localKeys = Object.entries(config.providers).flatMap(([provider, providerConfig]) =>
-		(providerConfig.models ?? []).map((model) => `${provider}/${model.id}`),
+		(providerConfig.models ?? [])
+			.filter((model) => isTextChatModel(model as ClassifiableModelLike))
+			.map((model) => `${provider}/${model.id}`),
 	);
 	const localKeySet = new Set(localKeys);
 	const remoteKeys = Object.entries(remoteProviders).flatMap(([provider, providerConfig]) =>
-		(providerConfig.models ?? []).map((model) => `${provider}/${model.id}`).filter((key) => !localKeySet.has(key)),
+		(providerConfig.models ?? [])
+			.filter((model) => isTextChatModel(model as ClassifiableModelLike))
+			.map((model) => `${provider}/${model.id}`)
+			.filter((key) => !localKeySet.has(key)),
 	);
 	return [...localKeys, ...remoteKeys];
 }

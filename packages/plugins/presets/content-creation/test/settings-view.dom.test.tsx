@@ -144,4 +144,66 @@ describe("ContentSettingsView", () => {
 			expect(writeJson).toHaveBeenCalledWith("settings.json", expect.objectContaining({ openaiModel: "gpt-image-3" })),
 		);
 	});
+
+	it("auto-populates synced cloud image/video models, persists defaults, and refreshes on demand", async () => {
+		const { store, writeJson } = createStore();
+		const listeners = new Set<() => void>();
+		const refreshMediaProviders = vi.fn(async () => {
+			for (const listener of listeners) listener();
+		});
+		const runtime = {
+			generation: {
+				listModels: () => [
+					{
+						providerId: "host-media",
+						modelId: "desktop-app:astravia:image:gpt-image-2",
+						displayName: "MouliMouli Cloud · GPT Image 2",
+						outputKind: "image" as const,
+						modes: [{ id: "text-to-image" as const, inputs: [] }],
+						aspectRatios: ["1:1"],
+					},
+					{
+						providerId: "host-media",
+						modelId: "desktop-app:astravia:video:seedance-2.5-flash-w",
+						displayName: "MouliMouli Cloud · Seedance 2.5",
+						outputKind: "video" as const,
+						modes: [{ id: "text-to-video" as const, inputs: [] }],
+						aspectRatios: ["16:9"],
+					},
+				],
+			},
+			subscribeModels: (listener: () => void) => {
+				listeners.add(listener);
+				return () => listeners.delete(listener);
+			},
+			refreshMediaProviders,
+		};
+
+		const { container } = render(<ContentSettingsView store={store} runtime={runtime} />);
+		await waitFor(() => expect(container.querySelector('[data-setting-section-id="content-provider-cloud"]')).toBeTruthy());
+
+		expect(screen.getAllByText("MouliMouli Cloud · GPT Image 2").length).toBeGreaterThan(0);
+		expect(screen.getAllByText("MouliMouli Cloud · Seedance 2.5").length).toBeGreaterThan(0);
+
+		const imageSelect = screen.getByLabelText("settings.cloud.defaultImageModel.title");
+		fireEvent.change(imageSelect, { target: { value: "desktop-app:astravia:image:gpt-image-2" } });
+		await waitFor(() =>
+			expect(writeJson).toHaveBeenCalledWith(
+				"settings.json",
+				expect.objectContaining({ defaultImageModel: "desktop-app:astravia:image:gpt-image-2" }),
+			),
+		);
+
+		const videoSelect = screen.getByLabelText("settings.cloud.defaultVideoModel.title");
+		fireEvent.change(videoSelect, { target: { value: "desktop-app:astravia:video:seedance-2.5-flash-w" } });
+		await waitFor(() =>
+			expect(writeJson).toHaveBeenCalledWith(
+				"settings.json",
+				expect.objectContaining({ defaultVideoModel: "desktop-app:astravia:video:seedance-2.5-flash-w" }),
+			),
+		);
+
+		fireEvent.click(screen.getByText("settings.cloud.refresh"));
+		await waitFor(() => expect(refreshMediaProviders).toHaveBeenCalledTimes(1));
+	});
 });

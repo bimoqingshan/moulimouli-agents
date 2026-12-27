@@ -6,6 +6,7 @@ export const DEFAULT_VISIBLE_MODELS = 5;
 export type ModelCost = { cacheRead: number; cacheWrite: number; input: number; output: number };
 export type RemoteModel = {
 	api?: string;
+	category?: string;
 	contextWindow?: number;
 	id: string;
 	input?: string[];
@@ -14,8 +15,16 @@ export type RemoteModel = {
 	name?: string;
 	reasoning?: boolean;
 	tags?: string[];
+	vendor?: string;
 };
 export type RemoteProvider = { api?: string; baseUrl?: string; icon?: string; models?: RemoteModel[] };
+
+export interface SubscriptionModelCategoryGroup {
+	id: string;
+	label: string;
+	count: number;
+	models: readonly RemoteModel[];
+}
 
 export interface SubscriptionWindowViewModel {
 	consumed: number;
@@ -35,7 +44,9 @@ export interface SubscriptionCardsViewModel {
 	expiry: string | null;
 	goProvider: RemoteProvider | undefined;
 	labels: {
+		allModelsCategory?: string;
 		availableModels: string;
+		categoryLabels?: Record<string, string>;
 		collapseModels: string;
 		expandModels: (count: number) => string;
 		expiryDate: (date: string) => string;
@@ -49,6 +60,7 @@ export interface SubscriptionCardsViewModel {
 		upgrade?: string;
 		vision: string;
 	};
+	modelCategories?: readonly SubscriptionModelCategoryGroup[];
 	refreshing: boolean;
 	showGoCard: boolean;
 	windows: SubscriptionWindowViewModel[];
@@ -107,9 +119,11 @@ function QuotaWindows({
 }
 
 function ModelRow({
+	categoryBadge,
 	labels,
 	model,
 }: {
+	categoryBadge?: string;
 	labels: SubscriptionCardsViewModel["labels"];
 	model: RemoteModel;
 }): JSX.Element {
@@ -122,6 +136,9 @@ function ModelRow({
 				{model.name || model.id}
 			</span>
 			<div className="flex shrink-0 items-center gap-1 text-[10px]">
+				{categoryBadge && (
+					<span className="rounded bg-muted px-1.5 py-0.5 text-muted-foreground">{categoryBadge}</span>
+				)}
 				{showMultiplier && mul && (
 					<span className="flex items-center gap-1 text-muted-foreground">
 						<span className="icon-[solar--layers-minimalistic-linear] h-3 w-3 shrink-0 opacity-70" />
@@ -145,32 +162,98 @@ function ModelRow({
 	);
 }
 
+const ALL_CATEGORY_ID = "__all__";
+
 function ModelsList({ model }: { model: SubscriptionCardsViewModel }): JSX.Element | null {
 	const [expanded, setExpanded] = useState(false);
+	const [activeCategory, setActiveCategory] = useState<string>(ALL_CATEGORY_ID);
 	const headingId = useId();
 	const listId = useId();
-	const models = model.goProvider?.models ?? [];
-	if (models.length === 0) return null;
+	const allModels = model.goProvider?.models ?? [];
+	const categories = model.modelCategories ?? [];
+	const hasCategories = categories.length > 1;
+	const resolvedCategory =
+		activeCategory !== ALL_CATEGORY_ID && categories.some((category) => category.id === activeCategory)
+			? activeCategory
+			: ALL_CATEGORY_ID;
+
+	if (allModels.length === 0) return null;
+
+	const selectedGroup =
+		resolvedCategory === ALL_CATEGORY_ID
+			? undefined
+			: categories.find((category) => category.id === resolvedCategory);
+	const models = selectedGroup ? selectedGroup.models : allModels;
+	const categoryLabels = model.labels.categoryLabels;
 
 	const collapsible = models.length > DEFAULT_VISIBLE_MODELS;
 	const isExpanded = collapsible && expanded;
 	const visibleModels = isExpanded ? models : models.slice(0, DEFAULT_VISIBLE_MODELS);
 	const hiddenCount = models.length - visibleModels.length;
 
+	const handleSelectCategory = (id: string): void => {
+		setActiveCategory(id);
+		setExpanded(false);
+	};
+
+	const renderGroupedExpanded = resolvedCategory === ALL_CATEGORY_ID && hasCategories && isExpanded && categories.length > 1;
+
 	return (
 		<section
 			aria-labelledby={headingId}
 			className="overflow-hidden rounded-xl border border-border/50 bg-card/40"
 		>
-			<div className="flex items-center justify-between gap-2 border-b border-border/40 px-4 py-2.5">
-				<div className="flex min-w-0 items-center gap-2">
-					<h3 id={headingId} className="truncate text-[13px] font-semibold text-foreground">
-						{model.labels.availableModels}
-					</h3>
-					<span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium tabular-nums text-muted-foreground">
-						{models.length}
-					</span>
+			<div className="flex flex-col gap-2 border-b border-border/40 px-4 py-2.5">
+				<div className="flex items-center justify-between gap-2">
+					<div className="flex min-w-0 items-center gap-2">
+						<h3 id={headingId} className="truncate text-[13px] font-semibold text-foreground">
+							{model.labels.availableModels}
+						</h3>
+						<span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium tabular-nums text-muted-foreground">
+							{allModels.length}
+						</span>
+					</div>
 				</div>
+				{hasCategories && (
+					<div role="tablist" aria-label={model.labels.availableModels} className="flex flex-wrap gap-1.5">
+						<button
+							type="button"
+							role="tab"
+							aria-selected={resolvedCategory === ALL_CATEGORY_ID}
+							onClick={() => handleSelectCategory(ALL_CATEGORY_ID)}
+							className={cn(
+								"inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-medium transition-colors",
+								resolvedCategory === ALL_CATEGORY_ID
+									? "bg-primary/10 text-primary ring-1 ring-inset ring-primary/30"
+									: "bg-muted/50 text-muted-foreground hover:bg-accent/50 hover:text-foreground",
+							)}
+						>
+							<span>{model.labels.allModelsCategory ?? "All"}</span>
+							<span className="tabular-nums opacity-75">{allModels.length}</span>
+						</button>
+						{categories.map((category) => {
+							const active = resolvedCategory === category.id;
+							return (
+								<button
+									key={category.id}
+									type="button"
+									role="tab"
+									aria-selected={active}
+									onClick={() => handleSelectCategory(category.id)}
+									className={cn(
+										"inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-medium transition-colors",
+										active
+											? "bg-primary/10 text-primary ring-1 ring-inset ring-primary/30"
+											: "bg-muted/50 text-muted-foreground hover:bg-accent/50 hover:text-foreground",
+									)}
+								>
+									<span>{category.label}</span>
+									<span className="tabular-nums opacity-75">{category.count}</span>
+								</button>
+							);
+						})}
+					</div>
+				)}
 			</div>
 			<div
 				id={listId}
@@ -179,9 +262,30 @@ function ModelsList({ model }: { model: SubscriptionCardsViewModel }): JSX.Eleme
 					isExpanded && "max-h-[min(24rem,50vh)] overflow-y-auto overscroll-contain",
 				)}
 			>
-				{visibleModels.map((remoteModel) => (
-					<ModelRow key={remoteModel.id} model={remoteModel} labels={model.labels} />
-				))}
+				{renderGroupedExpanded
+					? categories.map((category) => (
+							<div key={category.id} className="divide-y divide-border/40 py-1.5">
+								<div className="flex items-center justify-between py-1 text-[11px] font-medium text-muted-foreground">
+									<span>{category.label}</span>
+									<span className="tabular-nums">{category.count}</span>
+								</div>
+								{category.models.map((remoteModel) => (
+									<ModelRow key={remoteModel.id} model={remoteModel} labels={model.labels} />
+								))}
+							</div>
+						))
+					: visibleModels.map((remoteModel) => (
+							<ModelRow
+								key={remoteModel.id}
+								model={remoteModel}
+								labels={model.labels}
+								categoryBadge={
+									resolvedCategory === ALL_CATEGORY_ID && hasCategories && remoteModel.category
+										? categoryLabels?.[remoteModel.category]
+										: undefined
+								}
+							/>
+						))}
 			</div>
 			{collapsible && (
 				<button

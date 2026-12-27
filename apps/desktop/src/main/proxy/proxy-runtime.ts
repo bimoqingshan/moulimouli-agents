@@ -13,11 +13,14 @@
  */
 
 import {
+	type Api,
 	createDirectFetch,
 	createProxyFetch,
+	type FetchFunction,
 	type GlobalProxyDispatcherHandle,
 	installGlobalProxyDispatcher,
 	type ManagedFetch,
+	type Model,
 	NO_PROXY_HOSTS,
 	resolveProxyConfig,
 	setProviderFetchResolver,
@@ -49,6 +52,8 @@ function rememberInheritedProxyEnv(env: NodeJS.ProcessEnv): void {
 export interface ProxyRuntimeOptions {
 	/** 读取各供应商的代理开关。默认接 models.json。 */
 	readonly readProviderUseProxy: (providerId: string) => boolean | undefined;
+	/** 在代理/直连传输外再包一层宿主策略（如云端 LLM 401 刷新重试）。 */
+	readonly wrapProviderFetch?: (model: Model<Api>, baseFetch: FetchFunction | undefined) => FetchFunction | undefined;
 	readonly env?: NodeJS.ProcessEnv;
 	/** 测试注入点，避开真实 undici 与进程级全局状态。 */
 	readonly installGlobalDispatcher?: (proxyUrl: string) => Promise<GlobalProxyDispatcherHandle>;
@@ -94,8 +99,10 @@ export async function applyDesktopProxy(
 
 	await releaseActive();
 
+	const wrap = options.wrapProviderFetch;
+
 	if (resolution.mode === "direct") {
-		setProviderFetchResolver(undefined);
+		setProviderFetchResolver(wrap ? (model) => wrap(model, undefined) : undefined);
 		restoreProxyEnv(env);
 		log.info("application proxy disabled; provider requests go direct");
 		return { mode: "direct" };
@@ -108,7 +115,11 @@ export async function applyDesktopProxy(
 		const failing = createProxyFetch(config, {});
 		if (failing) {
 			active = { fetches: [failing] };
-			setProviderFetchResolver((model) => (routingFor(model, options) === "proxy" ? failing.fetch : undefined));
+			setProviderFetchResolver((model) =>
+				routingFor(model, options) === "proxy" ? failing.fetch : wrap?.(model, undefined),
+			);
+		} else {
+			setProviderFetchResolver(wrap ? (model) => wrap(model, undefined) : undefined);
 		}
 		restoreProxyEnv(env);
 		log.warn(`application proxy configuration is invalid (${resolution.reason}); proxied requests will fail`);
@@ -121,7 +132,10 @@ export async function applyDesktopProxy(
 	const directFetch = (options.makeDirectFetch ?? createDirectFetch)();
 	active = { globalDispatcher, fetches: [directFetch] };
 
-	setProviderFetchResolver((model) => (routingFor(model, options) === "direct" ? directFetch.fetch : undefined));
+	setProviderFetchResolver((model) => {
+		const base = routingFor(model, options) === "direct" ? directFetch.fetch : undefined;
+		return wrap ? wrap(model, base) : base;
+	});
 
 	applyProxyEnv(env, resolution.url);
 	// 只记 host:port，凭据绝不进日志。

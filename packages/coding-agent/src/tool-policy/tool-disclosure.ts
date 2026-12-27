@@ -112,15 +112,37 @@ export interface ToolDisclosureResult {
 }
 
 /**
+ * 插件工具内联上限：少量插件（≤ 24 个工具）保持全量下发，兼容既有习惯；
+ * 装了大量插件（如 29 个插件 / 200+ 工具）时自动转为 `<deferred_tools>` 一行索引按需激活，
+ * 避免固定 schema 把上下文窗口撑爆并诱发每步压缩死循环。
+ */
+export const MAX_INLINE_PLUGIN_TOOLS = 24;
+
+function isPluginTool(tool: Pick<RuntimeToolDefinition, "name" | "disclosureOrigin">): boolean {
+	return (
+		tool.disclosureOrigin === "plugin" &&
+		!ALWAYS_LOADED_TOOL_NAMES.has(tool.name) &&
+		!SESSION_TOOL_NAMES.has(tool.name)
+	);
+}
+
+/**
  * 把工具表切成「下发」与「只进索引」两半。
  *
  * 已激活的延后工具回到下发集合：模型已经知道它、正在用它，再藏一次只会多一次往返。
  */
 export function resolveToolDisclosure(input: ToolDisclosureInput): ToolDisclosureResult {
+	let pluginToolCount = 0;
+	for (const tool of input.tools.values()) {
+		if (isPluginTool(tool)) pluginToolCount += 1;
+	}
+	const deferUnactivatedPlugins = pluginToolCount > MAX_INLINE_PLUGIN_TOOLS;
+
 	const listed = new Map<string, RuntimeToolDefinition>();
 	const deferred = new Map<string, RuntimeToolDefinition>();
 	for (const [name, tool] of input.tools) {
-		if (isCoreTool(tool) || input.activated.has(name)) listed.set(name, tool);
+		const pluginOverflow = deferUnactivatedPlugins && isPluginTool(tool);
+		if (input.activated.has(name) || (!pluginOverflow && isCoreTool(tool))) listed.set(name, tool);
 		else deferred.set(name, tool);
 	}
 	return { listed, deferred };

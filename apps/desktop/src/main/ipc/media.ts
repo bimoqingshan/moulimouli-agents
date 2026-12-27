@@ -66,9 +66,11 @@ function parseCustomVideoProviderInput(value: unknown): CustomVideoProviderInput
  * 渲染进程只拿到一张小封面 DataURL 而非整个音频文件。
  */
 export function registerMediaIpc(): () => void {
-	ipcMain.handle(CHANNELS.LIST_PROVIDERS, (): MediaProviderDescriptor[] => {
+	ipcMain.handle(CHANNELS.LIST_PROVIDERS, async (): Promise<MediaProviderDescriptor[]> => {
 		try {
-			return getDesktopMediaRuntime().providers.listProviders();
+			const runtime = getDesktopMediaRuntime();
+			await runtime.cloudMediaProviders.ensureSynced();
+			return runtime.providers.listProviders();
 		} catch {
 			return [];
 		}

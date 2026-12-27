@@ -10,6 +10,8 @@ export const CONTENT_SECRET_KEYS = ["openaiApiKey", "replicateApiToken", "google
 
 /** 走 `ctx.storage` 的字段，及其默认值。 */
 export const CONTENT_PLAIN_DEFAULTS = {
+	defaultImageModel: "",
+	defaultVideoModel: "",
 	openaiModel: "gpt-image-2",
 	customBaseUrl: "",
 	customModel: "",

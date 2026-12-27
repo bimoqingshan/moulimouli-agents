@@ -24,6 +24,7 @@ const mocks = vi.hoisted(() => ({
 	fetchRemoteProviders: vi.fn(),
 	registerCloudAuthIpc: vi.fn(() => vi.fn()),
 	tryRefreshAccessToken: vi.fn(),
+	broadcastUnauthorized: vi.fn(),
 	clearStoredSession: vi.fn(),
 	forgetRefreshToken: vi.fn(),
 	scheduleProactiveRefresh: vi.fn(),
@@ -84,11 +85,13 @@ vi.mock("./auth/password-auth.js", () => ({
 vi.mock("./auth-session.js", () => ({
 	clearStoredSession: mocks.clearStoredSession,
 	fetchRemoteProviders: mocks.fetchRemoteProviders,
+	fetchCloudLlm: vi.fn(),
 	forgetRefreshToken: mocks.forgetRefreshToken,
 	readUsableServerToken: mocks.readUsableServerToken,
 	registerCloudAuthIpc: mocks.registerCloudAuthIpc,
 	scheduleProactiveRefresh: mocks.scheduleProactiveRefresh,
 	tryRefreshAccessToken: mocks.tryRefreshAccessToken,
+	broadcastUnauthorized: mocks.broadcastUnauthorized,
 }));
 vi.mock("./event-stream.js", () => ({
 	registerCloudEventIpc: mocks.registerCloudEventIpc,

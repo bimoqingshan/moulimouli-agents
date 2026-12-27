@@ -43,7 +43,7 @@ export default definePlugin({
 				// 日常入口是内容创作活动 Tab；这页只放密钥与模型配置。
 				sidebar: false,
 				component: function ContentCreationSettingsView() {
-					return <ContentSettingsView store={runtime.settings} />;
+					return <ContentSettingsView store={runtime.settings} runtime={runtime} />;
 				},
 			});
 			ctx.ui.registerGlobalSlot({ id: "run-approval", component: RunApprovalDialog });

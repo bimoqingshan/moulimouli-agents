@@ -135,18 +135,21 @@ export function useModelPickerModel({
 
 	const [refreshing, setRefreshing] = useState(false);
 	const refreshingRef = useRef(false);
-	// 与设置页「预设服务商」的刷新同源：对已启用的预设服务商重拉模型并写回本地配置。
+	// 与设置页「预设服务商」的刷新同源：同时重拉预设服务商与线上云端目录。
 	const handleRefresh = useCallback(() => {
 		if (refreshingRef.current) return;
 		refreshingRef.current = true;
 		setRefreshing(true);
-		void refreshPresetProviderModels()
-			.then(({ failed }) => {
-				if (failed.length > 0) {
+		void Promise.all([
+			refreshPresetProviderModels(),
+			modelCatalog.revalidate({ force: true, sources: ["remote"] }).then(() => ({ failed: [] as string[] })),
+		])
+			.then(([presetResult]) => {
+				if (presetResult.failed.length > 0) {
 					showToast({
 						variant: "error",
 						title: t("modelSelect.refreshFailed"),
-						message: failed.join(", "),
+						message: presetResult.failed.join(", "),
 						durationMs: 6000,
 					});
 				}
@@ -194,10 +197,13 @@ export function useModelPickerModel({
 			[...grouped.entries()].map(([provider, models]) => ({
 				icon: iconFor(provider),
 				label: labelFor(provider),
-				models,
+				models: models.map((option) => ({
+					...option,
+					group: option.group === "Other" ? t("modelSelect.groupOther") : option.group,
+				})),
 				provider,
 			})),
-		[grouped, iconFor, labelFor],
+		[grouped, iconFor, labelFor, t],
 	);
 	const labels = useMemo<ModelSelectorLabels>(
 		() => ({

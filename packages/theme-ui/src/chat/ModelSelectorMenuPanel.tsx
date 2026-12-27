@@ -385,12 +385,12 @@ export const ModelSelectorMenuPanel = forwardRef<ModelSelectorMenuPanelHandle, M
 		scrollTop,
 		viewportHeight: effectiveViewportHeight,
 		rowHeight,
-		count: columns.models.length,
+		count: columns.rows.length,
 	});
-	const visibleModels = columns.models.slice(range.start, range.end);
+	const visibleRows = columns.rows.slice(range.start, range.end);
 
 	/** 滚动量上限：最后一行贴底时列表不该再往下走。 */
-	const maxScrollTop = Math.max(0, columns.models.length * rowHeight - effectiveViewportHeight);
+	const maxScrollTop = Math.max(0, columns.rows.length * rowHeight - effectiveViewportHeight);
 
 	/**
 	 * 按行下标直接定位滚动位置。窗口化后目标行不一定已挂载，
@@ -414,42 +414,50 @@ export const ModelSelectorMenuPanel = forwardRef<ModelSelectorMenuPanelHandle, M
 			return;
 		}
 		if (revealedKeyRef.current === revealModelKey) return;
-		const index = columns.models.findIndex((entry) => entry.model.key === revealModelKey);
+		const index = columns.rows.findIndex(
+			(row) => row.kind === "model" && row.entry.model.key === revealModelKey,
+		);
 		// 搜索词把它筛掉了：等用户清空搜索；此刻强行滚动只会打断输入。
 		if (index < 0) return;
 		revealedKeyRef.current = revealModelKey;
 		scrollToIndex(index);
-	}, [columns.models, revealModelKey, scrollToIndex]);
+	}, [columns.rows, revealModelKey, scrollToIndex]);
 
 	// 方向键从搜索框落到列表：先定位到那一行所在区间，渲染后再聚焦它。
 	const [pendingFocusIndex, setPendingFocusIndex] = useState<number | null>(null);
 	const focusIndex = useCallback(
 		(index: number): boolean => {
-			if (index < 0 || index >= columns.models.length) return false;
+			if (index < 0 || index >= columns.rows.length) return false;
 			scrollToIndex(index);
 			setPendingFocusIndex(index);
 			return true;
 		},
-		[columns.models.length, scrollToIndex],
+		[columns.rows.length, scrollToIndex],
 	);
 	useImperativeHandle(
 		ref,
 		() => ({
-			focusFirstModel: () => focusIndex(0),
-			focusLastModel: () => focusIndex(columns.models.length - 1),
+			focusFirstModel: () => focusIndex(columns.rows.findIndex((row) => row.kind === "model")),
+			focusLastModel: () => {
+				for (let index = columns.rows.length - 1; index >= 0; index -= 1) {
+					if (columns.rows[index]?.kind === "model") return focusIndex(index);
+				}
+				return false;
+			},
 		}),
-		[columns.models.length, focusIndex],
+		[columns.rows, focusIndex],
 	);
 	useEffect(() => {
 		if (pendingFocusIndex === null) return;
-		const key = columns.models[pendingFocusIndex]?.model.key;
+		const rowData = columns.rows[pendingFocusIndex];
+		const key = rowData?.kind === "model" ? rowData.entry.model.key : undefined;
 		setPendingFocusIndex(null);
 		if (!key || !listRef.current) return;
 		const row = Array.from(listRef.current.querySelectorAll<HTMLElement>("[data-model-key]")).find(
 			(element) => element.dataset.modelKey === key,
 		);
 		row?.querySelector<HTMLButtonElement>("button")?.focus();
-	}, [columns.models, pendingFocusIndex]);
+	}, [columns.rows, pendingFocusIndex]);
 	const hasLevels = menuLevels.length > 0;
 	// 中栏顶部的小标题：搜索时是「搜索结果」，否则是当前服务商（或收藏）的名字。
 	// 三栏里「第一栏点了哪个」必须能一眼对应到第二栏，否则列与列之间没有关系。
@@ -562,21 +570,32 @@ export const ModelSelectorMenuPanel = forwardRef<ModelSelectorMenuPanelHandle, M
 						</button>
 					)}
 					{range.paddingTop > 0 && <div style={{ height: range.paddingTop }} aria-hidden="true" />}
-					{visibleModels.map((entry) => (
-						<ModelRow
-							key={entry.model.key}
-							model={entry.model}
-							providerLabel={entry.providerLabel}
-							selected={entry.model.key === selectedModel}
-							isDefault={entry.model.key === defaultKey}
-							favorited={favoriteKeys.includes(entry.model.key)}
-							labels={labels}
-							showProvider={columns.searching}
-							className={classNames?.item}
-							onSelect={onSelectModel}
-							onToggleFavorite={onToggleFavorite}
-						/>
-					))}
+					{visibleRows.map((row) =>
+						row.kind === "section" ? (
+							<div
+								key={row.id}
+								role="presentation"
+								className="flex h-7 items-center justify-between px-2 pt-1 text-[10px] font-medium text-muted-foreground/70"
+							>
+								<span className="truncate">{row.label}</span>
+								<span className="shrink-0 tabular-nums opacity-70">{row.count}</span>
+							</div>
+						) : (
+							<ModelRow
+								key={row.entry.model.key}
+								model={row.entry.model}
+								providerLabel={row.entry.providerLabel}
+								selected={row.entry.model.key === selectedModel}
+								isDefault={row.entry.model.key === defaultKey}
+								favorited={favoriteKeys.includes(row.entry.model.key)}
+								labels={labels}
+								showProvider={columns.searching}
+								className={classNames?.item}
+								onSelect={onSelectModel}
+								onToggleFavorite={onToggleFavorite}
+							/>
+						),
+					)}
 					{range.paddingBottom > 0 && <div style={{ height: range.paddingBottom }} aria-hidden="true" />}
 					{columns.models.length === 0 &&
 						(columns.activeProviderId === FAVORITES_COLUMN_ID && labels.favoritesEmpty ? (

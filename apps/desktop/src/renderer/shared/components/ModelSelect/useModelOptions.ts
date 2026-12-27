@@ -4,6 +4,7 @@ import { modelCatalog } from "@shared/store/model-catalog";
 import { isAvailableChatModel } from "@shared/store/new-chat-model";
 import { useAtomValue } from "jotai";
 import { useCallback, useEffect, useMemo } from "react";
+import { isTextChatModel, resolveModelFamily } from "../../../../shared/model-classification";
 import { resolveProviderLabel } from "./provider-label";
 
 export interface ModelOption {
@@ -14,6 +15,8 @@ export interface ModelOption {
 	key: string;
 	/** Whether this model comes from the remote server */
 	remote?: boolean;
+	/** Normalized model family/vendor label for sub-grouping (e.g. Anthropic, OpenAI, DeepSeek) */
+	group?: string;
 	/** Tags from server config */
 	tags?: string[];
 	/** Whether this model supports image input */
@@ -35,14 +38,49 @@ function flattenModels(config: ModelsConfigData, remote?: boolean): ModelOption[
 	for (const [provider, providerConfig] of Object.entries(config.providers)) {
 		// 暂停的服务商整条不进候选：它的密钥与模型仍在配置里，只是不参与选择。
 		if (providerConfig.disabled) continue;
-		for (const model of providerConfig.models ?? []) {
+		const sorted = [...(providerConfig.models ?? [])]
+			.filter((model) => {
+				const raw = model as Record<string, unknown>;
+				return isTextChatModel({
+					id: model.id,
+					modelId: typeof raw.modelId === "string" ? raw.modelId : undefined,
+					category: typeof raw.category === "string" ? raw.category : undefined,
+					tags: Array.isArray(raw.tags) ? (raw.tags as string[]) : undefined,
+					supportedEndpoints: Array.isArray(raw.supportedEndpoints)
+						? (raw.supportedEndpoints as string[])
+						: undefined,
+					mediaModes: Array.isArray(raw.mediaModes) ? (raw.mediaModes as string[]) : undefined,
+				});
+			})
+			.sort((left, right) => {
+				const leftRaw = left as Record<string, unknown>;
+				const rightRaw = right as Record<string, unknown>;
+				const leftOrder = resolveModelFamily({
+					id: left.id,
+					modelId: typeof leftRaw.modelId === "string" ? leftRaw.modelId : undefined,
+					vendor: typeof leftRaw.vendor === "string" ? leftRaw.vendor : undefined,
+				}).order;
+				const rightOrder = resolveModelFamily({
+					id: right.id,
+					modelId: typeof rightRaw.modelId === "string" ? rightRaw.modelId : undefined,
+					vendor: typeof rightRaw.vendor === "string" ? rightRaw.vendor : undefined,
+				}).order;
+				return leftOrder - rightOrder;
+			});
+		for (const model of sorted) {
 			const raw = model as Record<string, unknown>;
+			const family = resolveModelFamily({
+				id: model.id,
+				modelId: typeof raw.modelId === "string" ? raw.modelId : undefined,
+				vendor: typeof raw.vendor === "string" ? raw.vendor : undefined,
+			});
 			result.push({
 				provider,
 				modelId: model.id,
 				displayName: model.name || model.id,
 				key: `${provider}/${model.id}`,
 				remote,
+				group: family.label,
 				tags: Array.isArray(raw.tags) ? (raw.tags as string[]) : undefined,
 				supportsImage: model.input?.includes("image") ?? false,
 				api: model.api ?? providerConfig.api,
@@ -132,7 +170,8 @@ export function useModelOptions(): UseModelOptionsResult {
 
 	// 默认模型只在当前目录可选时才允许被自动应用。
 	const defaultModel = config?.defaultModel;
-	const defaultKey = config && defaultModel && isAvailableChatModel(config, defaultModel) ? defaultModel : undefined;
+	const defaultKey =
+		config && defaultModel && isAvailableChatModel(config, defaultModel, remoteProviders) ? defaultModel : undefined;
 
 	return { options, grouped, defaultKey, iconFor, labelFor };
 }

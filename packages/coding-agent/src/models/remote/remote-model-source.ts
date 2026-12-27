@@ -1,6 +1,7 @@
 import type { Api, Model } from "@astravia/ai";
 import { Value } from "@sinclair/typebox/value";
 import { type RemoteModelsResponse, RemoteModelsResponseSchema } from "../configuration/model-config-schema.js";
+import { isRemoteTextChatModel } from "./remote-model-category.js";
 
 export interface RemoteModelLoadResult {
 	readonly status: "loaded" | "unauthorized" | "unavailable";
@@ -45,6 +46,7 @@ function parseRemoteModels(response: RemoteModelsResponse): RemoteModelLoadResul
 	const modelKeys = new Set<string>();
 	for (const [providerName, provider] of Object.entries(response.data.providers)) {
 		for (const definition of provider.models) {
+			if (!isRemoteTextChatModel(definition)) continue;
 			const api = definition.api || provider.api;
 			if (!api) continue;
 			modelKeys.add(`${providerName}/${definition.id}`);

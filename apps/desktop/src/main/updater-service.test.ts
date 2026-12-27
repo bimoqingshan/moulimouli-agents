@@ -430,4 +430,31 @@ describe("UpdaterService", () => {
 		expect(engine.checkCalls).toBe(2);
 		service.dispose();
 	});
+
+	it("returns to idle without retrying when the update feed returns malformed YAML/HTML", async () => {
+		const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+		const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+		try {
+			const engine = new FakeUpdateEngine();
+			engine.checkError = new Error(
+				"Cannot parse update info from latest-mac.yml: YAMLException: end of the stream or a document separator is expected",
+			);
+			const service = new UpdaterService(engine, "0.6.54", true, translate, {
+				checkRetryDelaysMs: [60_000],
+				periodicCheckIntervalMs: 0,
+			});
+
+			await service.check();
+			expect(service.getState()).toMatchObject({ phase: "idle", error: undefined });
+			expect(warnSpy).toHaveBeenCalledOnce();
+			expect(errorSpy).not.toHaveBeenCalled();
+
+			await vi.advanceTimersByTimeAsync(3_600_000);
+			expect(engine.checkCalls).toBe(1);
+			service.dispose();
+		} finally {
+			warnSpy.mockRestore();
+			errorSpy.mockRestore();
+		}
+	});
 });

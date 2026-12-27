@@ -160,4 +160,36 @@ describe("SubscriptionCardsView 可用模型折叠展示", () => {
 		const shrunkListEl = listId ? el.querySelector(`#${CSS.escape(listId)}`) : null;
 		expect(shrunkListEl?.className).not.toContain("overflow-y-auto");
 	});
+
+	it("提供 modelCategories 时渲染分类标签页并支持切换分类筛选", () => {
+		const mixedModels: RemoteModel[] = [
+			{ id: "claude-sonnet-4-6", name: "Claude Sonnet 4.6", category: "text" },
+			{ id: "gpt-image-2", name: "GPT Image 2", category: "image" },
+			{ id: "seedance-2.5-flash-w", name: "Seedance 2.5 Flash", category: "video" },
+		];
+		const base = createModel(mixedModels);
+		base.labels.allModelsCategory = "全部";
+		base.labels.categoryLabels = { text: "文本对话", image: "图片生成", video: "视频生成" };
+		base.modelCategories = [
+			{ id: "text", label: "文本对话", count: 1, models: [mixedModels[0]!] },
+			{ id: "image", label: "图片生成", count: 1, models: [mixedModels[1]!] },
+			{ id: "video", label: "视频生成", count: 1, models: [mixedModels[2]!] },
+		];
+
+		act(() => {
+			root?.render(<SubscriptionCardsView model={base} />);
+		});
+
+		const el = container as HTMLElement;
+		const tabs = Array.from(el.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+		expect(tabs.map((tab) => tab.textContent)).toEqual(["全部3", "文本对话1", "图片生成1", "视频生成1"]);
+
+		act(() => {
+			tabs[3]?.click();
+		});
+		expect(tabs[3]?.getAttribute("aria-selected")).toBe("true");
+		expect(el.textContent).toContain("Seedance 2.5 Flash");
+		expect(el.textContent).not.toContain("Claude Sonnet 4.6");
+		expect(el.textContent).not.toContain("GPT Image 2");
+	});
 });

@@ -145,17 +145,21 @@ export class RuntimeModel implements RuntimeModelRuntime {
 			this.currentModel = model;
 			this.thinkingLevel = thinkingLevel;
 		}
-		return createModelBinding(model, thinkingLevel, this.createCredentialBinding(apiKey));
+		return createModelBinding(model, thinkingLevel, this.createCredentialBinding(model));
 	}
 
 	private async bindCredential(model: Model<Api>): Promise<RuntimeTurnCredentialBinding> {
-		return this.createCredentialBinding(await this.credentials.resolve(model));
+		await this.credentials.resolve(model);
+		return this.createCredentialBinding(model);
 	}
 
-	private createCredentialBinding(apiKey: string | undefined): RuntimeTurnCredentialBinding {
+	private createCredentialBinding(model: Model<Api>): RuntimeTurnCredentialBinding {
 		const revision = this.credentialRevocationRevision;
 		return Object.freeze({
-			resolve: () => (revision === this.credentialRevocationRevision ? apiKey : undefined),
+			resolve: async () => {
+				if (revision !== this.credentialRevocationRevision) return undefined;
+				return await this.credentials.resolve(model);
+			},
 		});
 	}
 

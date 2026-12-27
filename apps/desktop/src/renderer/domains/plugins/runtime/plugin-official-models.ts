@@ -5,6 +5,7 @@ import type {
 } from "@astravia-org/plugin-sdk";
 import { remoteProvidersAtom } from "@shared/store/atoms";
 import { getDefaultStore } from "jotai";
+import { isTextChatModel } from "../../../../shared/model-classification";
 
 /**
  * 宿主的可选模型有**两个来源**：主进程的 `models.json`（用户自配的 provider）和
@@ -18,8 +19,13 @@ import { getDefaultStore } from "jotai";
 
 interface RemoteModelEntry {
 	id: string;
+	modelId?: string;
 	name?: string;
 	api?: string;
+	category?: string;
+	tags?: string[];
+	supportedEndpoints?: string[];
+	mediaModes?: string[];
 	reasoning?: boolean;
 }
 
@@ -40,7 +46,10 @@ function asRemoteProvider(value: unknown): RemoteProviderEntry | null {
 function remoteModels(entry: RemoteProviderEntry): PluginOfficialModelSummary[] {
 	const models = Array.isArray(entry.models) ? entry.models : [];
 	return models
-		.filter((model): model is RemoteModelEntry => typeof model?.id === "string" && model.id.length > 0)
+		.filter(
+			(model): model is RemoteModelEntry =>
+				typeof model?.id === "string" && model.id.length > 0 && isTextChatModel(model),
+		)
 		.map((model) => ({
 			id: model.id,
 			...(model.name ? { name: model.name } : {}),

@@ -49,6 +49,7 @@ import type {
 	ImportedContentAsset,
 	ImportedContentReference,
 } from "./types";
+import type { ContentSettingsReader } from "../settings/content-settings";
 import {
 	assetKindForMimeType,
 	ContentAssetImportService,
@@ -82,6 +83,7 @@ export class ContentGenerationService {
 		private readonly providers: ContentProviderRegistry,
 		private readonly artifacts: ContentArtifactStore,
 		assetImports?: ContentAssetImportService,
+		private readonly settings?: ContentSettingsReader,
 	) {
 		this.assetImports = assetImports ?? new ContentAssetImportService(workspace, artifacts);
 	}
@@ -120,7 +122,7 @@ export class ContentGenerationService {
 		const promptSources = listConnectedPromptSources(project, node.id);
 		const selectedPrompts = resolveConnectedPromptSources(promptSources, node.data);
 		const existingCandidates = listGenerationReferenceCandidates(project, node, selectedPrompts);
-		const model = findSelectedModel(this.listModels(outputKind), node, existingCandidates);
+		const model = findSelectedModel(this.listModels(outputKind), node, existingCandidates, outputKind, this.settings);
 		if (!model) throw new Error("no compatible content model is configured");
 
 		const currentAssignment = assignReferenceCandidates(model, existingCandidates, node.data.modeId).assignment;
@@ -498,11 +500,33 @@ function findSelectedModel(
 	models: readonly ContentModelDescriptor[],
 	node: ContentNode,
 	references: readonly ReferenceCandidate[],
+	outputKind?: ContentGenerationOutputKind,
+	settings?: ContentSettingsReader,
 ): ContentModelDescriptor | undefined {
 	const selected = models.find(
 		(model) => model.providerId === node.data.providerId && model.modelId === node.data.modelId,
 	);
 	if (selected) return selected;
+	const preferredKey =
+		outputKind === "video"
+			? settings?.get("defaultVideoModel")?.trim()
+			: outputKind === "image"
+				? settings?.get("defaultImageModel")?.trim()
+				: undefined;
+	if (preferredKey) {
+		const preferred = models.find(
+			(model) =>
+				(model.modelId === preferredKey || `${model.providerId}:${model.modelId}` === preferredKey) &&
+				assignReferenceCandidates(model, references, node.data.modeId).assignment.mode !== null,
+		);
+		if (preferred) return preferred;
+	}
+	const hostDefault = models.find(
+		(model) =>
+			model.providerId === "host-media" &&
+			assignReferenceCandidates(model, references, node.data.modeId).assignment.mode !== null,
+	);
+	if (hostDefault) return hostDefault;
 	return models.find(
 		(model) => assignReferenceCandidates(model, references, node.data.modeId).assignment.mode !== null,
 	);

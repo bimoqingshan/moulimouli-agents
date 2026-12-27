@@ -128,12 +128,13 @@ export class CodingAgentPluginToolRuntime {
 			label: contribution.label ?? contribution.name,
 			description: contribution.description,
 			modelOrder: CODING_AGENT_MODEL_TOOL_ORDER.plugin,
+			disclosureOrigin: "plugin",
 			...(contribution.rendersCard || contribution.presentsUi ? { presentsUi: true } : {}),
 			inputSchema: contribution.parameters,
 			execute: (request) => this.executeContribution(contribution, context, request),
 		};
 		if (!contribution.rendersCard) return tool;
-		return PLUGIN_CARD_TOOL_PROJECTION.projectTool(tool, context);
+		return { ...PLUGIN_CARD_TOOL_PROJECTION.projectTool(tool, context), disclosureOrigin: "plugin" };
 	}
 
 	private async executeContribution(

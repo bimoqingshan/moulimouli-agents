@@ -983,7 +983,10 @@
 				"auth": {
 					"title": "模型密钥无效或已过期",
 					"hint": "到模型设置里更新密钥后再试。",
-					"action": "去设置"
+					"action": "去设置",
+					"cloudTitle": "MouliMouli 云端登录状态已过期",
+					"cloudHint": "登录凭证已失效，请重新登录 MouliMouli 账号后再试。",
+					"cloudAction": "查看账户"
 				},
 				"server": {
 					"title": "服务方暂时出了点问题",

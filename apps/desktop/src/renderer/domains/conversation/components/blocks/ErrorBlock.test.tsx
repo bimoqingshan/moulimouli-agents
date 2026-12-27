@@ -16,7 +16,8 @@ import { atom } from "jotai";
 import { type ReactNode, useMemo } from "react";
 import { type ConversationCapabilities, ConversationFeedContext, createConversationFeed } from "../../conversation-view/feed";
 
-vi.mock("@tanstack/react-router", () => ({ useNavigate: () => () => undefined }));
+const navigateSpy = vi.fn();
+vi.mock("@tanstack/react-router", () => ({ useNavigate: () => navigateSpy }));
 
 const { ErrorBlockView } = await import("./ErrorBlock");
 
@@ -144,5 +145,36 @@ describe("ErrorBlock 截断卡", () => {
 			streaming: true,
 		});
 		expect(screen.queryByRole("button", { name: "继续" })).toBeNull();
+	});
+
+	it("MouliMouli Cloud 鉴权失败展示登录过期文案并跳转账户页", async () => {
+		navigateSpy.mockClear();
+		await renderBlock(
+			truncatedBlock({
+				kind: "auth",
+				text: "401 status code (no body)",
+				details: { code: "AI_AUTHENTICATION_FAILED", origin: "provider", statusCode: 401, provider: "moulimouli-cloud", retryable: false },
+			}),
+			"zh",
+		);
+		expect(screen.getByText("MouliMouli 云端登录状态已过期")).toBeTruthy();
+		expect(screen.getByText("登录凭证已失效，请重新登录 MouliMouli 账号后再试。")).toBeTruthy();
+		await userEvent.click(screen.getByRole("button", { name: "查看账户" }));
+		expect(navigateSpy).toHaveBeenCalledWith({ to: "/settings/$tab", params: { tab: "account" } });
+	});
+
+	it("第三方 provider 鉴权失败保持更新密钥文案并跳转模型设置页", async () => {
+		navigateSpy.mockClear();
+		await renderBlock(
+			truncatedBlock({
+				kind: "auth",
+				text: "401 invalid_api_key",
+				details: { code: "AI_AUTHENTICATION_FAILED", origin: "provider", statusCode: 401, provider: "deepseek", retryable: false },
+			}),
+			"zh",
+		);
+		expect(screen.getByText("模型密钥无效或已过期")).toBeTruthy();
+		await userEvent.click(screen.getByRole("button", { name: "去设置" }));
+		expect(navigateSpy).toHaveBeenCalledWith({ to: "/settings/$tab", params: { tab: "models" } });
 	});
 });

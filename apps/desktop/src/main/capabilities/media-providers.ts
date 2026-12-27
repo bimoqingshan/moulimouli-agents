@@ -5,10 +5,8 @@ import type { ArtifactStore } from "../artifacts/artifact-store.js";
 import { getCloudBridge } from "../cloud-bridge.js";
 import type { JobManager } from "../jobs/job-manager.js";
 import { getAppLogger } from "../logger.js";
-import {
-	ASTRAVIA_IMAGE_PROVIDER_ID,
-	createAstraviaImageProvider,
-} from "../media-generation/astravia-image-provider.js";
+import { ASTRAVIA_IMAGE_PROVIDER_ID } from "../media-generation/astravia-image-provider.js";
+import { CloudMediaProviderManager } from "../media-generation/cloud-media-provider-manager.js";
 import { CustomImageProviderManager } from "../media-generation/custom-image-provider-manager.js";
 import { CustomVideoProviderManager } from "../media-generation/custom-video-provider-manager.js";
 import { MediaArtifactStore } from "../media-generation/media-artifact-store.js";
@@ -19,6 +17,8 @@ const DOMAIN_MEDIA_PROVIDER_OWNER = "astravia.domain.media";
 export interface DesktopMediaRuntime {
 	readonly providers: MediaProviderRegistry;
 	readonly artifacts: MediaArtifactStore;
+	/** 从 MouliMouli Cloud 线上模型目录自动同步注册的图片/视频 Provider。 */
+	readonly cloudMediaProviders: CloudMediaProviderManager;
 	/** 用户自配的 OpenAI 兼容图片服务；渲染层的「自定义图片服务」直接读写它。 */
 	readonly customImageProviders: CustomImageProviderManager;
 	/** 用户自配的视频服务；渲染层的「视频服务」直接读写它。 */
@@ -43,16 +43,18 @@ export function registerDesktopMediaProviders(
 			descriptor.id !== ASTRAVIA_IMAGE_PROVIDER_ID || (getCloudBridge()?.isSignedIn() ?? false),
 	});
 	const artifacts = new MediaArtifactStore(artifactStore);
+	const cloudMediaProviders = new CloudMediaProviderManager(providers, artifacts, {
+		getCloudBridge: () => (isCloudBuildEnabled() ? getCloudBridge() : null),
+	});
 	const customImageProviders = new CustomImageProviderManager(providers, artifacts, { fetch: globalThis.fetch });
 	const customVideoProviders = new CustomVideoProviderManager(providers, artifacts, { fetch: globalThis.fetch });
-	desktopMediaRuntime = { providers, artifacts, customImageProviders, customVideoProviders };
-	// Astravia 图像生成走云端网关：lite 构建不注册，provider 列表中不出现。
-	const astraviaRegistration = isCloudBuildEnabled()
-		? providers.registerProvider(createAstraviaImageProvider(artifacts))
-		: undefined;
+	desktopMediaRuntime = { providers, artifacts, cloudMediaProviders, customImageProviders, customVideoProviders };
 	const capabilityRegistration = registry.registerOwner(DOMAIN_MEDIA_PROVIDER_OWNER, [
 		bindCapability(DOMAIN_MEDIA_CAPABILITIES.LIST_PROVIDERS, {
-			execute: async () => providers.listProviders(),
+			execute: async () => {
+				if (isCloudBuildEnabled()) await cloudMediaProviders.ensureSynced();
+				return providers.listProviders();
+			},
 		}),
 		bindCapability(DOMAIN_MEDIA_CAPABILITIES.SUBMIT, {
 			execute: (input, context) => providers.submit(input, context.signal),
@@ -61,10 +63,10 @@ export function registerDesktopMediaProviders(
 	return {
 		dispose: () => {
 			if (desktopMediaRuntime?.providers === providers) desktopMediaRuntime = undefined;
+			cloudMediaProviders.dispose();
 			customImageProviders.dispose();
 			customVideoProviders.dispose();
 			capabilityRegistration.dispose();
-			astraviaRegistration?.dispose();
 		},
 	};
 }

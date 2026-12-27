@@ -184,4 +184,36 @@ describe("SubscriptionCards 可用模型列表集成", () => {
 		expect(screen.queryByText("Cloud Model 7")).toBeNull();
 		expect(screen.getByRole("button", { name: "expandMoreModels:2" }).getAttribute("aria-expanded")).toBe("false");
 	});
+
+	it("包含多类模型时渲染分类筛选标签并支持按分类切换展示", () => {
+		const store = createStore();
+		store.set(subscriptionStatusAtom, {
+			active: true,
+			go_enabled: true,
+			windows: [],
+		} as never);
+		store.set(remoteProvidersAtom, {
+			"moulimouli-cloud": {
+				models: [
+					{ id: "claude-sonnet-4-6", name: "Claude Sonnet 4.6", category: "text" },
+					{ id: "gpt-image-2", name: "GPT Image 2", category: "image" },
+					{ id: "seedance-2.5-flash-w", name: "Seedance 2.5 Flash", category: "video" },
+				],
+			},
+		} as never);
+
+		render(
+			<Provider store={store}>
+				<SubscriptionCards />
+			</Provider>,
+		);
+
+		const videoTab = screen.getByRole("tab", { name: /modelCategory\.video/ });
+		fireEvent.click(videoTab);
+
+		expect(videoTab.getAttribute("aria-selected")).toBe("true");
+		expect(screen.getByText("Seedance 2.5 Flash")).toBeTruthy();
+		expect(screen.queryByText("Claude Sonnet 4.6")).toBeNull();
+		expect(screen.queryByText("GPT Image 2")).toBeNull();
+	});
 });

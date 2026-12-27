@@ -82,8 +82,15 @@ export function isContextOverWindowAtTurnStart(
 export class CodingAgentAutomaticCompactionStrategy {
 	/** 会话级：上一次模型调用的上下文估算（增速记忆，见调用处注释）。 */
 	private lastEstimateTokens: number | undefined;
-	/** 本轮最近一次自动压缩的轮次与压缩后的估算，用于抑制同轮无进展的重复压缩。 */
-	private lastAutoCompaction: { readonly turnId: string; readonly estimateAfter: number } | undefined;
+	/** 本轮最近一次自动压缩的轮次与压缩后的估算，用于抑制无进展的重复压缩。 */
+	private lastAutoCompaction:
+		| {
+				readonly turnId: string;
+				readonly estimateAfter: number;
+				readonly contentTokensAfter: number;
+				readonly fixedOverhead: number;
+		  }
+		| undefined;
 	/**
 	 * 上一次自动压缩的保留预算与压缩后实际大小。
 	 *
@@ -154,7 +161,12 @@ export class CodingAgentAutomaticCompactionStrategy {
 			? removeAssistantMessage(input.messages, input.triggeringAssistantMessage)
 			: [...input.messages];
 		const measuredMessages = reason === "turn_start" ? [...input.historyMessages] : callMessages;
+		const measuredContentTokens = measuredMessages.reduce((total, message) => total + estimateTokens(message), 0);
 		const estimate = estimateContextTokens(measuredMessages);
+		const observedFixedOverhead =
+			estimate.lastUsageIndex !== null
+				? Math.max(0, estimate.tokens - measuredContentTokens)
+				: (this.lastAutoCompaction?.fixedOverhead ?? 0);
 		const assembledTokens = estimateContextTokens(callMessages).tokens;
 		this.options.recordEstimatedTokens(assembledTokens);
 		// 会话级增速记忆：本策略实例随会话存活，最近两次估算之差即最近一轮的
@@ -211,13 +223,19 @@ export class CodingAgentAutomaticCompactionStrategy {
 			return unchanged(callMessages, assembledTokens);
 		}
 		const compactionReason = overflow ? "overflow" : "threshold";
-		// 上一轮压缩没有把上下文压到阈值以下（保留段本身就很长）时，同轮内再压一次毫无收益。
-		// overflow 不参与抑制：那是 provider 报出的硬上限，必须走压缩 + 重试恢复。
-		if (
-			!overflow &&
+		const threshold = getCompactThreshold(contextWindow, settings);
+		const minGrowth = (contextWindow * NO_PROGRESS_GROWTH_PERCENT) / 100;
+		// 上一轮压缩没有把上下文压到阈值以下（保留段或固定提示/工具开销本身就很长）时，
+		// 再压一次毫无收益。overflow 不参与抑制：那是 provider 报出的硬上限，必须走压缩 + 重试恢复。
+		const sameTurnNoProgress =
 			this.lastAutoCompaction?.turnId === input.turnId &&
-			estimate.tokens < this.lastAutoCompaction.estimateAfter + (contextWindow * NO_PROGRESS_GROWTH_PERCENT) / 100
-		) {
+			estimate.tokens < this.lastAutoCompaction.estimateAfter + this.lastAutoCompaction.fixedOverhead + minGrowth &&
+			measuredContentTokens < this.lastAutoCompaction.contentTokensAfter + minGrowth;
+		const fixedOverheadNoProgress =
+			this.lastAutoCompaction !== undefined &&
+			this.lastAutoCompaction.fixedOverhead >= threshold &&
+			measuredContentTokens < this.lastAutoCompaction.contentTokensAfter + minGrowth;
+		if (!overflow && (sameTurnNoProgress || fixedOverheadNoProgress)) {
 			await input.reportObservation({
 				type: "compaction.end",
 				success: false,
@@ -232,7 +250,7 @@ export class CodingAgentAutomaticCompactionStrategy {
 			reason: compactionReason,
 			contextTokens: estimate.tokens,
 			contextWindow,
-			thresholdTokens: getCompactThreshold(contextWindow, settings),
+			thresholdTokens: threshold,
 			source: "agent",
 		});
 		if (!this.options.circuitBreaker.canAttempt()) {
@@ -352,10 +370,19 @@ export class CodingAgentAutomaticCompactionStrategy {
 				),
 				pinnedContext,
 			);
+			const compactedContentTokens = messages.reduce((total, message) => total + estimateTokens(message), 0);
 			const compactedEstimate = estimateContextTokens(messages).tokens;
 			this.options.recordEstimatedTokens(compactedEstimate);
-			this.lastAutoCompaction = { turnId: input.turnId, estimateAfter: compactedEstimate };
-			this.lastKeepPlan = { keepTokens: compactionSettings.keepRecentTokens, tokensAfter: compactedEstimate };
+			this.lastAutoCompaction = {
+				turnId: input.turnId,
+				estimateAfter: compactedEstimate,
+				contentTokensAfter: compactedContentTokens,
+				fixedOverhead: observedFixedOverhead,
+			};
+			this.lastKeepPlan = {
+				keepTokens: compactionSettings.keepRecentTokens,
+				tokensAfter: compactedContentTokens + observedFixedOverhead,
+			};
 			return { messages, estimatedTokens: compactedEstimate, compaction: record };
 		} catch (error) {
 			this.options.circuitBreaker.recordFailure();

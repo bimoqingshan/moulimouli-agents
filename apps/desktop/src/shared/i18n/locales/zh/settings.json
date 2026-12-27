@@ -2622,6 +2622,20 @@
 	"availableModels": "可用模型",
 	"expandMoreModels": "展开其余 {{count}} 个模型",
 	"collapseMoreModels": "收起",
+	"modelCategory": {
+		"all": "全部",
+		"text": "文本对话",
+		"image": "图片生成",
+		"video": "视频生成",
+		"audio": "音频语音",
+		"embedding": "向量与重排"
+	},
+	"cloudModelsSection": {
+		"title": "MouliMouli Cloud 线上目录",
+		"description": "已自动与线上账号目录同步，文本模型用于对话，图片与视频模型自动接入内容创作与媒体工具。",
+		"refresh": "刷新云端目录",
+		"refreshing": "同步中…"
+	},
 	"tabAchievements": "成就",
 	"achievement": {
 		"title": "成就",

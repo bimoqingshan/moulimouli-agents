@@ -105,6 +105,39 @@ describe("ModelSelect 与输入栏同源", () => {
 		vi.unstubAllGlobals();
 	});
 
+	it("过滤非文本模型并按模型系列分组展示", async () => {
+		vi.stubGlobal("ResizeObserver", ResizeObserverStub);
+		const store = createStore();
+		store.set(localModelsConfigAtom, { providers: {} } as never);
+		store.set(remoteProvidersAtom, {
+			"moulimouli-cloud": {
+				displayName: "MouliMouli Cloud",
+				baseUrl: "https://api.example.com/llm/v1",
+				api: "openai-completions",
+				models: [
+					{ id: "seedance-2.5-flash-w", name: "seedance-2.5-flash-w", category: "video" },
+					{ id: "gpt-image-2", name: "gpt-image-2", category: "image" },
+					{ id: "gpt-6.1-sol", name: "gpt-6.1-sol", category: "text", vendor: "OpenAI" },
+					{ id: "claude-sonnet-4-6", name: "claude-sonnet-4-6", category: "text", vendor: "Anthropic" },
+				],
+			},
+		} as never);
+		render(
+			<Provider store={store}>
+				<ModelSelect value={null} onChange={() => undefined} ariaLabel="pick-cloud" />
+			</Provider>,
+		);
+
+		const panel = await openPanel("pick-cloud");
+		expect(within(panel).getByText("gpt-6.1-sol")).toBeTruthy();
+		expect(within(panel).getByText("claude-sonnet-4-6")).toBeTruthy();
+		expect(within(panel).getByText("Anthropic")).toBeTruthy();
+		expect(within(panel).getByText("OpenAI")).toBeTruthy();
+		expect(within(panel).queryByText("seedance-2.5-flash-w")).toBeNull();
+		expect(within(panel).queryByText("gpt-image-2")).toBeNull();
+		vi.unstubAllGlobals();
+	});
+
 	it("选中一个模型后把它的 key 交给调用方", async () => {
 		vi.stubGlobal("ResizeObserver", ResizeObserverStub);
 		const onChange = vi.fn();

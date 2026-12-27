@@ -2,12 +2,21 @@ import { useTranslation } from "@astravia-org/plugin-sdk";
 import { SettingSection } from "@astravia-org/theme-ui/plugin-ui";
 import { Button, cn, INPUT_FILL_CLASS, Input } from "@astravia-org/ui";
 import { Fragment, type JSX, useEffect, useState } from "react";
+import type { ContentModelDescriptor } from "../generation/types";
 import {
 	CONTENT_SECRET_KEYS,
 	type ContentPlainKey,
 	type ContentSecretKey,
 	type ContentSettingsStore,
 } from "./content-settings";
+
+export interface ContentSettingsHostModelsPort {
+	readonly generation: {
+		listModels(outputKind?: "image" | "video"): readonly ContentModelDescriptor[];
+	};
+	subscribeModels(listener: () => void): () => void;
+	refreshMediaProviders(): Promise<void>;
+}
 
 /** 一组「服务商」：一个卡片里放它自己的密钥与模型字段，而不是把 8 个字段平铺成一张长表。 */
 interface ProviderGroup {
@@ -32,6 +41,152 @@ function useSettingsRevision(store: ContentSettingsStore): number {
 	const [revision, setRevision] = useState(0);
 	useEffect(() => store.subscribe(() => setRevision((value) => value + 1)), [store]);
 	return revision;
+}
+
+function useHostModels(runtime: ContentSettingsHostModelsPort | undefined): readonly ContentModelDescriptor[] {
+	const [revision, setRevision] = useState(0);
+	useEffect(() => {
+		if (!runtime) return undefined;
+		return runtime.subscribeModels(() => setRevision((value) => value + 1));
+	}, [runtime]);
+	void revision;
+	if (!runtime) return [];
+	try {
+		return runtime.generation.listModels().filter((model) => model.providerId === "host-media");
+	} catch {
+		return [];
+	}
+}
+
+function CloudModelGroup({
+	label,
+	description,
+	models,
+	selectedValue,
+	autoLabel,
+	emptyLabel,
+	modeLabel,
+	onChange,
+}: {
+	label: string;
+	description: string;
+	models: readonly ContentModelDescriptor[];
+	selectedValue: string;
+	autoLabel: string;
+	emptyLabel: string;
+	modeLabel: (modeId: string) => string;
+	onChange: (next: string) => void;
+}): JSX.Element {
+	return (
+		<div className="px-4 py-3">
+			<div className="flex flex-wrap items-center justify-between gap-2">
+				<div className="min-w-0 flex-1">
+					<div className="text-[13px] font-medium text-foreground">{label}</div>
+					<div className="mt-0.5 text-[12px] leading-relaxed text-muted-foreground">{description}</div>
+				</div>
+				<select
+					aria-label={label}
+					value={selectedValue}
+					disabled={models.length === 0}
+					onChange={(event) => onChange(event.target.value)}
+					className={cn(
+						INPUT_FILL_CLASS,
+						"h-8 max-w-[260px] rounded-md border border-border px-2.5 text-[12px] text-foreground outline-none disabled:opacity-50",
+					)}
+				>
+					<option value="">{models.length > 0 ? autoLabel : emptyLabel}</option>
+					{models.map((model) => (
+						<option key={model.modelId} value={model.modelId}>
+							{model.displayName}
+						</option>
+					))}
+				</select>
+			</div>
+			{models.length > 0 ? (
+				<div className="mt-2.5 flex flex-wrap gap-1.5">
+					{models.map((model) => (
+						<span
+							key={model.modelId}
+							className="inline-flex items-center gap-1.5 rounded-full bg-muted/60 px-2.5 py-0.5 text-[11px] text-foreground"
+						>
+							<span className="max-w-[200px] truncate font-medium">{model.displayName}</span>
+							<span className="text-[10px] text-muted-foreground">
+								{model.modes.map((mode) => modeLabel(mode.id)).join(" / ")}
+							</span>
+						</span>
+					))}
+				</div>
+			) : null}
+		</div>
+	);
+}
+
+function CloudModelsSection({
+	store,
+	runtime,
+}: {
+	store: ContentSettingsStore;
+	runtime: ContentSettingsHostModelsPort;
+}): JSX.Element {
+	const { t } = useTranslation();
+	const [refreshing, setRefreshing] = useState(false);
+	const plain = store.plainValues();
+	const hostModels = useHostModels(runtime);
+	const imageModels = hostModels.filter((model) => model.outputKind === "image");
+	const videoModels = hostModels.filter((model) => model.outputKind === "video");
+	const hasSynced = imageModels.length > 0 || videoModels.length > 0;
+
+	const handleRefresh = async (): Promise<void> => {
+		setRefreshing(true);
+		try {
+			await runtime.refreshMediaProviders();
+		} finally {
+			setRefreshing(false);
+		}
+	};
+
+	const modeLabel = (modeId: string): string => t(`settings.cloud.mode.${modeId}`);
+
+	return (
+		<SettingSection section={{ id: "content-provider-cloud", title: t("settings.group.cloud.title") }}>
+			<div className="flex flex-wrap items-center gap-2 px-4 py-3">
+				<span
+					className={cn("size-2 shrink-0 rounded-full", hasSynced ? "bg-emerald-500" : "bg-muted-foreground")}
+					aria-hidden="true"
+				/>
+				<span className="min-w-0 flex-1 text-[12px] leading-relaxed text-muted-foreground">
+					{hasSynced
+						? t("settings.cloud.syncedSummary", { images: imageModels.length, videos: videoModels.length })
+						: t("settings.cloud.emptySummary")}
+				</span>
+				<Button type="button" size="xs" variant="outline" disabled={refreshing} onClick={() => void handleRefresh()}>
+					{refreshing ? t("settings.cloud.refreshing") : t("settings.cloud.refresh")}
+				</Button>
+			</div>
+			<RowDivider />
+			<CloudModelGroup
+				label={t("settings.cloud.defaultImageModel.title")}
+				description={t("settings.cloud.defaultImageModel.description")}
+				models={imageModels}
+				selectedValue={plain.defaultImageModel}
+				autoLabel={t("settings.cloud.autoFirst")}
+				emptyLabel={t("settings.cloud.noneAvailable")}
+				modeLabel={modeLabel}
+				onChange={(next) => void store.updatePlain({ defaultImageModel: next })}
+			/>
+			<RowDivider />
+			<CloudModelGroup
+				label={t("settings.cloud.defaultVideoModel.title")}
+				description={t("settings.cloud.defaultVideoModel.description")}
+				models={videoModels}
+				selectedValue={plain.defaultVideoModel}
+				autoLabel={t("settings.cloud.autoFirst")}
+				emptyLabel={t("settings.cloud.noneAvailable")}
+				modeLabel={modeLabel}
+				onChange={(next) => void store.updatePlain({ defaultVideoModel: next })}
+			/>
+		</SettingSection>
+	);
 }
 
 function PlainField({
@@ -145,7 +300,13 @@ function SecretField({
 }
 
 /** 工作区配置页：按服务商分组的密钥与模型设置。分组卡片、输入框与按钮都来自宿主。 */
-export function ContentSettingsView({ store }: { store: ContentSettingsStore }): JSX.Element {
+export function ContentSettingsView({
+	store,
+	runtime,
+}: {
+	store: ContentSettingsStore;
+	runtime?: ContentSettingsHostModelsPort;
+}): JSX.Element {
 	const { t } = useTranslation();
 	useSettingsRevision(store);
 	useEffect(() => {
@@ -161,6 +322,8 @@ export function ContentSettingsView({ store }: { store: ContentSettingsStore }):
 					<h1 className="text-[15px] font-semibold text-foreground">{t("settings.page.title")}</h1>
 					<p className="mt-1 text-[12px] leading-relaxed text-muted-foreground">{t("settings.page.tagline")}</p>
 				</div>
+
+				{runtime ? <CloudModelsSection store={store} runtime={runtime} /> : null}
 
 				{PROVIDER_GROUPS.map((group) => {
 					const rows: readonly (

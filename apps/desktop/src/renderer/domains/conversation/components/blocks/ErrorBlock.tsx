@@ -42,16 +42,23 @@ export function ErrorBlockView({ block, exportMode = false }: ErrorBlockProps): 
 	const [expanded, toggleExpanded] = useExpansion(`error-detail:${block.id}`);
 
 	const kind = block.kind;
+	const isCloudAuth =
+		kind === "auth" &&
+		(block.details?.provider === "moulimouli-cloud" || /未登录|登录已过期/i.test(block.text));
 	const resume = useOptionalConversationCapability("resumeInterruptedTurn");
 	const retryTurn = useOptionalConversationCapability("retryFailedTurn");
 	const streaming = useOptionalConversationStreaming();
-	const settingsAction =
-		kind === "entitlement" || kind === "quota" || kind === "auth"
-			? {
-					label: t(ACTION_BY_KIND[kind].labelKey),
-					onClick: () => void navigate({ to: "/settings/$tab", params: { tab: ACTION_BY_KIND[kind].tab } }),
-				}
+	const settingsTarget = isCloudAuth
+		? ({ tab: "account", labelKey: "messageList.errorBlock.kinds.auth.cloudAction" } as const)
+		: kind === "entitlement" || kind === "quota" || kind === "auth"
+			? ACTION_BY_KIND[kind]
 			: undefined;
+	const settingsAction = settingsTarget
+		? {
+				label: t(settingsTarget.labelKey),
+				onClick: () => void navigate({ to: "/settings/$tab", params: { tab: settingsTarget.tab } }),
+			}
+		: undefined;
 	// 断网把回合停在半路时，网络回来后再起一个回合接着写，而不是让用户自己琢磨着
 	// 再发一句「继续」。已经在生成就不重复给入口（快照、只读与 Team 场景没有这个能力）。
 	const resumeAction =
@@ -95,8 +102,12 @@ export function ErrorBlockView({ block, exportMode = false }: ErrorBlockProps): 
 			action={!exportMode && action ? action : undefined}
 			retry={!exportMode && retryTurn && !streaming ? { label: t("messageList.errorBlock.retry"), onClick: retryTurn } : undefined}
 			labels={{
-				title: t(`messageList.errorBlock.kinds.${kind}.title`),
-				hint: t(`messageList.errorBlock.kinds.${kind}.hint`),
+				title: isCloudAuth
+					? t("messageList.errorBlock.kinds.auth.cloudTitle")
+					: t(`messageList.errorBlock.kinds.${kind}.title`),
+				hint: isCloudAuth
+					? t("messageList.errorBlock.kinds.auth.cloudHint")
+					: t(`messageList.errorBlock.kinds.${kind}.hint`),
 				note,
 				showDetail: t("messageList.errorBlock.showDetail"),
 				hideDetail: t("messageList.errorBlock.hideDetail"),

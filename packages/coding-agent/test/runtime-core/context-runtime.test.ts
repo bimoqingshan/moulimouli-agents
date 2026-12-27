@@ -1253,6 +1253,120 @@ describe("DefaultCodingAgentContextRuntime", () => {
 		expect(generateCompaction).toHaveBeenCalledTimes(1);
 	});
 
+	it("suppresses repeated compactions when fixed prompt/tool overhead alone exceeds the threshold, while still allowing growth and overflow recovery", async () => {
+		const initialMessages: Message[] = [
+			userMessage("开始制作 PPT", 1),
+			anchoredAssistantMessage("先列出目录", { input: 143_000, cacheRead: 0, output: 100 }, 2),
+			toolResultText(20_000, 3),
+			anchoredAssistantMessage("再读主文档", { input: 3_000, cacheRead: 143_000, output: 200 }, 4),
+			toolResultText(20_000, 5),
+		];
+		const generateCompaction = compactionSpy();
+		const runtime = new CodingAgentContextRuntime({
+			hookRuntime: createHookRuntime(),
+			resolveApiKey: () => "key",
+			resolveSettings: largeWindowSettings,
+			generateCompaction,
+			now: () => 42,
+		});
+		const observations: RuntimeSessionObservationEvent[] = [];
+
+		// 1. 首次超过阈值触发一次压缩。
+		const first = await runtime.prepare(
+			largeWindowInput(initialMessages, initialMessages, observations),
+			new AbortController().signal,
+		);
+		expect(first.compaction?.reason).toBe("threshold");
+		expect(generateCompaction).toHaveBeenCalledTimes(1);
+
+		// 2. 同轮继续：时间戳晚于压缩摘要 (now=42)，provider 回报含 143k 固定开销的 usage，
+		//    但消息字面增量远小于 5% * 128k (6,400)。
+		const afterSmallCall: Message[] = [
+			...first.messages,
+			anchoredAssistantMessage("继续检查", { input: 3_000, cacheRead: 143_000, output: 100 }, 43),
+			toolResultText(1_000, 44),
+		];
+		const sameTurn = await runtime.prepare(
+			largeWindowInput(afterSmallCall, afterSmallCall, observations),
+			new AbortController().signal,
+		);
+		expect(sameTurn.compaction).toBeUndefined();
+		expect(generateCompaction).toHaveBeenCalledTimes(1);
+		expect(observations.at(-1)).toMatchObject({
+			type: "compaction.end",
+			success: false,
+			reason: "threshold",
+			errorMessage: "compaction.skipped.noProgress",
+		});
+
+		// 3. 跨新 turn（turn_start / model_call）：固定开销仍超阈值且消息未实质增长，同样抑制。
+		const nextTurnStart = await runtime.prepare(
+			{
+				...largeWindowInput(afterSmallCall, afterSmallCall, observations),
+				turnId: "turn-2",
+				reason: "turn_start",
+			},
+			new AbortController().signal,
+		);
+		expect(nextTurnStart.compaction).toBeUndefined();
+		expect(observations.at(-1)).toMatchObject({
+			type: "compaction.end",
+			success: false,
+			reason: "threshold",
+			errorMessage: "compaction.skipped.noProgress",
+		});
+		const nextTurnModelCall = await runtime.prepare(
+			{
+				...largeWindowInput(afterSmallCall, afterSmallCall, observations),
+				turnId: "turn-2",
+				reason: "model_call",
+			},
+			new AbortController().signal,
+		);
+		expect(nextTurnModelCall.compaction).toBeUndefined();
+		expect(generateCompaction).toHaveBeenCalledTimes(1);
+		expect(observations.at(-1)).toMatchObject({
+			type: "compaction.end",
+			success: false,
+			reason: "threshold",
+			errorMessage: "compaction.skipped.noProgress",
+		});
+
+		// 4. 新增消息字面量超过 5% * 128k (6,400 tokens) 后重新放行压缩。
+		const grown: Message[] = [...afterSmallCall, toolResultText(28_000, 45)];
+		const afterGrowth = await runtime.prepare(
+			{
+				...largeWindowInput(grown, grown, observations),
+				turnId: "turn-2",
+				reason: "model_call",
+			},
+			new AbortController().signal,
+		);
+		expect(afterGrowth.compaction?.reason).toBe("threshold");
+		expect(generateCompaction).toHaveBeenCalledTimes(2);
+
+		// 5. provider 明确报 overflow 时，即使消息增量很小也必须立刻执行溢出压缩。
+		const overflowMsg: AssistantMessage = {
+			...anchoredAssistantMessage("prompt is too long", { input: 0, cacheRead: 0, output: 0 }, 46),
+			stopReason: "error",
+			errorMessage: `prompt is too long: ${BIG_MODEL.contextWindow + 100} tokens > ${BIG_MODEL.contextWindow} maximum`,
+		};
+		const withOverflow: Message[] = [...afterGrowth.messages, overflowMsg];
+		const afterOverflow = await runtime.prepare(
+			{
+				...largeWindowInput(withOverflow, withOverflow, observations),
+				turnId: "turn-2",
+				reason: "assistant_error",
+				triggeringAssistantMessage: overflowMsg,
+				recoveryAttempt: 0,
+			},
+			new AbortController().signal,
+		);
+		expect(afterOverflow.compaction?.reason).toBe("overflow");
+		expect(afterOverflow.messages).not.toContainEqual(overflowMsg);
+		expect(generateCompaction).toHaveBeenCalledTimes(3);
+	});
+
 	it("compacts and retries only the first matching-model overflow without retaining the error message", async () => {
 		const overflow = overflowAssistantMessage(4);
 		const messages = [

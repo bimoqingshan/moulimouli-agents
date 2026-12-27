@@ -128,6 +128,26 @@ describe("official.models 合并远程目录", () => {
 		});
 	});
 
+	it("过滤掉远程目录中的图片、视频、音频和向量模型", async () => {
+		stubInternalModels();
+		await setRemoteProviders({
+			"moulimouli-cloud": {
+				displayName: "MouliMouli Cloud",
+				models: [
+					{ id: "claude-sonnet-4-6", category: "text" },
+					{ id: "seedance-2.5-flash-w", category: "video" },
+					{ id: "gpt-image-2", category: "image" },
+					{ id: "whisper-1", category: "audio" },
+					{ id: "text-embedding-3-large", category: "embedding" },
+				],
+			},
+		});
+
+		const result = await createOfficialModelsApi(() => undefined, "s").list();
+		const cloud = result.providers.find((provider) => provider.id === "moulimouli-cloud");
+		expect(cloud?.models.map((m) => m.id)).toEqual(["claude-sonnet-4-6"]);
+	});
+
 	it("provider 同名时本地优先，远程只补本地没有的模型", async () => {
 		stubInternalModels();
 		await setRemoteProviders({

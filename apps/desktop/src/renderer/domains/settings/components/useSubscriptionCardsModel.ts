@@ -5,22 +5,39 @@ import { modelCatalog } from "@shared/store/model-catalog";
 import { useAtom, useAtomValue } from "jotai";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import {
+	classifyRemoteModel,
+	REMOTE_MODEL_CATEGORY_ORDER,
+	type RemoteModelCategory,
+	resolveModelFamily,
+} from "../../../../shared/model-classification";
 import { recordSettingsUsage } from "./recordSettingsUsage";
 import { useUpgradePlanAction } from "./useUpgradePlanAction";
 
 export type ModelCost = { cacheRead: number; cacheWrite: number; input: number; output: number };
 export type RemoteModel = {
 	api?: string;
+	category?: string;
 	contextWindow?: number;
 	id: string;
 	input?: string[];
 	maxTokens?: number;
+	mediaModes?: string[];
 	multiplier?: ModelCost;
 	name?: string;
 	reasoning?: boolean;
+	supportedEndpoints?: string[];
 	tags?: string[];
+	vendor?: string;
 };
 export type RemoteProvider = { api?: string; baseUrl?: string; icon?: string; models?: RemoteModel[] };
+
+export interface SubscriptionModelCategoryGroup {
+	id: RemoteModelCategory;
+	label: string;
+	count: number;
+	models: readonly RemoteModel[];
+}
 
 export interface SubscriptionWindowViewModel {
 	consumed: number;
@@ -40,7 +57,9 @@ export interface SubscriptionCardsModel {
 	expiry: string | null;
 	goProvider: RemoteProvider | undefined;
 	labels: {
+		allModelsCategory: string;
 		availableModels: string;
+		categoryLabels: Record<RemoteModelCategory, string>;
 		collapseModels: string;
 		expandModels: (count: number) => string;
 		expiryDate: (date: string) => string;
@@ -54,6 +73,7 @@ export interface SubscriptionCardsModel {
 		upgrade?: string;
 		vision: string;
 	};
+	modelCategories: readonly SubscriptionModelCategoryGroup[];
 	refreshing: boolean;
 	showGoCard: boolean;
 	windows: SubscriptionWindowViewModel[];
@@ -137,9 +157,57 @@ export function useSubscriptionCardsModel(): SubscriptionCardsModel {
 	const goProvider = selectPrimaryCloudProvider(remoteProviders as Record<string, RemoteProvider>);
 	const showGoCard = subscriptionStatus.active && subscriptionStatus.go_enabled;
 
+	const categoryLabels = useMemo<Record<RemoteModelCategory, string>>(
+		() => ({
+			text: t("modelCategory.text"),
+			image: t("modelCategory.image"),
+			video: t("modelCategory.video"),
+			audio: t("modelCategory.audio"),
+			embedding: t("modelCategory.embedding"),
+		}),
+		[t],
+	);
+
+	const { normalizedProvider, modelCategories } = useMemo(() => {
+		const rawModels = goProvider?.models ?? [];
+		if (rawModels.length === 0) {
+			return { normalizedProvider: goProvider, modelCategories: [] as SubscriptionModelCategoryGroup[] };
+		}
+		const bucket = new Map<RemoteModelCategory, RemoteModel[]>();
+		const enriched: RemoteModel[] = rawModels.map((model) => {
+			const category = classifyRemoteModel(model);
+			const next: RemoteModel = { ...model, category };
+			const list = bucket.get(category) ?? [];
+			list.push(next);
+			bucket.set(category, list);
+			return next;
+		});
+		const categories: SubscriptionModelCategoryGroup[] = [];
+		const orderedModels: RemoteModel[] = [];
+		for (const id of REMOTE_MODEL_CATEGORY_ORDER) {
+			const list = bucket.get(id);
+			if (!list || list.length === 0) continue;
+			list.sort((left, right) => {
+				const orderDiff = resolveModelFamily(left).order - resolveModelFamily(right).order;
+				if (orderDiff !== 0) return orderDiff;
+				return (left.name || left.id).localeCompare(right.name || right.id);
+			});
+			categories.push({ id, label: categoryLabels[id], count: list.length, models: list });
+			orderedModels.push(...list);
+		}
+		return {
+			normalizedProvider: goProvider
+				? { ...goProvider, models: orderedModels.length > 0 ? orderedModels : enriched }
+				: undefined,
+			modelCategories: categories,
+		};
+	}, [goProvider, categoryLabels]);
+
 	const labels = useMemo(
 		() => ({
+			allModelsCategory: t("modelCategory.all"),
 			availableModels: t("availableModels"),
+			categoryLabels,
 			collapseModels: t("collapseMoreModels"),
 			expandModels: (count: number) => t("expandMoreModels", { count }),
 			expiryDate: (date: string) => t("expiryDate", { date }),
@@ -153,7 +221,7 @@ export function useSubscriptionCardsModel(): SubscriptionCardsModel {
 			upgrade: t("upgradePlan"),
 			vision: t("vision"),
 		}),
-		[t],
+		[t, categoryLabels],
 	);
 
 	const windows = useMemo<SubscriptionWindowViewModel[]>(
@@ -179,8 +247,9 @@ export function useSubscriptionCardsModel(): SubscriptionCardsModel {
 			upgrade: handleUpgrade,
 		},
 		expiry: formatExpiry(subscriptionStatus.expires_at),
-		goProvider,
+		goProvider: normalizedProvider,
 		labels,
+		modelCategories,
 		refreshing,
 		showGoCard,
 		windows,
