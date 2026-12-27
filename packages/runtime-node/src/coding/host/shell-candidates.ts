@@ -41,6 +41,7 @@ export interface ShellVersionProbeResult {
 export interface ProbeShellVersionsOptions {
 	/** 替换真正的进程探测；测试用它避免启动 pwsh。 */
 	readonly run?: (file: string, args: readonly string[]) => Promise<ShellVersionProbeResult>;
+	readonly platform?: NodeJS.Platform;
 }
 
 /**
@@ -226,7 +227,7 @@ export async function probeShellPaths(
 	options: ProbeShellVersionsOptions = {},
 ): Promise<ShellCandidate[]> {
 	const probe = options.run ?? defaultProbe;
-	const platform = process.platform;
+	const platform = options.platform ?? process.platform;
 	return Promise.all(paths.map(async (path) => describeCandidate(path, platform, await probeVersion(probe, path))));
 }
 

@@ -41,7 +41,7 @@ async function detect(
 	const candidates = detectShellCandidatePaths(options);
 	return probeShellPaths(
 		candidates.map((candidate) => candidate.path),
-		{ run: versionProbe(versions).run },
+		{ run: versionProbe(versions).run, platform: options.platform },
 	);
 }
 
