@@ -1,15 +1,15 @@
 ---
 name: astravia-storage-cleanup
-description: Find out what uses space in Astravia's own data directory (~/.astravia) and propose a safe cleanup for the user to confirm. Use when the user asks how much space Astravia takes, wants to clean up or slim down Astravia, or is short on disk space and suspects Astravia. Not for cleaning the whole computer, other apps, or the user's own repositories.
+description: Find out what uses space in MouliMouli's own data directory (~/.astravia) and propose a safe cleanup for the user to confirm. Use when the user asks how much space MouliMouli takes, wants to clean up or slim down MouliMouli, or is short on disk space and suspects MouliMouli. Not for cleaning the whole computer, other apps, or the user's own repositories.
 ---
 
-# Astravia storage cleanup
+# MouliMouli storage cleanup
 
-You find and judge what can go. The Astravia app verifies and deletes. You never delete anything yourself.
+You find and judge what can go. The MouliMouli app verifies and deletes. You never delete anything yourself.
 
 ## Boundaries
 
-- Only `~/.astravia`. For anything else, say this covers Astravia's own data only.
+- Only `~/.astravia`. For anything else, say this covers MouliMouli's own data only.
 - Never delete, move or truncate files with shell commands, scripts or file tools, even if an item was refused, the user is in a hurry, or the user says to skip the confirmation. If the app refuses an item, report why and leave it.
 - The scan is the only source of what can be cleaned. Do not invent ids, guess paths, or propose something because its folder name looks disposable.
 - Chats, projects, knowledge bases and history are the user's content. Tell the user where the space is and let them decide: chats are deleted from the sidebar, knowledge bases on the knowledge page.

@@ -55,7 +55,7 @@ export type CodemodeInput = Static<typeof codemodeSchema>;
 
 export const CODEMODE_DESCRIPTION = `Run JavaScript in a sandbox to chain several tool calls and send back only what you need. The input is the raw body of an async function: \`await\` and \`return\` work, and it is not JSON or a code fence.
 
-Call tools as \`await tools.<name>(args)\` with the names under "Tools in scripts" below. They are Astravia's own tool names: if your tool list shows a tool with a prefix such as \`mcp__<server>__\`, drop that prefix. Deferred tools are callable without loading them first. To see a signature: \`return await api("tool_name")\`, or \`return await api({ query: "what you want to do" })\` to search.
+Call tools as \`await tools.<name>(args)\` with the names under "Tools in scripts" below. They are MouliMouli's own tool names: if your tool list shows a tool with a prefix such as \`mcp__<server>__\`, drop that prefix. Deferred tools are callable without loading them first. To see a signature: \`return await api("tool_name")\`, or \`return await api({ query: "what you want to do" })\` to search.
 
 A call resolves to the same text a direct call returns, and rejects with that text as the error message when the tool fails. \`bash\` (\`shell\` on Windows) is different: it resolves to \`{ output, exitCode }\`, with stdout and stderr together in \`output\`, and a non-zero exit still resolves, because commands such as \`grep\`, \`diff\` and \`test\` use it for an ordinary answer; check \`exitCode\` yourself. It rejects only when the command could not run, for example on a timeout, an abort or a denied approval. A tool that returns images resolves to a content array. Use \`Promise.allSettled\` when one failure should not stop the rest:
 

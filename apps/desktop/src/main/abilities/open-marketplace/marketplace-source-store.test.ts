@@ -105,7 +105,7 @@ describe("MarketplaceSourceStore", () => {
 	});
 
 	it.each(["true", "false"])(
-		"registers the Astravia official gh-pages distribution without configuration with cloud=%s",
+		"registers the MouliMouli official main distribution without configuration with cloud=%s",
 		async (cloud) => {
 			vi.stubEnv("ASTRAVIA_CLOUD_ENABLED", cloud);
 			vi.stubEnv("ASTRAVIA_OPEN_MARKETPLACE_REF", undefined);
@@ -116,9 +116,10 @@ describe("MarketplaceSourceStore", () => {
 					{
 						id: "astravia-official",
 						name: "MouliMouli Official",
-						repository: OFFICIAL_MARKETPLACE_REPOSITORY,
-						ref: OFFICIAL_MARKETPLACE_REF,
-						archiveUrl: `${OFFICIAL_MARKETPLACE_REPOSITORY}/archive/refs/heads/${OFFICIAL_MARKETPLACE_REF}.zip`,
+						repository: "https://github.com/bimoqingshan/moulimouli-official-marketplace",
+						ref: "main",
+						archiveUrl:
+							"https://github.com/bimoqingshan/moulimouli-official-marketplace/archive/refs/heads/main.zip",
 						builtin: true,
 						enabled: true,
 					},
@@ -139,7 +140,7 @@ describe("MarketplaceSourceStore", () => {
 		]);
 	});
 
-	it("migrates the persisted built-in source from main to the official gh-pages distribution", async () => {
+	it("migrates the persisted built-in source from the legacy upstream gh-pages source to the MouliMouli main distribution", async () => {
 		vi.stubEnv("ASTRAVIA_OPEN_MARKETPLACE_REPOSITORY", undefined);
 		vi.stubEnv("ASTRAVIA_OPEN_MARKETPLACE_REF", undefined);
 		vi.stubEnv("ASTRAVIA_OPEN_MARKETPLACE_ARCHIVE_URL", undefined);
@@ -152,10 +153,11 @@ describe("MarketplaceSourceStore", () => {
 					{
 						...builtinSource(),
 						id: "astravia-official",
-						name: "Astravia Official",
-						repository: OFFICIAL_MARKETPLACE_REPOSITORY,
-						archiveUrl: `${OFFICIAL_MARKETPLACE_REPOSITORY}/archive/refs/heads/main.zip`,
-						ref: "main",
+						name: "MouliMouli Official",
+						repository: "https://github.com/maomaochong-ai/astravia-official-marketplace",
+						archiveUrl:
+							"https://github.com/maomaochong-ai/astravia-official-marketplace/archive/refs/heads/gh-pages.zip",
+						ref: "gh-pages",
 						autoUpdate: false,
 					},
 				],
@@ -169,12 +171,20 @@ describe("MarketplaceSourceStore", () => {
 				id: "astravia-official",
 				repository: OFFICIAL_MARKETPLACE_REPOSITORY,
 				ref: OFFICIAL_MARKETPLACE_REF,
-				archiveUrl: `${OFFICIAL_MARKETPLACE_REPOSITORY}/archive/refs/heads/${OFFICIAL_MARKETPLACE_REF}.zip`,
+				archiveUrl: `${OFFICIAL_MARKETPLACE_REPOSITORY}/archive/refs/heads/main.zip`,
 				autoUpdate: false,
 			},
 		]);
 		expect(JSON.parse(await readFile(filePath, "utf-8"))).toMatchObject({
-			sources: [{ id: "astravia-official", ref: OFFICIAL_MARKETPLACE_REF, autoUpdate: false }],
+			sources: [
+				{
+					id: "astravia-official",
+					repository: OFFICIAL_MARKETPLACE_REPOSITORY,
+					ref: OFFICIAL_MARKETPLACE_REF,
+					archiveUrl: `${OFFICIAL_MARKETPLACE_REPOSITORY}/archive/refs/heads/main.zip`,
+					autoUpdate: false,
+				},
+			],
 		});
 	});
 

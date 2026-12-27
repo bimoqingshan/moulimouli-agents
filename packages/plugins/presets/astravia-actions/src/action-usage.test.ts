@@ -38,7 +38,8 @@ describe("official Action usage", () => {
 		expect(new Set(registrations.map(({ publicId }) => publicId)).size).toBe(39);
 		for (const registration of registrations) {
 			expect(registration.publicId).toBe(registration.id);
-			expect(registration.usage?.target, registration.id).toContain("Astravia Desktop");
+			expect(registration.usage?.target, registration.id).toContain("MouliMouli Desktop");
+			expect(registration.usage?.target, registration.id).not.toContain("Astravia Desktop");
 			for (const field of ["useWhen", "avoidWhen", "alternatives"] as const) {
 				expect(registration.usage?.[field].trim().length, `${registration.id}.${field}`).toBeGreaterThan(0);
 			}

@@ -1,15 +1,15 @@
 ---
 name: install-ability
-description: Install capabilities — plugins, Skills, and MCP servers — into the local Astravia app. Use when the user asks to install a plugin, install from the capability market, add or configure an MCP server, or add a skill (for example "install plugin", "装一个插件", "加一个 MCP server", "装个 skill"), or when an installed plugin has not taken effect, needs a reload, or has a pending version that was not applied. Not for installing npm dependencies, IDE plugins, or browser extensions; not for developing a plugin (use plugin-workbench) or authoring a Skill (use create-skill).
+description: Install capabilities — plugins, Skills, and MCP servers — into the local MouliMouli app. Use when the user asks to install a plugin, install from the capability market, add or configure an MCP server, or add a skill (for example "install plugin", "装一个插件", "加一个 MCP server", "装个 skill"), or when an installed plugin has not taken effect, needs a reload, or has a pending version that was not applied. Not for installing npm dependencies, IDE plugins, or browser extensions; not for developing a plugin (use plugin-workbench) or authoring a Skill (use create-skill).
 metadata:
   version: 1.0.0
-  author: Astravia
+  author: MouliMouli
   category: 开发
 ---
 
-# Install capabilities in Astravia
+# Install capabilities in MouliMouli
 
-Astravia has three kinds of capability, and each installs a different way. **Classify first, then act.**
+MouliMouli has three kinds of capability, and each installs a different way. **Classify first, then act.**
 
 | What the user gives you | Type | Install path |
 | --- | --- | --- |
@@ -19,7 +19,7 @@ Astravia has three kinds of capability, and each installs a different way. **Cla
 | A SKILL.md the user wrote or one from a repository | Skill | Hand off to the `create-skill` skill (§3.2) |
 | A `command` + `args`, or an MCP http URL | MCP | `mcp.manage upsert` (§4) |
 
-When the type is unclear, **ask the user first**. Do not guess the type from a package name: `@modelcontextprotocol/server-*` on npm is an MCP server, not an Astravia plugin.
+When the type is unclear, **ask the user first**. Do not guess the type from a package name: `@modelcontextprotocol/server-*` on npm is an MCP server, not a MouliMouli plugin.
 
 ## 1. Before anything else
 
@@ -93,7 +93,7 @@ For a local path, use `install-from-path` (the zip's absolute path + `"enable": 
 
 ### 2.5 Exit codes
 
-`0` success · `2` bad arguments · `3` cannot reach the host (Astravia is not running, or `ASTRAVIA_CONFIG_DIR`/`ASTRAVIA_HOME` points at another environment) · `4` the host refused (permissions, id conflict, system plugins cannot be overwritten) · `5` other failures. On `3`, first ask the user to confirm the Astravia desktop app is running in the foreground; do not keep retrying.
+`0` success · `2` bad arguments · `3` cannot reach the host (MouliMouli is not running, or `ASTRAVIA_CONFIG_DIR`/`ASTRAVIA_HOME` points at another environment) · `4` the host refused (permissions, id conflict, system plugins cannot be overwritten) · `5` other failures. On `3`, first ask the user to confirm the MouliMouli desktop app is running in the foreground; do not keep retrying.
 
 ### 2.6 Plugins in the capability market
 
