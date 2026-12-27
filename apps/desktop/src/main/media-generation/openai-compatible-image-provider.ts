@@ -13,8 +13,10 @@ import { classifyMediaHttpFailure, redactMediaSecret } from "./media-service-sup
 /**
  * 用户自配的「OpenAI 兼容」图片服务。
  *
- * 只说一种协议：`POST {baseUrl}/images/generations`（JSON）与 `POST {baseUrl}/images/edits`
- * （multipart）。Base URL 由用户填写并包含版本段（如 `https://api.example.com/v1`）。
+ * 默认协议：`POST {baseUrl}/images/generations`（JSON）与 `POST {baseUrl}/images/edits`
+ * （multipart）。对 Volcengine Ark（火山方舟）域名额外适配其 JSON `/images/generations`
+ * 协议（`response_format: "b64_json"`、data-URL `image` 与最小像素尺寸归一化）。
+ * Base URL 由用户填写并包含版本段（如 `https://api.example.com/v1`）。
  * API Key 只在发请求的这一刻从 `getApiKey` 取出，写进 `Authorization` 头，
  * 不进描述符、不进日志、不进错误信息。
  */
@@ -45,6 +47,7 @@ interface ImagesResponseItem {
 type GenerateInput = Extract<MediaHostProviderSubmitInput, { readonly operation: "generate" }>;
 
 const DEFAULT_SIZE = "1024x1024";
+const VOLCENGINE_ARK_MIN_PIXELS = 921_600;
 const REQUEST_TIMEOUT_MS = 300_000;
 const DOWNLOAD_TIMEOUT_MS = 120_000;
 const ERROR_MESSAGE_MAX_LENGTH = 300;
@@ -59,6 +62,25 @@ function failedJob(error: MediaFailure): MediaProviderJob {
 
 function dimensionsToSize(dimensions: MediaDimensions | undefined): string {
 	return dimensions ? `${dimensions.width}x${dimensions.height}` : DEFAULT_SIZE;
+}
+
+function isVolcengineArkBaseUrl(baseUrl: string): boolean {
+	try {
+		const hostname = new URL(baseUrl).hostname.toLowerCase();
+		return hostname.startsWith("ark.") && (hostname.endsWith(".volces.com") || hostname.endsWith(".bytepluses.com"));
+	} catch {
+		return false;
+	}
+}
+
+function normalizeVolcengineArkSize(dimensions: MediaDimensions | undefined): string {
+	if (!dimensions || dimensions.width <= 0 || dimensions.height <= 0) return DEFAULT_SIZE;
+	const pixels = dimensions.width * dimensions.height;
+	if (pixels >= VOLCENGINE_ARK_MIN_PIXELS) return `${dimensions.width}x${dimensions.height}`;
+	const scale = Math.sqrt(VOLCENGINE_ARK_MIN_PIXELS / pixels);
+	const width = Math.ceil((dimensions.width * scale) / 8) * 8;
+	const height = Math.ceil((dimensions.height * scale) / 8) * 8;
+	return `${width}x${height}`;
 }
 
 function sniffMime(base64: string): string {
@@ -173,7 +195,8 @@ async function runGenerate(
 			retryable: false,
 		});
 	}
-	const size = dimensionsToSize(input.dimensions);
+	const volcengineArk = isVolcengineArkBaseUrl(baseUrl);
+	const size = volcengineArk ? normalizeVolcengineArkSize(input.dimensions) : dimensionsToSize(input.dimensions);
 	const headers = { Authorization: `Bearer ${apiKey}` };
 	const requestSignal = AbortSignal.any([signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]);
 
@@ -188,22 +211,37 @@ async function runGenerate(
 			});
 		}
 		const resolved = await artifacts.resolveInput(source);
-		const form = new FormData();
-		form.set("model", model);
-		form.set("prompt", input.prompt);
-		form.set("n", "1");
-		form.set("size", size);
-		form.set(
-			"image",
-			new Blob([new Uint8Array(resolved.data)], { type: resolved.mimeType }),
-			`image.${extensionForMime(resolved.mimeType)}`,
-		);
-		response = await fetchImpl(`${baseUrl}/images/edits`, {
-			method: "POST",
-			headers,
-			body: form,
-			signal: requestSignal,
-		});
+		if (volcengineArk) {
+			response = await fetchImpl(`${baseUrl}/images/generations`, {
+				method: "POST",
+				headers: { ...headers, "Content-Type": "application/json" },
+				body: JSON.stringify({
+					model,
+					prompt: input.prompt,
+					size,
+					response_format: "b64_json",
+					image: `data:${resolved.mimeType};base64,${resolved.data.toString("base64")}`,
+				}),
+				signal: requestSignal,
+			});
+		} else {
+			const form = new FormData();
+			form.set("model", model);
+			form.set("prompt", input.prompt);
+			form.set("n", "1");
+			form.set("size", size);
+			form.set(
+				"image",
+				new Blob([new Uint8Array(resolved.data)], { type: resolved.mimeType }),
+				`image.${extensionForMime(resolved.mimeType)}`,
+			);
+			response = await fetchImpl(`${baseUrl}/images/edits`, {
+				method: "POST",
+				headers,
+				body: form,
+				signal: requestSignal,
+			});
+		}
 	} else {
 		if (input.inputs.length !== 0) {
 			return failedJob({
@@ -215,7 +253,11 @@ async function runGenerate(
 		response = await fetchImpl(`${baseUrl}/images/generations`, {
 			method: "POST",
 			headers: { ...headers, "Content-Type": "application/json" },
-			body: JSON.stringify({ model, prompt: input.prompt, n: 1, size }),
+			body: JSON.stringify(
+				volcengineArk
+					? { model, prompt: input.prompt, size, response_format: "b64_json" }
+					: { model, prompt: input.prompt, n: 1, size },
+			),
 			signal: requestSignal,
 		});
 	}
