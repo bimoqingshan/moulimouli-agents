@@ -294,6 +294,8 @@ function userMessage(text: string, timestamp: number): UserMessage {
 }
 
 function assistantMessage(text: string, totalTokens: number, timestamp: number): AssistantMessage {
+	const output = totalTokens > 1 ? 1 : 0;
+	const input = totalTokens - output;
 	return {
 		role: "assistant",
 		content: [{ type: "text", text }],
@@ -301,8 +303,8 @@ function assistantMessage(text: string, totalTokens: number, timestamp: number):
 		provider: MODEL.provider,
 		model: MODEL.id,
 		usage: {
-			input: totalTokens,
-			output: 0,
+			input,
+			output,
 			cacheRead: 0,
 			cacheWrite: 0,
 			totalTokens,

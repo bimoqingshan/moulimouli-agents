@@ -35,6 +35,8 @@ const MODEL = {
 } as unknown as Model<"openai-completions">;
 
 function assistantWithUsage(totalTokens: number): AssistantMessage {
+	const output = totalTokens > 1 ? 1 : 0;
+	const input = totalTokens - output;
 	return {
 		role: "assistant",
 		content: [{ type: "text", text: "working" }],
@@ -42,8 +44,8 @@ function assistantWithUsage(totalTokens: number): AssistantMessage {
 		provider: "fixture",
 		model: "fixture-model",
 		usage: {
-			input: totalTokens,
-			output: 0,
+			input,
+			output,
 			cacheRead: 0,
 			cacheWrite: 0,
 			totalTokens,

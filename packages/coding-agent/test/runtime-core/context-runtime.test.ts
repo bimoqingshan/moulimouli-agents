@@ -1481,7 +1481,7 @@ describe("DefaultCodingAgentContextRuntime", () => {
 	});
 
 	it("treats a successful response whose input usage exceeds the context window as overflow", async () => {
-		const silentOverflow = assistantMessage("truncated response", 101, 4);
+		const silentOverflow = assistantMessage("truncated response", 107, 4);
 		const messages = [
 			userMessage("old request".repeat(40), 1),
 			assistantMessage("old response", 90, 2),
@@ -1777,7 +1777,7 @@ describe("DefaultCodingAgentContextRuntime", () => {
 			userMessage("one", 3),
 			userMessage("two", 4),
 			userMessage("three", 5),
-			anchoredAssistantMessage("done", { input: 40, cacheRead: 0, output: 0 }, 6),
+			anchoredAssistantMessage("done", { input: 39, cacheRead: 0, output: 1 }, 6),
 		];
 		const afterCommit = await runtime.transform({ ...input, messages: fresh }, new AbortController().signal);
 
@@ -1974,6 +1974,8 @@ function userImageMessage(data: string, timestamp: number): UserMessage {
 }
 
 function assistantMessage(text: string, totalTokens: number, timestamp: number): AssistantMessage {
+	const output = totalTokens > 1 ? 1 : 0;
+	const input = totalTokens - output;
 	return {
 		role: "assistant",
 		content: [{ type: "text", text }],
@@ -1981,8 +1983,8 @@ function assistantMessage(text: string, totalTokens: number, timestamp: number):
 		provider: MODEL.provider,
 		model: MODEL.id,
 		usage: {
-			input: totalTokens,
-			output: 0,
+			input,
+			output,
 			cacheRead: 0,
 			cacheWrite: 0,
 			totalTokens,
