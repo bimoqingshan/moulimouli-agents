@@ -125,7 +125,7 @@ private final class ChunkedFile {
 		let file = ChunkedFile(Data("x".utf8))
 		await #expect(throws: FileViewError.tooLarge) {
 			_ = try await RemoteFileReader.read(path: "big") { _ in
-				["data": "eA==", "offset": 0, "totalSize": .number(Double(RemoteAPI.maxFileBytes + 1)), "modifiedAt": 1, "mimeType": "text/plain"]
+				["data": "eA==", "offset": 0, "totalSize": .number(Double(RemoteAPI.maxMediaFileBytes + 1)), "modifiedAt": 1, "mimeType": "text/plain"]
 			}
 		}
 		_ = file

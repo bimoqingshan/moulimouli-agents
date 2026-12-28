@@ -122,7 +122,7 @@ class FileViewingTest {
     @Test
     fun refusesFilesTooLargeToPreviewAndExplainsFailures() =
         runTest {
-            val error = assertFailsWith<FileViewException> { RemoteFileReader.read("big.bin", { null }) { chunk(ByteArray(1), 0, 20 * 1024 * 1024) } }
+            val error = assertFailsWith<FileViewException> { RemoteFileReader.read("big.bin", { null }) { chunk(ByteArray(1), 0, RemoteFileReader.MAX_MEDIA_FILE_BYTES + 1) } }
             assertEquals(FileViewError.TooLarge, error.reason)
             assertEquals(128 * 1024, RemoteFileReader.chunkBytes(LinkChannel.P2p))
             assertNull(RemoteFileReader.chunkBytes(LinkChannel.Relay))
