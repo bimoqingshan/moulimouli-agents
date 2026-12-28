@@ -10,6 +10,7 @@ private final class FakeCloudAPI: CloudAPI {
 	var created: [CloudConversationSummary] = []
 	var lastSystemPrompt = ""
 	var lastReasoningEffort: CloudReasoningEffort = .auto
+	var lastAgentMode: CloudAgentMode?
 	var lastTruncatedFromId: String?
 	var simulateAgent404 = false
 	var agentEventsToEmit: [CloudAgentEvent] = []
@@ -89,8 +90,13 @@ private final class FakeCloudAPI: CloudAPI {
 		[CloudMarketSkill(slug: "reviewer", name: "Reviewer", description: "Review code", prompt: "Review concisely.")]
 	}
 
-	func generateImage(serverUrl: String, accessToken: String, model: String, prompt: String) async throws -> CloudAttachment {
-		CloudAttachment(kind: "image", name: "generated.png", mimeType: "image/png", dataUrl: "data:image/png;base64,AA==")
+	var lastGeneratedImageModel = ""
+	var lastGeneratedImageRatio = ""
+
+	func generateImage(serverUrl: String, accessToken: String, model: String, prompt: String, aspectRatio: String) async throws -> CloudAttachment {
+		lastGeneratedImageModel = model
+		lastGeneratedImageRatio = aspectRatio
+		return CloudAttachment(kind: "image", name: "generated.png", mimeType: "image/png", dataUrl: "data:image/png;base64,AA==")
 	}
 
 	func listConversations(serverUrl: String, accessToken: String) async throws -> [CloudConversationSummary] { created }
@@ -177,6 +183,7 @@ private final class FakeCloudAPI: CloudAPI {
 	) async throws {
 		lastSystemPrompt = systemPrompt
 		lastReasoningEffort = reasoningEffort
+		lastAgentMode = mode
 		if simulateAgent404 {
 			throw CloudAPIError(statusCode: 404, code: 40400, message: "not found")
 		}
@@ -485,6 +492,71 @@ struct CloudChatTests {
 		let second = try await model.completeBrowserOAuth(callbackURL: callback)
 		#expect(second == true)
 		#expect(model.authenticated == true)
+	}
+
+	@Test func conversationalAgentGeneratesImageAndParsesAsyncReceipt() async throws {
+		let queued = try JSONValue.parse(Data(#"{"id":"img_1","object":"image","status":"queued","progress":0}"#.utf8))
+		#expect(CloudImageAsyncProtocol.parseResponse(queued, baseUrl: "https://api.moulimouli.com") == .pending(taskId: "img_1", status: "queued"))
+
+		let failed = try JSONValue.parse(Data(#"{"id":"img_1","status":"failed","error":{"message":"blocked"}}"#.utf8))
+		#expect(CloudImageAsyncProtocol.parseResponse(failed, baseUrl: "https://api.moulimouli.com") == .failed("blocked"))
+
+		let done = try JSONValue.parse(Data(#"{"id":"img_1","status":"completed","data":[{"index":0,"url":"/v1/images/img_1/content?index=0"}]}"#.utf8))
+		if case let .ready(att)? = CloudImageAsyncProtocol.parseResponse(done, baseUrl: "https://api.moulimouli.com") {
+			#expect(att.dataUrl == "https://api.moulimouli.com/llm/v1/images/img_1/content?index=0")
+		} else {
+			Issue.record("expected ready attachment")
+		}
+
+		let api = FakeCloudAPI()
+		api.agentEventsToEmit = [
+			.toolCall(id: "img1", name: "generate_image", label: "Generating image"),
+			.artifact(CloudAttachment(kind: "image", name: "generated.png", mimeType: "image/png", assetId: "a1", assetUrl: "https://api.example.com/a1", status: "succeeded")),
+			.toolResult(id: "img1", name: "generate_image", ok: true, summary: "Image generated", error: ""),
+			.text("已生成"),
+			.done(finishReason: "stop"),
+		]
+		let model = CloudChatModel(settings: MemoryKeyValueStore(), secrets: MemoryKeyValueStore(), api: api)
+		_ = try await model.login(username: "alice", password: "secret")
+		await waitUntil { model.imageModels.count == 1 }
+		#expect(model.agentMode == .agent)
+		model.sendMessage("画一只动漫狗狗")
+		await waitUntil { !model.streaming && api.getAppendedCount() == 2 }
+		#expect(model.messages.last?.attachments.first?.kind == "image")
+
+		// 404 fallback uses imageModels and forwards aspectRatio
+		api.agentEventsToEmit = []
+		api.simulateAgent404 = true
+		var opts = model.mediaOptions
+		opts.imageModel = ""
+		opts.aspectRatio = "9:16"
+		model.setMediaOptions(opts)
+		model.setAgentMode(.image)
+		model.sendMessage("狗狗动漫")
+		await waitUntil { !model.streaming && api.getAppendedCount() == 4 }
+		#expect(api.lastGeneratedImageModel == "flux-1")
+		#expect(api.lastGeneratedImageRatio == "9:16")
+
+		// Reset to pure Agent mode: text model stays .agent for video generation; dedicated video model auto-routes .video.
+		api.simulateAgent404 = false
+		api.agentEventsToEmit = [
+			.toolCall(id: "vid1", name: "generate_video", label: "Generating video"),
+			.artifact(CloudAttachment(kind: "video", name: "clip.mp4", mimeType: "video/mp4", assetId: "v1", assetUrl: "https://api.example.com/v1", status: "succeeded")),
+			.toolResult(id: "vid1", name: "generate_video", ok: true, summary: "Video generated", error: ""),
+			.text("已生成视频"),
+			.done(finishReason: "stop"),
+		]
+		model.setAgentMode(.agent)
+		model.selectModel("gpt-4o-mini")
+		model.sendMessage("帮我生成一段小狗奔跑的视频")
+		await waitUntil { !model.streaming && api.getAppendedCount() == 6 }
+		#expect(api.lastAgentMode == .agent)
+		#expect(model.messages.last?.attachments.first?.kind == "video")
+
+		model.selectModel("sora-2")
+		model.sendMessage("海浪拍打沙滩")
+		await waitUntil { !model.streaming && api.getAppendedCount() == 8 }
+		#expect(api.lastAgentMode == .video)
 	}
 }
 

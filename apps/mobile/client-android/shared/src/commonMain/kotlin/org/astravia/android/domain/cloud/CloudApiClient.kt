@@ -19,6 +19,9 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.contentType
 import io.ktor.http.encodeURLQueryComponent
 import io.ktor.utils.io.readUTF8Line
+import kotlin.io.encoding.Base64
+import kotlin.io.encoding.ExperimentalEncodingApi
+import kotlinx.coroutines.delay
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -106,6 +109,7 @@ interface CloudApi {
         accessToken: String,
         model: String,
         prompt: String,
+        aspectRatio: String = "",
     ): CloudAttachment
 
     suspend fun listConversations(serverUrl: String, accessToken: String, query: String = ""): List<CloudConversationSummary>
@@ -201,6 +205,115 @@ interface CloudApi {
     ): CloudMediaTaskPollResult
 
     suspend fun downloadBytes(url: String): ByteArray
+}
+
+internal sealed interface CloudImageResponseStep {
+    data class Ready(val attachment: CloudAttachment) : CloudImageResponseStep
+    data class Pending(val taskId: String, val status: String) : CloudImageResponseStep
+    data class Failed(val message: String) : CloudImageResponseStep
+}
+
+internal object CloudImageAsyncProtocol {
+    fun aspectRatioToSize(aspectRatio: String): String =
+        when (aspectRatio.trim()) {
+            "1:1" -> "1024x1024"
+            "16:9" -> "1536x1024"
+            "9:16" -> "1024x1536"
+            "4:3" -> "1024x768"
+            "3:4" -> "768x1024"
+            else -> ""
+        }
+
+    fun isSucceededStatus(status: String): Boolean =
+        when (status.trim().lowercase()) {
+            "succeeded", "success", "completed", "done" -> true
+            else -> false
+        }
+
+    fun isFailedStatus(status: String): Boolean =
+        when (status.trim().lowercase()) {
+            "failed", "failure", "error", "cancelled", "canceled" -> true
+            else -> false
+        }
+
+    fun resolveMediaUrl(baseUrl: String, rawUrl: String): String {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isEmpty()) return ""
+        val cleanBase = baseUrl.trimEnd('/')
+        if (trimmed.startsWith("/llm/")) {
+            return "$cleanBase$trimmed"
+        }
+        if (trimmed.startsWith("/v1/images/") || trimmed.startsWith("/v1/videos/")) {
+            return "$cleanBase/llm$trimmed"
+        }
+        if (trimmed.startsWith("/")) {
+            return "$cleanBase$trimmed"
+        }
+        if (trimmed.startsWith("$cleanBase/v1/images/") || trimmed.startsWith("$cleanBase/v1/videos/")) {
+            val suffix = trimmed.removePrefix(cleanBase)
+            return "$cleanBase/llm$suffix"
+        }
+        return trimmed
+    }
+
+    fun extractError(root: JsonObject?): String {
+        if (root == null) return ""
+        val errObj = root["error"] as? JsonObject
+        val errObjMsg = (errObj?.get("message") as? JsonPrimitive)?.contentOrNull.orEmpty().trim()
+        if (errObjMsg.isNotEmpty()) return errObjMsg
+        val errStr = (root["error"] as? JsonPrimitive)?.contentOrNull.orEmpty().trim()
+        if (errStr.isNotEmpty()) return errStr
+        val failReason = (root["fail_reason"] as? JsonPrimitive)?.contentOrNull.orEmpty().trim()
+        if (failReason.isNotEmpty()) return failReason
+        val dataObj = root["data"] as? JsonObject
+        val dataFail = (dataObj?.get("fail_reason") as? JsonPrimitive)?.contentOrNull.orEmpty().trim()
+        if (dataFail.isNotEmpty()) return dataFail
+        return (root["message"] as? JsonPrimitive)?.contentOrNull.orEmpty().trim()
+    }
+
+    fun parseResponse(root: JsonObject?, baseUrl: String, fallbackTaskId: String = ""): CloudImageResponseStep? {
+        if (root == null) return null
+        val first = (root["data"] as? JsonArray)?.firstOrNull() as? JsonObject
+        if (first != null) {
+            val b64 = (first["b64_json"] as? JsonPrimitive)?.contentOrNull.orEmpty().trim()
+            if (b64.isNotEmpty()) {
+                val dataUrl = if (b64.startsWith("data:")) b64 else "data:image/png;base64,$b64"
+                return CloudImageResponseStep.Ready(
+                    CloudAttachment(
+                        kind = "image",
+                        name = "generated.png",
+                        mimeType = "image/png",
+                        dataUrl = dataUrl,
+                    ),
+                )
+            }
+            val url = (first["url"] as? JsonPrimitive)?.contentOrNull.orEmpty().trim()
+            if (url.isNotEmpty()) {
+                return CloudImageResponseStep.Ready(
+                    CloudAttachment(
+                        kind = "image",
+                        name = "generated.png",
+                        mimeType = "image/png",
+                        dataUrl = resolveMediaUrl(baseUrl, url),
+                    ),
+                )
+            }
+        }
+        val taskId =
+            (root["id"] as? JsonPrimitive)?.contentOrNull.orEmpty().trim()
+                .ifBlank { (root["task_id"] as? JsonPrimitive)?.contentOrNull.orEmpty().trim() }
+                .ifBlank { fallbackTaskId.trim() }
+        val status =
+            (root["status"] as? JsonPrimitive)?.contentOrNull.orEmpty().trim()
+                .ifBlank {
+                    ((root["data"] as? JsonObject)?.get("status") as? JsonPrimitive)?.contentOrNull.orEmpty().trim()
+                }
+        if (isFailedStatus(status)) {
+            return CloudImageResponseStep.Failed(extractError(root).ifBlank { "Image generation failed" })
+        }
+        if (taskId.isBlank()) return null
+        return CloudImageResponseStep.Pending(taskId = taskId, status = status)
+    }
 }
 
 class CloudApiClient : CloudApi {
@@ -595,21 +708,29 @@ class CloudApiClient : CloudApi {
         }
     }
 
+    @OptIn(ExperimentalEncodingApi::class)
     override suspend fun generateImage(
         serverUrl: String,
         accessToken: String,
         model: String,
         prompt: String,
+        aspectRatio: String,
     ): CloudAttachment {
+        val baseUrl = normalize(serverUrl)
+        val trimmedRatio = aspectRatio.trim()
         val body =
             buildJsonObject {
                 put("model", model)
                 put("prompt", prompt)
                 put("n", 1)
-                put("response_format", "b64_json")
+                if (trimmedRatio.isNotEmpty()) {
+                    put("aspect_ratio", trimmedRatio)
+                    val size = CloudImageAsyncProtocol.aspectRatioToSize(trimmedRatio)
+                    if (size.isNotEmpty()) put("size", size)
+                }
             }
         val response =
-            client.post("${normalize(serverUrl)}/llm/v1/images/generations") {
+            client.post("$baseUrl/llm/v1/images/generations") {
                 header(HttpHeaders.Authorization, "Bearer $accessToken")
                 contentType(ContentType.Application.Json)
                 setBody(body.toString())
@@ -620,27 +741,112 @@ class CloudApiClient : CloudApi {
             throw CloudApiException(response.status.value, response.status.value, msg)
         }
         val root = runCatching { json.parseToJsonElement(raw) as? JsonObject }.getOrNull()
-        val first = (root?.get("data") as? JsonArray)?.firstOrNull() as? JsonObject
-            ?: throw CloudApiException(response.status.value, 50000, "Empty image generation response")
-        val b64 = first.str("b64_json")
-        val url = first.str("url")
-        return when {
-            b64.isNotBlank() ->
-                CloudAttachment(
-                    kind = "image",
-                    name = "generated.png",
-                    mimeType = "image/png",
-                    dataUrl = "data:image/png;base64,$b64",
-                )
-            url.isNotBlank() ->
-                CloudAttachment(
-                    kind = "image",
-                    name = "generated.png",
-                    mimeType = "image/png",
-                    dataUrl = url,
-                )
-            else -> throw CloudApiException(response.status.value, 50000, "No image payload returned")
+        val initialStep =
+            CloudImageAsyncProtocol.parseResponse(root, baseUrl)
+                ?: throw CloudApiException(response.status.value, 50000, "Empty image generation response")
+        when (initialStep) {
+            is CloudImageResponseStep.Ready -> {
+                return resolveImageAttachmentPayload(initialStep.attachment, baseUrl, accessToken)
+            }
+            is CloudImageResponseStep.Failed -> {
+                throw CloudApiException(response.status.value, 50000, initialStep.message)
+            }
+            is CloudImageResponseStep.Pending -> {
+                val taskId = initialStep.taskId
+                if (CloudImageAsyncProtocol.isSucceededStatus(initialStep.status)) {
+                    return downloadImageContentAsDataUrl(
+                        url = "$baseUrl/llm/v1/images/${taskId.encodeURLQueryComponent()}/content?index=0",
+                        accessToken = accessToken,
+                    )
+                }
+                repeat(80) {
+                    delay(1_500L)
+                    val pollResp =
+                        client.get("$baseUrl/llm/v1/images/${taskId.encodeURLQueryComponent()}") {
+                            header(HttpHeaders.Authorization, "Bearer $accessToken")
+                        }
+                    val pollRaw = pollResp.bodyAsText()
+                    if (pollResp.status.value !in 200..299) {
+                        val msg = extractErrorMessage(pollRaw).ifBlank { "HTTP ${pollResp.status.value}" }
+                        throw CloudApiException(pollResp.status.value, pollResp.status.value, msg)
+                    }
+                    val pollRoot = runCatching { json.parseToJsonElement(pollRaw) as? JsonObject }.getOrNull()
+                    when (val step = CloudImageAsyncProtocol.parseResponse(pollRoot, baseUrl, fallbackTaskId = taskId)) {
+                        is CloudImageResponseStep.Ready -> {
+                            return resolveImageAttachmentPayload(step.attachment, baseUrl, accessToken)
+                        }
+                        is CloudImageResponseStep.Failed -> {
+                            throw CloudApiException(pollResp.status.value, 50000, step.message)
+                        }
+                        is CloudImageResponseStep.Pending -> {
+                            if (CloudImageAsyncProtocol.isSucceededStatus(step.status)) {
+                                return downloadImageContentAsDataUrl(
+                                    url = "$baseUrl/llm/v1/images/${taskId.encodeURLQueryComponent()}/content?index=0",
+                                    accessToken = accessToken,
+                                )
+                            }
+                        }
+                        null -> Unit
+                    }
+                }
+                throw CloudApiException(504, 50400, "Image generation timed out")
+            }
         }
+    }
+
+    private suspend fun resolveImageAttachmentPayload(
+        attachment: CloudAttachment,
+        baseUrl: String,
+        accessToken: String,
+    ): CloudAttachment {
+        val rawUrl = attachment.dataUrl.trim()
+        if (rawUrl.isEmpty() || rawUrl.startsWith("data:")) {
+            return attachment
+        }
+        val needsAuth = rawUrl.startsWith("$baseUrl/llm/") || rawUrl.startsWith("$baseUrl/api/v1/")
+        return if (needsAuth) {
+            downloadImageContentAsDataUrl(rawUrl, accessToken)
+        } else {
+            attachment
+        }
+    }
+
+    @OptIn(ExperimentalEncodingApi::class)
+    private suspend fun downloadImageContentAsDataUrl(
+        url: String,
+        accessToken: String,
+    ): CloudAttachment {
+        val response =
+            client.get(url) {
+                header(HttpHeaders.Authorization, "Bearer $accessToken")
+            }
+        if (response.status.value !in 200..299) {
+            val rawErr = runCatching { response.bodyAsText() }.getOrDefault("")
+            val msg = extractErrorMessage(rawErr).ifBlank { "HTTP ${response.status.value}" }
+            throw CloudApiException(response.status.value, response.status.value, msg)
+        }
+        val bytes = response.readRawBytes()
+        if (bytes.isEmpty()) {
+            throw CloudApiException(response.status.value, 50000, "Empty image content response")
+        }
+        val mime =
+            response.headers[HttpHeaders.ContentType]
+                ?.substringBefore(';')
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() && it.startsWith("image/") }
+                ?: "image/png"
+        val ext =
+            when {
+                mime.contains("jpeg") || mime.contains("jpg") -> "jpg"
+                mime.contains("webp") -> "webp"
+                else -> "png"
+            }
+        return CloudAttachment(
+            kind = "image",
+            name = "generated.$ext",
+            mimeType = mime,
+            dataUrl = "data:$mime;base64,${Base64.encode(bytes)}",
+        )
     }
 
     override suspend fun listConversations(serverUrl: String, accessToken: String, query: String): List<CloudConversationSummary> {
@@ -1049,6 +1255,7 @@ class CloudApiClient : CloudApi {
                                                             if (att.dataUrl.isNotBlank()) put("data_url", att.dataUrl)
                                                             if (att.textContent.isNotBlank()) put("text_content", att.textContent)
                                                             if (att.assetId.isNotBlank()) put("asset_id", att.assetId)
+                                                            if (att.title.isNotBlank()) put("title", att.title)
                                                         },
                                                     )
                                                 }

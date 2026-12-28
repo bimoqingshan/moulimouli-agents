@@ -53,7 +53,6 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Slideshow
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.UnfoldMore
-import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.outlined.DesktopWindows
 import androidx.compose.material.icons.outlined.EditNote
@@ -141,13 +140,6 @@ import org.astravia.android.resources.cloud_chat_tool_create_pdf
 import org.astravia.android.resources.cloud_chat_tool_create_pptx
 import org.astravia.android.resources.cloud_chat_tool_create_xlsx
 import org.astravia.android.resources.cloud_chat_attach
-import org.astravia.android.resources.cloud_chat_media_aspect_ratio
-import org.astravia.android.resources.cloud_chat_media_duration
-import org.astravia.android.resources.cloud_chat_media_ref_hint
-import org.astravia.android.resources.cloud_chat_mode_quick_image
-import org.astravia.android.resources.cloud_chat_mode_quick_slides
-import org.astravia.android.resources.cloud_chat_mode_quick_video
-import org.astravia.android.resources.cloud_chat_mode_web_search
 import org.astravia.android.resources.cloud_chat_model_group_image
 import org.astravia.android.resources.cloud_chat_model_group_text
 import org.astravia.android.resources.cloud_chat_model_group_video
@@ -462,7 +454,11 @@ fun CloudChatScreen(
             )
         }
 
-        state.error?.takeIf { it.isNotBlank() }?.let { err ->
+        val lastMessageError = state.messages.lastOrNull()?.error
+        val shouldShowBottomError =
+            !state.error.isNullOrBlank() && (state.lastErrorIsQuota || state.error != lastMessageError)
+        if (shouldShowBottomError) {
+            val err = state.error.orEmpty()
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -573,15 +569,6 @@ fun CloudChatScreen(
                 }
             }
         }
-
-        // Quick creation mode strip
-        CloudQuickActionStrip(
-            state = state,
-            hasImageAttachment = attachments.any { it.kind == "image" },
-            onAgentModeChange = onAgentModeChange,
-            onMediaOptionsChange = onMediaOptionsChange,
-            onWebSearchChange = onWebSearchChange,
-        )
 
         // Composer
         Surface(
@@ -1634,125 +1621,3 @@ private fun toolCallLabel(name: String): String =
         "create_pdf" -> stringResource(Res.string.cloud_chat_tool_create_pdf)
         else -> name
     }
-
-@Composable
-private fun CloudQuickActionStrip(
-    state: CloudState,
-    hasImageAttachment: Boolean,
-    onAgentModeChange: (CloudAgentMode) -> Unit,
-    onMediaOptionsChange: (CloudMediaOptions) -> Unit,
-    onWebSearchChange: (Boolean) -> Unit,
-) {
-    Column(Modifier.fillMaxWidth().padding(top = 2.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            QuickModeChip(
-                active = state.agentMode == CloudAgentMode.Image,
-                icon = Icons.Filled.Image,
-                label = stringResource(Res.string.cloud_chat_mode_quick_image),
-                onClick = { onAgentModeChange(if (state.agentMode == CloudAgentMode.Image) CloudAgentMode.Agent else CloudAgentMode.Image) },
-            )
-            QuickModeChip(
-                active = state.agentMode == CloudAgentMode.Video,
-                icon = Icons.Filled.Videocam,
-                label = stringResource(Res.string.cloud_chat_mode_quick_video),
-                onClick = { onAgentModeChange(if (state.agentMode == CloudAgentMode.Video) CloudAgentMode.Agent else CloudAgentMode.Video) },
-            )
-            QuickModeChip(
-                active = state.agentMode == CloudAgentMode.Slides,
-                icon = Icons.Filled.Slideshow,
-                label = stringResource(Res.string.cloud_chat_mode_quick_slides),
-                onClick = { onAgentModeChange(if (state.agentMode == CloudAgentMode.Slides) CloudAgentMode.Agent else CloudAgentMode.Slides) },
-            )
-            QuickModeChip(
-                active = state.webSearchEnabled,
-                icon = Icons.Filled.Language,
-                label = stringResource(Res.string.cloud_chat_mode_web_search),
-                onClick = { onWebSearchChange(!state.webSearchEnabled) },
-            )
-        }
-        if (state.agentMode == CloudAgentMode.Image || state.agentMode == CloudAgentMode.Video) {
-            val ratios = if (state.agentMode == CloudAgentMode.Video) listOf("16:9", "9:16", "1:1") else listOf("1:1", "16:9", "9:16", "4:3", "3:4")
-            Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.workColors.card2,
-                    modifier =
-                        Modifier.clickable {
-                            val idx = ratios.indexOf(state.mediaOptions.aspectRatio).coerceAtLeast(0)
-                            onMediaOptionsChange(state.mediaOptions.copy(aspectRatio = ratios[(idx + 1) % ratios.size]))
-                        },
-                ) {
-                    Text(
-                        "${stringResource(Res.string.cloud_chat_media_aspect_ratio)}: ${state.mediaOptions.aspectRatio}",
-                        style = MaterialTheme.typography.labelSmall,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                    )
-                }
-                if (state.agentMode == CloudAgentMode.Video) {
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.workColors.card2,
-                        modifier =
-                            Modifier.clickable {
-                                val nextDur = if (state.mediaOptions.durationSeconds == 5) 10 else 5
-                                onMediaOptionsChange(state.mediaOptions.copy(durationSeconds = nextDur))
-                            },
-                    ) {
-                        Text(
-                            "${stringResource(Res.string.cloud_chat_media_duration)}: ${state.mediaOptions.durationSeconds}s",
-                            style = MaterialTheme.typography.labelSmall,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                        )
-                    }
-                }
-                if (hasImageAttachment) {
-                    Text(
-                        stringResource(Res.string.cloud_chat_media_ref_hint),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun QuickModeChip(
-    active: Boolean,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    label: String,
-    onClick: () -> Unit,
-) {
-    Surface(
-        shape = CircleShape,
-        color = if (active) MaterialTheme.workColors.pill else MaterialTheme.workColors.card2,
-        modifier = Modifier.clickable(onClick = onClick),
-    ) {
-        Row(
-            Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Icon(
-                icon,
-                contentDescription = null,
-                tint = if (active) MaterialTheme.workColors.pillInk else MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.size(14.dp),
-            )
-            Text(
-                label,
-                style = MaterialTheme.typography.labelSmall,
-                color = if (active) MaterialTheme.workColors.pillInk else MaterialTheme.colorScheme.onSurface,
-            )
-        }
-    }
-}

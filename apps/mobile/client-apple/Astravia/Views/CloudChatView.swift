@@ -109,7 +109,7 @@ struct CloudChatView: View {
 				}
 			}
 
-			if let err = cloud.error, !err.isEmpty {
+			if let err = cloud.error, !err.isEmpty, (cloud.lastErrorIsQuota || cloud.messages.last?.error != err) {
 				HStack(spacing: 8) {
 					Text(err)
 						.font(.footnote)
@@ -195,8 +195,6 @@ struct CloudChatView: View {
 					.padding(.vertical, 4)
 				}
 			}
-
-			quickActionStrip
 
 			composer
 		}
@@ -534,127 +532,6 @@ struct CloudChatView: View {
 		.background(Theme.card2, in: .rect(cornerRadius: 24))
 		.padding(.horizontal, 12)
 		.padding(.vertical, 8)
-	}
-
-	private var quickActionStrip: some View {
-		VStack(spacing: 6) {
-			ScrollView(.horizontal, showsIndicators: false) {
-				HStack(spacing: 8) {
-					quickModePill(mode: .image, icon: "photo.badge.plus", title: L10n.Cloud.modeQuickImage)
-					quickModePill(mode: .video, icon: "film", title: L10n.Cloud.modeQuickVideo)
-					quickModePill(mode: .slides, icon: "rectangle.stack", title: L10n.Cloud.modeQuickSlides)
-					Button {
-						cloud.setWebSearchEnabled(!cloud.webSearchEnabled)
-					} label: {
-						HStack(spacing: 4) {
-							Image(systemName: "globe")
-								.font(.caption.weight(.semibold))
-							Text(L10n.Cloud.modeWebSearch)
-								.font(.caption.weight(.medium))
-						}
-						.foregroundStyle(cloud.webSearchEnabled ? Theme.pillInk : Theme.ink)
-						.padding(.horizontal, 10)
-						.padding(.vertical, 6)
-						.background(cloud.webSearchEnabled ? Theme.pill : Theme.card2, in: .capsule)
-					}
-					.buttonStyle(.plain)
-				}
-				.padding(.horizontal, 14)
-			}
-
-			if cloud.agentMode == .image || cloud.agentMode == .video {
-				ScrollView(.horizontal, showsIndicators: false) {
-					HStack(spacing: 8) {
-						let ratios = cloud.agentMode == .video ? ["16:9", "9:16", "1:1"] : ["1:1", "16:9", "9:16", "4:3", "3:4"]
-						Menu {
-							ForEach(ratios, id: \.self) { ratio in
-								Button(ratio) {
-									var opts = cloud.mediaOptions
-									opts.aspectRatio = ratio
-									cloud.setMediaOptions(opts)
-								}
-							}
-						} label: {
-							Label("\(L10n.Cloud.mediaAspectRatio): \(cloud.mediaOptions.aspectRatio)", systemImage: "aspectratio")
-								.font(.caption2.weight(.medium))
-								.foregroundStyle(Theme.ink)
-								.padding(.horizontal, 9)
-								.padding(.vertical, 5)
-								.background(Theme.card2, in: .capsule)
-						}
-
-						if cloud.agentMode == .video {
-							Menu {
-								ForEach([5, 10], id: \.self) { sec in
-									Button("\(sec)s") {
-										var opts = cloud.mediaOptions
-										opts.durationSeconds = sec
-										cloud.setMediaOptions(opts)
-									}
-								}
-							} label: {
-								Label("\(L10n.Cloud.mediaDuration): \(cloud.mediaOptions.durationSeconds)s", systemImage: "clock")
-									.font(.caption2.weight(.medium))
-									.foregroundStyle(Theme.ink)
-									.padding(.horizontal, 9)
-									.padding(.vertical, 5)
-									.background(Theme.card2, in: .capsule)
-							}
-						}
-
-						let pool = cloud.agentMode == .video ? cloud.videoModels : cloud.imageModels
-						if !pool.isEmpty {
-							let current = cloud.agentMode == .video ? cloud.mediaOptions.videoModel : cloud.mediaOptions.imageModel
-							let label = pool.first(where: { $0.modelId == current })?.displayName ?? pool[0].displayName
-							Menu {
-								ForEach(pool) { m in
-									Button(m.displayName) {
-										var opts = cloud.mediaOptions
-										if cloud.agentMode == .video { opts.videoModel = m.modelId } else { opts.imageModel = m.modelId }
-										cloud.setMediaOptions(opts)
-									}
-								}
-							} label: {
-								Label(label, systemImage: "sparkles")
-									.font(.caption2.weight(.medium))
-									.foregroundStyle(Theme.ink)
-									.lineLimit(1)
-									.padding(.horizontal, 9)
-									.padding(.vertical, 5)
-									.background(Theme.card2, in: .capsule)
-							}
-						}
-
-						if attachments.contains(where: { $0.kind == "image" }) {
-							Text(L10n.Cloud.mediaRefHint)
-								.font(.caption2)
-								.foregroundStyle(Theme.dim)
-						}
-					}
-					.padding(.horizontal, 14)
-				}
-			}
-		}
-		.padding(.top, 2)
-	}
-
-	private func quickModePill(mode: CloudAgentMode, icon: String, title: String) -> some View {
-		let active = cloud.agentMode == mode
-		return Button {
-			cloud.setAgentMode(active ? .agent : mode)
-		} label: {
-			HStack(spacing: 4) {
-				Image(systemName: icon)
-					.font(.caption.weight(.semibold))
-				Text(title)
-					.font(.caption.weight(.medium))
-			}
-			.foregroundStyle(active ? Theme.pillInk : Theme.ink)
-			.padding(.horizontal, 10)
-			.padding(.vertical, 6)
-			.background(active ? Theme.pill : Theme.card2, in: .capsule)
-		}
-		.buttonStyle(.plain)
 	}
 
 	private func effortLabel(_ effort: CloudReasoningEffort) -> String {

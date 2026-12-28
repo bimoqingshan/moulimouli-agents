@@ -636,7 +636,15 @@ public final class CloudChatModel {
 			return
 		}
 		let isImageModel = activeModel?.category == "image"
-		let effectiveMode: CloudAgentMode = isImageModel && agentMode == .agent ? .image : agentMode
+		let isVideoModel = activeModel?.category == "video"
+		let effectiveMode: CloudAgentMode
+		if isImageModel && agentMode == .agent {
+			effectiveMode = .image
+		} else if isVideoModel && agentMode == .agent {
+			effectiveMode = .video
+		} else {
+			effectiveMode = agentMode
+		}
 		let activeWebSearch = webSearchEnabled
 		let activeMedia = mediaOptions
 
@@ -747,13 +755,14 @@ public final class CloudChatModel {
 				} catch let apiErr as CloudAPIError where apiErr.statusCode == 404 {
 					// Graceful fallback for older servers without /api/v1/cloud-agent/runs.
 					if isImageModel || effectiveMode == .image {
-						let imgModel = activeMedia.imageModel.isEmpty ? modelId : activeMedia.imageModel
+						let imgModel = !activeMedia.imageModel.isEmpty ? activeMedia.imageModel : (imageModels.first?.modelId ?? modelId)
 						let img = try await withAuth { token in
 							try await self.api.generateImage(
 								serverUrl: self.serverUrl,
 								accessToken: token,
 								model: imgModel,
-								prompt: text.isEmpty ? "Generate an image" : text
+								prompt: text.isEmpty ? "Generate an image" : text,
+								aspectRatio: activeMedia.aspectRatio
 							)
 						}
 						generatedAttachments = [img]

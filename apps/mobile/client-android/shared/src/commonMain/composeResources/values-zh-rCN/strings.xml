@@ -362,9 +362,9 @@
     <string name="cloud_chat_placeholder">向 MouliMouli 提问…</string>
     <string name="cloud_chat_greeting">你好，我是 MouliMouli</string>
     <string name="cloud_chat_subtitle">登录即可直连云端模型随时对话，也可一键切回电脑遥控本地智能体。</string>
-    <string name="cloud_chat_prompt_1">把一段会议纪要整理成清晰的待办清单</string>
-    <string name="cloud_chat_prompt_2">写一个简洁的 Kotlin 协程重试工具函数</string>
-    <string name="cloud_chat_prompt_3">帮我润色一份简洁的本周工作汇报</string>
+    <string name="cloud_chat_prompt_1">帮我画一只坐在草地上的动漫狗狗（竖屏 9:16）</string>
+    <string name="cloud_chat_prompt_2">帮我做一份 5 页的产品路线图 PPT</string>
+    <string name="cloud_chat_prompt_3">联网查一下本周最新的 AI 产品动态并总结</string>
     <string name="cloud_chat_select_model">选择模型</string>
     <string name="cloud_chat_no_models">暂无可用对话模型</string>
     <string name="cloud_chat_thinking">思考过程</string>

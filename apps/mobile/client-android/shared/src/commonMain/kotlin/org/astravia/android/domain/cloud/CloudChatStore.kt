@@ -539,7 +539,13 @@ class CloudChatStore(
             return
         }
         val isImageModel = activeModel?.category == "image"
-        val effectiveMode = if (isImageModel && _state.value.agentMode == CloudAgentMode.Agent) CloudAgentMode.Image else _state.value.agentMode
+        val isVideoModel = activeModel?.category == "video"
+        val effectiveMode =
+            when {
+                isImageModel && _state.value.agentMode == CloudAgentMode.Agent -> CloudAgentMode.Image
+                isVideoModel && _state.value.agentMode == CloudAgentMode.Agent -> CloudAgentMode.Video
+                else -> _state.value.agentMode
+            }
         val activeWebSearch = _state.value.webSearchEnabled
         val activeMedia = _state.value.mediaOptions
 
@@ -695,7 +701,10 @@ class CloudChatStore(
                     } catch (apiErr: CloudApiException) {
                         if (apiErr.statusCode != 404) throw apiErr
                         if (isImageModel || effectiveMode == CloudAgentMode.Image) {
-                            val imgModel = activeMedia.imageModel.ifBlank { modelId }
+                            val imgModel =
+                                activeMedia.imageModel
+                                    .ifBlank { _state.value.imageModels.firstOrNull()?.modelId.orEmpty() }
+                                    .ifBlank { modelId }
                             val imageAtt =
                                 withAuth { token ->
                                     api.generateImage(
@@ -703,6 +712,7 @@ class CloudChatStore(
                                         accessToken = token,
                                         model = imgModel,
                                         prompt = text.ifBlank { "Generate an image" },
+                                        aspectRatio = activeMedia.aspectRatio,
                                     )
                                 }
                             generatedAttachments = listOf(imageAtt)

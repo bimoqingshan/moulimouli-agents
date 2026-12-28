@@ -18,7 +18,7 @@ public protocol CloudAPI: Sendable {
 	func markAnnouncementRead(serverUrl: String, accessToken: String, announcementId: String) async throws
 	func fetchModels(serverUrl: String, accessToken: String) async throws -> [CloudModelOption]
 	func fetchMarketSkills(serverUrl: String, accessToken: String) async throws -> [CloudMarketSkill]
-	func generateImage(serverUrl: String, accessToken: String, model: String, prompt: String) async throws -> CloudAttachment
+	func generateImage(serverUrl: String, accessToken: String, model: String, prompt: String, aspectRatio: String) async throws -> CloudAttachment
 	func listConversations(serverUrl: String, accessToken: String) async throws -> [CloudConversationSummary]
 	func createConversation(serverUrl: String, accessToken: String, model: String, title: String, systemPrompt: String) async throws -> CloudConversationSummary
 	func getConversation(serverUrl: String, accessToken: String, conversationId: String) async throws -> (CloudConversationSummary, [CloudMessage])
@@ -59,6 +59,101 @@ public protocol CloudAPI: Sendable {
 		protocolName: String,
 		conversationId: String?
 	) async throws -> CloudMediaTaskPollResult
+}
+
+extension CloudAPI {
+	public func generateImage(serverUrl: String, accessToken: String, model: String, prompt: String) async throws -> CloudAttachment {
+		try await generateImage(serverUrl: serverUrl, accessToken: accessToken, model: model, prompt: prompt, aspectRatio: "")
+	}
+}
+
+enum CloudImageResponseStep: Equatable {
+	case ready(CloudAttachment)
+	case pending(taskId: String, status: String)
+	case failed(String)
+}
+
+enum CloudImageAsyncProtocol {
+	static func aspectRatioToSize(_ aspectRatio: String) -> String {
+		switch aspectRatio.trimmingCharacters(in: .whitespacesAndNewlines) {
+		case "1:1": return "1024x1024"
+		case "16:9": return "1536x1024"
+		case "9:16": return "1024x1536"
+		case "4:3": return "1024x768"
+		case "3:4": return "768x1024"
+		default: return ""
+		}
+	}
+
+	static func isSucceededStatus(_ status: String) -> Bool {
+		switch status.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+		case "succeeded", "success", "completed", "done": return true
+		default: return false
+		}
+	}
+
+	static func isFailedStatus(_ status: String) -> Bool {
+		switch status.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+		case "failed", "failure", "error", "cancelled", "canceled": return true
+		default: return false
+		}
+	}
+
+	static func resolveMediaURL(baseUrl: String, rawUrl: String) -> String {
+		let trimmed = rawUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+		guard !trimmed.isEmpty else { return "" }
+		let cleanBase = baseUrl.hasSuffix("/") ? String(baseUrl.dropLast()) : baseUrl
+		if trimmed.hasPrefix("/llm/") { return cleanBase + trimmed }
+		if trimmed.hasPrefix("/v1/images/") || trimmed.hasPrefix("/v1/videos/") { return cleanBase + "/llm" + trimmed }
+		if trimmed.hasPrefix("/") { return cleanBase + trimmed }
+		if trimmed.hasPrefix(cleanBase + "/v1/images/") || trimmed.hasPrefix(cleanBase + "/v1/videos/") {
+			let suffix = String(trimmed.dropFirst(cleanBase.count))
+			return cleanBase + "/llm" + suffix
+		}
+		return trimmed
+	}
+
+	static func extractError(_ root: JSONValue?) -> String {
+		guard let root else { return "" }
+		if let msg = root["error"]?["message"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines), !msg.isEmpty {
+			return msg
+		}
+		if let errStr = root["error"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines), !errStr.isEmpty {
+			return errStr
+		}
+		if let fail = root["fail_reason"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines), !fail.isEmpty {
+			return fail
+		}
+		if let dataFail = root["data"]?["fail_reason"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines), !dataFail.isEmpty {
+			return dataFail
+		}
+		return root["message"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+	}
+
+	static func parseResponse(_ root: JSONValue?, baseUrl: String, fallbackTaskId: String = "") -> CloudImageResponseStep? {
+		guard let root else { return nil }
+		if let first = root["data"]?.arrayValue?.first {
+			if let b64 = first["b64_json"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines), !b64.isEmpty {
+				let dataUrl = b64.hasPrefix("data:") ? b64 : "data:image/png;base64,\(b64)"
+				return .ready(CloudAttachment(kind: "image", name: "generated.png", mimeType: "image/png", dataUrl: dataUrl))
+			}
+			if let imgUrl = first["url"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines), !imgUrl.isEmpty {
+				return .ready(CloudAttachment(kind: "image", name: "generated.png", mimeType: "image/png", dataUrl: resolveMediaURL(baseUrl: baseUrl, rawUrl: imgUrl)))
+			}
+		}
+		let rawId = root["id"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+		let altId = root["task_id"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+		let taskId = !rawId.isEmpty ? rawId : (!altId.isEmpty ? altId : fallbackTaskId.trimmingCharacters(in: .whitespacesAndNewlines))
+		let topStatus = root["status"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+		let dataStatus = root["data"]?["status"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+		let status = !topStatus.isEmpty ? topStatus : dataStatus
+		if isFailedStatus(status) {
+			let msg = extractError(root)
+			return .failed(msg.isEmpty ? "Image generation failed" : msg)
+		}
+		guard !taskId.isEmpty else { return nil }
+		return .pending(taskId: taskId, status: status)
+	}
 }
 
 public final class URLSessionCloudAPI: CloudAPI, Sendable {
@@ -373,20 +468,26 @@ public final class URLSessionCloudAPI: CloudAPI, Sendable {
 		}
 	}
 
-	public func generateImage(serverUrl: String, accessToken: String, model: String, prompt: String) async throws -> CloudAttachment {
-		guard let url = URL(string: "\(normalize(serverUrl))/llm/v1/images/generations") else {
+	public func generateImage(serverUrl: String, accessToken: String, model: String, prompt: String, aspectRatio: String = "") async throws -> CloudAttachment {
+		let baseUrl = normalize(serverUrl)
+		guard let url = URL(string: "\(baseUrl)/llm/v1/images/generations") else {
 			throw CloudAPIError(statusCode: 0, code: -1, message: "Invalid server URL")
 		}
 		var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 120)
 		request.httpMethod = "POST"
 		request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
 		request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-		let payload: [String: Any] = [
+		var payload: [String: Any] = [
 			"model": model,
 			"prompt": prompt,
 			"n": 1,
-			"response_format": "b64_json",
 		]
+		let trimmedRatio = aspectRatio.trimmingCharacters(in: .whitespacesAndNewlines)
+		if !trimmedRatio.isEmpty {
+			payload["aspect_ratio"] = trimmedRatio
+			let size = CloudImageAsyncProtocol.aspectRatioToSize(trimmedRatio)
+			if !size.isEmpty { payload["size"] = size }
+		}
 		request.httpBody = try JSONSerialization.data(withJSONObject: payload)
 		let (data, response) = try await URLSession.shared.data(for: request)
 		guard let http = response as? HTTPURLResponse else {
@@ -398,16 +499,94 @@ public final class URLSessionCloudAPI: CloudAPI, Sendable {
 			throw CloudAPIError(statusCode: http.statusCode, code: http.statusCode, message: msg.isEmpty ? "HTTP \(http.statusCode)" : msg)
 		}
 		let root = try? JSONValue.parse(data)
-		guard let first = root?["data"]?.arrayValue?.first else {
+		guard let initial = CloudImageAsyncProtocol.parseResponse(root, baseUrl: baseUrl) else {
 			throw CloudAPIError(statusCode: http.statusCode, code: 50000, message: "Empty image generation response")
 		}
-		if let b64 = first["b64_json"]?.stringValue, !b64.isEmpty {
-			return CloudAttachment(kind: "image", name: "generated.png", mimeType: "image/png", dataUrl: "data:image/png;base64,\(b64)")
+		switch initial {
+		case let .ready(att):
+			return try await resolveImageAttachmentPayload(att, baseUrl: baseUrl, accessToken: accessToken)
+		case let .failed(msg):
+			throw CloudAPIError(statusCode: http.statusCode, code: 50000, message: msg)
+		case let .pending(taskId, status):
+			let encodedId = taskId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? taskId
+			let contentUrl = "\(baseUrl)/llm/v1/images/\(encodedId)/content?index=0"
+			if CloudImageAsyncProtocol.isSucceededStatus(status) {
+				return try await downloadImageContentAsDataURL(urlString: contentUrl, accessToken: accessToken)
+			}
+			for _ in 0..<80 {
+				try await Task.sleep(nanoseconds: 1_500_000_000)
+				guard let pollURL = URL(string: "\(baseUrl)/llm/v1/images/\(encodedId)") else {
+					throw CloudAPIError(statusCode: 0, code: -1, message: "Invalid poll URL")
+				}
+				var pollReq = URLRequest(url: pollURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 60)
+				pollReq.httpMethod = "GET"
+				pollReq.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+				let (pollData, pollResp) = try await URLSession.shared.data(for: pollReq)
+				guard let pollHTTP = pollResp as? HTTPURLResponse else {
+					throw CloudAPIError(statusCode: 0, code: -1, message: "Invalid HTTP response")
+				}
+				guard (200...299).contains(pollHTTP.statusCode) else {
+					let raw = String(data: pollData, encoding: .utf8) ?? ""
+					let msg = extractErrorMessage(raw)
+					throw CloudAPIError(statusCode: pollHTTP.statusCode, code: pollHTTP.statusCode, message: msg.isEmpty ? "HTTP \(pollHTTP.statusCode)" : msg)
+				}
+				let pollRoot = try? JSONValue.parse(pollData)
+				if let step = CloudImageAsyncProtocol.parseResponse(pollRoot, baseUrl: baseUrl, fallbackTaskId: taskId) {
+					switch step {
+					case let .ready(att):
+						return try await resolveImageAttachmentPayload(att, baseUrl: baseUrl, accessToken: accessToken)
+					case let .failed(msg):
+						throw CloudAPIError(statusCode: pollHTTP.statusCode, code: 50000, message: msg)
+					case let .pending(_, pollStatus):
+						if CloudImageAsyncProtocol.isSucceededStatus(pollStatus) {
+							return try await downloadImageContentAsDataURL(urlString: contentUrl, accessToken: accessToken)
+						}
+					}
+				}
+			}
+			throw CloudAPIError(statusCode: 504, code: 50400, message: "Image generation timed out")
 		}
-		if let imgUrl = first["url"]?.stringValue, !imgUrl.isEmpty {
-			return CloudAttachment(kind: "image", name: "generated.png", mimeType: "image/png", dataUrl: imgUrl)
+	}
+
+	private func resolveImageAttachmentPayload(_ attachment: CloudAttachment, baseUrl: String, accessToken: String) async throws -> CloudAttachment {
+		let rawUrl = attachment.dataUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+		if rawUrl.isEmpty || rawUrl.hasPrefix("data:") {
+			return attachment
 		}
-		throw CloudAPIError(statusCode: http.statusCode, code: 50000, message: "No image payload returned")
+		if rawUrl.hasPrefix("\(baseUrl)/llm/") || rawUrl.hasPrefix("\(baseUrl)/api/v1/") {
+			return try await downloadImageContentAsDataURL(urlString: rawUrl, accessToken: accessToken)
+		}
+		return attachment
+	}
+
+	private func downloadImageContentAsDataURL(urlString: String, accessToken: String) async throws -> CloudAttachment {
+		guard let url = URL(string: urlString) else {
+			throw CloudAPIError(statusCode: 0, code: -1, message: "Invalid image URL")
+		}
+		var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 60)
+		req.httpMethod = "GET"
+		req.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+		let (data, resp) = try await URLSession.shared.data(for: req)
+		guard let http = resp as? HTTPURLResponse else {
+			throw CloudAPIError(statusCode: 0, code: -1, message: "Invalid HTTP response")
+		}
+		guard (200...299).contains(http.statusCode) else {
+			let raw = String(data: data, encoding: .utf8) ?? ""
+			let msg = extractErrorMessage(raw)
+			throw CloudAPIError(statusCode: http.statusCode, code: http.statusCode, message: msg.isEmpty ? "HTTP \(http.statusCode)" : msg)
+		}
+		guard !data.isEmpty else {
+			throw CloudAPIError(statusCode: http.statusCode, code: 50000, message: "Empty image content response")
+		}
+		let rawCT = (http.value(forHTTPHeaderField: "Content-Type") ?? "").split(separator: ";").first.map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) } ?? ""
+		let mime = rawCT.hasPrefix("image/") ? rawCT : "image/png"
+		let ext = mime.contains("jpeg") || mime.contains("jpg") ? "jpg" : (mime.contains("webp") ? "webp" : "png")
+		return CloudAttachment(
+			kind: "image",
+			name: "generated.\(ext)",
+			mimeType: mime,
+			dataUrl: "data:\(mime);base64,\(data.base64EncodedString())"
+		)
 	}
 
 	public func listConversations(serverUrl: String, accessToken: String) async throws -> [CloudConversationSummary] {
@@ -668,6 +847,7 @@ public final class URLSessionCloudAPI: CloudAPI, Sendable {
 					if !att.dataUrl.isEmpty { encoded["data_url"] = att.dataUrl }
 					if !att.textContent.isEmpty { encoded["text_content"] = att.textContent }
 					if !att.assetId.isEmpty { encoded["asset_id"] = att.assetId }
+					if !att.title.isEmpty { encoded["title"] = att.title }
 					return encoded
 				}
 			}

@@ -372,9 +372,9 @@
     <string name="cloud_chat_placeholder">Ask MouliMouli anything…</string>
     <string name="cloud_chat_greeting">Hi, I am MouliMouli</string>
     <string name="cloud_chat_subtitle">Chat directly with cloud models anytime, or switch to your computer to run local agents.</string>
-    <string name="cloud_chat_prompt_1">Summarize a meeting note into action items</string>
-    <string name="cloud_chat_prompt_2">Write a clean Kotlin coroutine retry helper</string>
-    <string name="cloud_chat_prompt_3">Help me draft a crisp weekly status update</string>
+    <string name="cloud_chat_prompt_1">Draw a cute anime puppy sitting on sunny grass (9:16)</string>
+    <string name="cloud_chat_prompt_2">Create a 5-slide product roadmap PPT deck</string>
+    <string name="cloud_chat_prompt_3">Search the web for the latest AI coding trends</string>
     <string name="cloud_chat_select_model">Choose model</string>
     <string name="cloud_chat_no_models">No chat models available</string>
     <string name="cloud_chat_thinking">Thinking process</string>

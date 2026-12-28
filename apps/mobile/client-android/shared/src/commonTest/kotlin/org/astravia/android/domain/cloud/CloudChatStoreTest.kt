@@ -80,11 +80,24 @@ internal class FakeCloudApi : CloudApi {
     override suspend fun fetchMarketSkills(serverUrl: String, accessToken: String): List<CloudMarketSkill> =
         listOf(CloudMarketSkill(slug = "reviewer", name = "Reviewer", description = "Review code", prompt = "Review concisely."))
 
-    override suspend fun generateImage(serverUrl: String, accessToken: String, model: String, prompt: String): CloudAttachment =
-        CloudAttachment(kind = "image", name = "generated.png", mimeType = "image/png", dataUrl = "data:image/png;base64,AA==")
+    var lastGeneratedImageModel: String = ""
+    var lastGeneratedImageRatio: String = ""
+
+    override suspend fun generateImage(
+        serverUrl: String,
+        accessToken: String,
+        model: String,
+        prompt: String,
+        aspectRatio: String,
+    ): CloudAttachment {
+        lastGeneratedImageModel = model
+        lastGeneratedImageRatio = aspectRatio
+        return CloudAttachment(kind = "image", name = "generated.png", mimeType = "image/png", dataUrl = "data:image/png;base64,AA==")
+    }
 
     var lastSystemPrompt: String = ""
     var lastReasoningEffort: CloudReasoningEffort = CloudReasoningEffort.Auto
+    var lastAgentMode: CloudAgentMode? = null
     var lastTruncatedFromId: String? = null
     var simulateAgent404: Boolean = false
     var agentEventsToEmit: List<CloudAgentEvent> = emptyList()
@@ -175,6 +188,7 @@ internal class FakeCloudApi : CloudApi {
     ) {
         lastSystemPrompt = systemPrompt
         lastReasoningEffort = reasoningEffort
+        lastAgentMode = mode
         if (simulateAgent404) throw CloudApiException(404, 40400, "not found")
         if (agentEventsToEmit.isNotEmpty()) {
             agentEventsToEmit.forEach(onEvent)
@@ -433,5 +447,108 @@ class CloudChatStoreTest {
         runCurrent()
         advanceUntilIdle()
         assertEquals("Hello world", store.state.value.messages.last().content)
+    }
+
+    @Test
+    fun conversationalAgentGeneratesImageAndVideoWithoutModeSwitch() = runTest {
+        val api = FakeCloudApi().apply {
+            agentEventsToEmit =
+                listOf(
+                    CloudAgentEvent.ToolCall("img1", "generate_image", "Generating image"),
+                    CloudAgentEvent.Artifact(
+                        CloudAttachment(kind = "image", name = "generated.png", mimeType = "image/png", assetId = "a1", assetUrl = "https://api.example.com/a1", status = "succeeded"),
+                    ),
+                    CloudAgentEvent.ToolResult("img1", "generate_image", ok = true, summary = "Image generated", error = ""),
+                    CloudAgentEvent.Text("已为你生成动漫狗狗图片。"),
+                    CloudAgentEvent.Done("stop"),
+                )
+        }
+        val store = CloudChatStore(secrets = SettingsSecretStore(MapSettings()), settings = MapSettings(), api = api, scope = this)
+        store.login("alice", "Pass123456!")
+        runCurrent()
+        advanceUntilIdle()
+
+        assertEquals(CloudAgentMode.Agent, store.state.value.agentMode)
+        store.sendMessage("你能帮我生成一张动漫狗狗的图片吗")
+        runCurrent()
+        advanceUntilIdle()
+        val msg = store.state.value.messages.last()
+        assertEquals("image", msg.attachments.first().kind)
+        assertEquals("succeeded", msg.toolCalls.first().status)
+        assertEquals("已为你生成动漫狗狗图片。", msg.content)
+    }
+
+    @Test
+    fun fallback404ImageUsesImageModelAndAspectRatio() = runTest {
+        val api = FakeCloudApi().apply { simulateAgent404 = true }
+        val store = CloudChatStore(secrets = SettingsSecretStore(MapSettings()), settings = MapSettings(), api = api, scope = this)
+        store.login("alice", "Pass123456!")
+        runCurrent()
+        advanceUntilIdle()
+
+        store.setMediaOptions(store.state.value.mediaOptions.copy(imageModel = "", aspectRatio = "9:16"))
+        store.setAgentMode(CloudAgentMode.Image)
+        store.sendMessage("狗狗动漫")
+        runCurrent()
+        advanceUntilIdle()
+
+        assertEquals("flux-1", api.lastGeneratedImageModel)
+        assertEquals("9:16", api.lastGeneratedImageRatio)
+        assertEquals("image", store.state.value.messages.last().attachments.first().kind)
+    }
+
+    @Test
+    fun asyncImageProtocolParsesTaskReceiptFailureAndRewritesUrls() {
+        val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+        val queued = json.parseToJsonElement("""{"id":"img_1","object":"image","status":"queued","progress":0}""") as kotlinx.serialization.json.JsonObject
+        val pendingStep = CloudImageAsyncProtocol.parseResponse(queued, "https://api.moulimouli.com")
+        assertEquals(CloudImageResponseStep.Pending("img_1", "queued"), pendingStep)
+
+        val failed = json.parseToJsonElement("""{"id":"img_1","status":"failed","error":{"message":"quota exceeded"}}""") as kotlinx.serialization.json.JsonObject
+        val failedStep = CloudImageAsyncProtocol.parseResponse(failed, "https://api.moulimouli.com")
+        assertEquals(CloudImageResponseStep.Failed("quota exceeded"), failedStep)
+
+        val completed = json.parseToJsonElement("""{"id":"img_1","status":"completed","data":[{"index":0,"url":"/v1/images/img_1/content?index=0"}]}""") as kotlinx.serialization.json.JsonObject
+        val readyStep = CloudImageAsyncProtocol.parseResponse(completed, "https://api.moulimouli.com") as? CloudImageResponseStep.Ready
+        assertTrue(readyStep != null)
+        assertEquals("https://api.moulimouli.com/llm/v1/images/img_1/content?index=0", readyStep?.attachment?.dataUrl)
+
+        assertEquals("https://api.moulimouli.com/llm/v1/images/img_1/content?index=0", CloudImageAsyncProtocol.resolveMediaUrl("https://api.moulimouli.com", "/llm/v1/images/img_1/content?index=0"))
+        assertEquals("1024x1536", CloudImageAsyncProtocol.aspectRatioToSize("9:16"))
+    }
+
+    @Test
+    fun pureAgentRoutesImageAndVideoAutomatically() = runTest {
+        val api = FakeCloudApi().apply {
+            agentEventsToEmit =
+                listOf(
+                    CloudAgentEvent.ToolCall("vid1", "generate_video", "Generating video"),
+                    CloudAgentEvent.Artifact(
+                        CloudAttachment(kind = "video", name = "clip.mp4", mimeType = "video/mp4", assetId = "v1", assetUrl = "https://api.example.com/v1", status = "succeeded"),
+                    ),
+                    CloudAgentEvent.ToolResult("vid1", "generate_video", ok = true, summary = "Video generated", error = ""),
+                    CloudAgentEvent.Text("已生成视频。"),
+                    CloudAgentEvent.Done("stop"),
+                )
+        }
+        val store = CloudChatStore(secrets = SettingsSecretStore(MapSettings()), settings = MapSettings(), api = api, scope = this)
+        store.login("alice", "Pass123456!")
+        runCurrent()
+        advanceUntilIdle()
+
+        // Text model stays in pure Agent mode and can emit video artifacts directly.
+        store.selectModel("gpt-4o-mini")
+        store.sendMessage("帮我生成一段小狗奔跑的视频")
+        runCurrent()
+        advanceUntilIdle()
+        assertEquals(CloudAgentMode.Agent, api.lastAgentMode)
+        assertEquals("video", store.state.value.messages.last().attachments.first().kind)
+
+        // Dedicated video model auto-routes to Video mode without any button toggle.
+        store.selectModel("sora-2")
+        store.sendMessage("海浪拍打沙滩")
+        runCurrent()
+        advanceUntilIdle()
+        assertEquals(CloudAgentMode.Video, api.lastAgentMode)
     }
 }
