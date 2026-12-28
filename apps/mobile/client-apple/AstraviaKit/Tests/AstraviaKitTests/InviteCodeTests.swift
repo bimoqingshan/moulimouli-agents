@@ -81,7 +81,7 @@ struct InviteCodeTests {
 		let relays = InviteCode.relayBaseUrls(typed: nil)
 		#expect(relays == [InviteCode.defaultRelayBaseUrl] + InviteCode.legacyRelayBaseUrls)
 		#expect(InviteCode.relayBaseUrls(typed: "relay.mine.test") == ["wss://relay.mine.test"], "a typed relay is the only one asked")
-		let old = InviteCode.boxUrl(relayBaseUrl: InviteCode.legacyRelayBaseUrls[0], code: "K7Q29MXD")
+		let old = InviteCode.boxUrl(relayBaseUrl: InviteCode.legacyRelayBaseUrls.last!, code: "K7Q29MXD")
 
 		var asked: [String] = []
 		let onOld = InviteCodeLookup { url in asked.append(url); return url == old ? (200, body) : (404, Data()) }

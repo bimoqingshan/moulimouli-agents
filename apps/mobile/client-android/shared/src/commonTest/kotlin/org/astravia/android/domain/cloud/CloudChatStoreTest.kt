@@ -7,6 +7,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.astravia.android.domain.remote.pairing.SettingsSecretStore
 
@@ -94,22 +95,24 @@ class CloudChatStoreTest {
         val settings = MapSettings()
         val secrets = SettingsSecretStore(MapSettings())
         val api = FakeCloudApi()
-        val store = CloudChatStore(secrets = secrets, settings = settings, api = api, scope = backgroundScope)
+        val store = CloudChatStore(secrets = secrets, settings = settings, api = api, scope = this)
 
         store.login("alice", "Pass123456!")
+        runCurrent()
         advanceUntilIdle()
-        assertTrue(store.state.value.authenticated)
-        assertEquals("gpt-4o-mini", store.state.value.selectedModelId)
+        assertTrue(store.state.value.authenticated, "expected authenticated after login")
+        assertEquals("gpt-4o-mini", store.state.value.selectedModelId, "expected model selected after refreshWorkspace")
 
         store.sendMessage("Hi MouliMouli")
+        runCurrent()
         advanceUntilIdle()
-        assertEquals(2, store.state.value.messages.size)
-        assertEquals("Hello world", store.state.value.messages.last().content)
-        assertEquals("thinking...", store.state.value.messages.last().reasoning)
-        assertEquals(2, api.appendedMessages.size)
+        assertEquals(2, store.state.value.messages.size, "expected user and assistant messages")
+        assertEquals("Hello world", store.state.value.messages.last().content, "expected streamed assistant content")
+        assertEquals("thinking...", store.state.value.messages.last().reasoning, "expected streamed reasoning content")
+        assertEquals(2, api.appendedMessages.size, "expected both turn messages persisted")
 
         store.signOut()
-        assertFalse(store.state.value.authenticated)
+        assertFalse(store.state.value.authenticated, "expected unauthenticated after signOut")
     }
 
     @Test
@@ -119,12 +122,13 @@ class CloudChatStoreTest {
             set("moulimouli.cloud.refresh_token", "refresh-1")
         }
         val api = FakeCloudApi().apply { failFirstFetchMeWith401 = true }
-        val store = CloudChatStore(secrets = secrets, settings = MapSettings(), api = api, scope = backgroundScope)
+        val store = CloudChatStore(secrets = secrets, settings = MapSettings(), api = api, scope = this)
 
         store.start()
+        runCurrent()
         advanceUntilIdle()
-        assertEquals(1, api.refreshCalls)
-        assertTrue(store.state.value.authenticated)
-        assertEquals("access-refreshed", secrets.get("moulimouli.cloud.access_token"))
+        assertEquals(1, api.refreshCalls, "expected token refresh once on 401")
+        assertTrue(store.state.value.authenticated, "expected authenticated after token refresh")
+        assertEquals("access-refreshed", secrets.get("moulimouli.cloud.access_token"), "expected refreshed access token saved")
     }
 }

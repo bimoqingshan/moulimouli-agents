@@ -3,6 +3,7 @@ package org.astravia.android.app
 import com.russhwolf.settings.MapSettings
 import kotlinx.coroutines.test.runTest
 import org.astravia.android.data.remote.MemorySessionCache
+import org.astravia.android.domain.cloud.CloudChatStore
 import org.astravia.android.domain.remote.pairing.SettingsSecretStore
 import org.astravia.android.domain.work.DesktopMirror
 import org.astravia.android.domain.work.MirrorPlatform
@@ -26,7 +27,13 @@ class AppContainerTest {
                     ),
                     backgroundScope,
                 )
-            val container = AppContainer(preferences = AppPreferences(MapSettings()), scope = backgroundScope, mirror = mirror)
+            val cloud =
+                CloudChatStore(
+                    secrets = SettingsSecretStore(MapSettings()),
+                    settings = MapSettings(),
+                    scope = backgroundScope,
+                )
+            val container = AppContainer(preferences = AppPreferences(MapSettings()), scope = backgroundScope, mirror = mirror, cloud = cloud)
             assertFalse(container.visible.value)
 
             container.screenStarted()

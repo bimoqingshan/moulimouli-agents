@@ -2,6 +2,7 @@ import Foundation
 import Testing
 @testable import AstraviaKit
 
+@MainActor
 private final class FakeCloudAPI: CloudAPI {
 	var failFirstFetchMe = false
 	var refreshCount = 0
@@ -115,16 +116,25 @@ struct CloudChatTests {
 		#expect(CloudSseParser.parseOpenAiSseDataLine("data: {bad") == nil)
 	}
 
+	@MainActor
+	private func waitUntil(timeoutMs: Int = 1_000, _ condition: @MainActor () -> Bool) async {
+		var elapsed = 0
+		while !condition() && elapsed < timeoutMs {
+			try? await Task.sleep(for: .milliseconds(10))
+			elapsed += 10
+		}
+	}
+
 	@Test func loginStreamAndSignOut() async throws {
 		let api = FakeCloudAPI()
 		let model = CloudChatModel(settings: MemoryKeyValueStore(), secrets: MemoryKeyValueStore(), api: api)
 		_ = try await model.login(username: "alice", password: "secret")
-		try await Task.sleep(for: .milliseconds(50))
+		await waitUntil { model.selectedModelId == "gpt-4o-mini" }
 		#expect(model.authenticated)
 		#expect(model.selectedModelId == "gpt-4o-mini")
 
 		model.sendMessage("Hi")
-		try await Task.sleep(for: .milliseconds(80))
+		await waitUntil { !model.streaming && api.getAppendedCount() == 2 }
 		#expect(model.messages.count == 2)
 		#expect(model.messages.last?.content == "Hello iOS")
 		#expect(model.messages.last?.reasoning == "think")
@@ -142,7 +152,7 @@ struct CloudChatTests {
 		api.setFailFirstFetchMe(true)
 		let model = CloudChatModel(settings: MemoryKeyValueStore(), secrets: secrets, api: api)
 		model.start()
-		try? await Task.sleep(for: .milliseconds(80))
+		await waitUntil { model.authenticated && api.getRefreshCount() == 1 }
 		#expect(api.getRefreshCount() == 1)
 		#expect(model.authenticated)
 		#expect(secrets.get(CloudChatModel.accessTokenKey) == "arefreshed")

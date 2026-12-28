@@ -79,7 +79,7 @@ class InviteCodeTest {
             val envelope = InviteCode.seal("astravia://pair?v=2&p=room", "K7Q29MXD", "482913", nonce)
             val body = """{"envelope":{"v":1,"nonce":"${envelope.nonce}","ciphertext":"${envelope.ciphertext}"}}"""
             val relays = listOf(InviteCode.DEFAULT_RELAY_BASE_URL) + InviteCode.LEGACY_RELAY_BASE_URLS
-            val old = InviteCode.boxUrl(InviteCode.LEGACY_RELAY_BASE_URLS[0], "K7Q29MXD")
+            val old = InviteCode.boxUrl(InviteCode.LEGACY_RELAY_BASE_URLS.last(), "K7Q29MXD")
             val asked = mutableListOf<String>()
             val onOld = InviteCodeLookup { url -> asked += url; if (url == old) 200 to body else 404 to "" }
             assertEquals(InviteLookup.Found("astravia://pair?v=2&p=room"), onOld.lookup("K7Q29MXD", "482913", relays))
