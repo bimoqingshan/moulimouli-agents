@@ -207,9 +207,33 @@ class CloudChatStoreTest {
         val settings = MapSettings()
         val preferences = org.astravia.android.app.AppPreferences(settings)
         preferences.setAppMode(AppMode.Computer)
+        val mirrorSettings = MapSettings()
+        val mirrorSecrets = SettingsSecretStore(MapSettings())
+        val mirror = org.astravia.android.domain.work.DesktopMirror(
+            platform = org.astravia.android.domain.work.MirrorPlatform(
+                settings = mirrorSettings,
+                secrets = mirrorSecrets,
+                cache = org.astravia.android.data.remote.MemorySessionCache(),
+                createTransport = { _, _ -> error("should not connect") },
+                deviceName = "Android",
+                now = { 0L },
+                onTurnEnd = {},
+                legacyIdentitySecret = null,
+                logger = org.astravia.android.domain.remote.connection.PlatformRemoteLogger,
+            ),
+            scope = this,
+        )
+        val cloud = CloudChatStore(
+            secrets = SettingsSecretStore(MapSettings()),
+            settings = MapSettings(),
+            api = FakeCloudApi(),
+            scope = this,
+        )
         val container = org.astravia.android.app.AppContainer(
             preferences = preferences,
             scope = this,
+            mirror = mirror,
+            cloud = cloud,
         )
         assertEquals(
             AppMode.Cloud,

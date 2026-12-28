@@ -29,6 +29,8 @@ class CloudChatStore(
     private val scope: CoroutineScope,
     private val deviceName: String = "Android",
 ) {
+    private val json = Json { ignoreUnknownKeys = true }
+
     private val _state =
         MutableStateFlow(
             CloudState(
@@ -46,7 +48,6 @@ class CloudChatStore(
     private var streamJob: Job? = null
     private var started = false
     private val deviceId: String = loadOrCreateDeviceId()
-    private val json = Json { ignoreUnknownKeys = true }
     private var pendingOAuth: PendingOAuthSession? = loadPendingOAuth()
 
     private var accessToken: String?
