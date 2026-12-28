@@ -455,7 +455,6 @@
     <string name="cloud_agent_server_header">服务器地址</string>
     <string name="cloud_agent_server_reset">恢复默认</string>
     <string name="cloud_agent_saved">已保存</string>
-    <string name="save">保存</string>
     <string name="cloud_chat_search_hint">搜索对话…</string>
     <string name="cloud_chat_settings_title">对话设置</string>
     <string name="cloud_chat_title_label">对话标题</string>

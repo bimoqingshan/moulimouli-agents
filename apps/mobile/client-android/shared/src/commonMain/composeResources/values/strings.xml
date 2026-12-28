@@ -465,7 +465,6 @@
     <string name="cloud_agent_server_header">Server Endpoint</string>
     <string name="cloud_agent_server_reset">Reset to default</string>
     <string name="cloud_agent_saved">Saved</string>
-    <string name="save">Save</string>
     <string name="cloud_chat_search_hint">Search conversations…</string>
     <string name="cloud_chat_settings_title">Conversation Settings</string>
     <string name="cloud_chat_title_label">Title</string>
