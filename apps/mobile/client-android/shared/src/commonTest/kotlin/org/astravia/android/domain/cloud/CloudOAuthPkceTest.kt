@@ -12,10 +12,19 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import org.astravia.android.domain.remote.pairing.SecretStore
 import org.astravia.android.domain.remote.pairing.SettingsSecretStore
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class CloudOAuthPkceTest {
+    private class FailingSecretStore : SecretStore {
+        override fun get(key: String): String? = null
+
+        override fun set(key: String, value: String) = Unit
+
+        override fun remove(key: String) = Unit
+    }
+
     @Test
     fun authorizeUrlContainsPkceChallengeAndSingleStateInsideRedirect() {
         val (session, url) =
@@ -43,6 +52,35 @@ class CloudOAuthPkceTest {
     }
 
     @Test
+    fun createAuthorizeSessionNormalizesSchemeLessAndInvalidServerUrls() {
+        assertEquals("https://api.moulimouli.com", CloudOAuthPkce.normalizeServerUrl("api.moulimouli.com/"))
+        assertEquals(DEFAULT_CLOUD_SERVER_URL, CloudOAuthPkce.normalizeServerUrl("   "))
+        assertEquals(DEFAULT_CLOUD_SERVER_URL, CloudOAuthPkce.normalizeServerUrl("not a valid url ://"))
+
+        val (schemeLessSession, schemeLessUrl) =
+            CloudOAuthPkce.createAuthorizeSession(
+                serverUrl = "api.moulimouli.com/",
+                clientVersion = "1.0.0",
+                deviceId = "mob-1",
+                deviceName = "Pixel",
+                nowMs = 1_000L,
+            )
+        assertEquals("https://api.moulimouli.com", schemeLessSession.serverUrl)
+        assertEquals("https", Url(schemeLessUrl).protocol.name)
+
+        val (fallbackSession, fallbackUrl) =
+            CloudOAuthPkce.createAuthorizeSession(
+                serverUrl = "ftp://invalid host with spaces",
+                clientVersion = "1.0.0",
+                deviceId = "mob-1",
+                deviceName = "Pixel",
+                nowMs = 1_000L,
+            )
+        assertEquals(DEFAULT_CLOUD_SERVER_URL, fallbackSession.serverUrl)
+        assertTrue(fallbackUrl.startsWith("$DEFAULT_CLOUD_SERVER_URL/auth/deep-link?"))
+    }
+
+    @Test
     fun completeBrowserOAuthValidatesStateAndExchangesCode() = runTest {
         val settings = MapSettings()
         val secrets = SettingsSecretStore(MapSettings())
@@ -65,5 +103,27 @@ class CloudOAuthPkceTest {
         assertTrue(ok)
         assertTrue(store.state.value.authenticated)
         assertEquals("oauth-access", secrets.get("moulimouli.cloud.access_token"))
+    }
+
+    @Test
+    fun completeBrowserOAuthSucceedsWhenSecretStoreFailsAndIgnoresDuplicateCallback() = runTest {
+        val settings = MapSettings()
+        val api = FakeCloudApi()
+        val store = CloudChatStore(secrets = FailingSecretStore(), settings = settings, api = api, scope = this)
+
+        val authUrl = store.startBrowserOAuth("https://api.moulimouli.com")
+        val redirect = Url(assertNotNull(Url(authUrl).parameters["client_redirect"]))
+        val state = assertNotNull(redirect.parameters["state"])
+        val callback = "astravia://oauth/callback?code=c-dup&state=$state"
+
+        val first = store.completeBrowserOAuth(callback)
+        runCurrent()
+        advanceUntilIdle()
+        assertTrue(first)
+        assertTrue(store.state.value.authenticated)
+
+        val second = store.completeBrowserOAuth(callback)
+        assertTrue(second)
+        assertTrue(store.state.value.authenticated)
     }
 }

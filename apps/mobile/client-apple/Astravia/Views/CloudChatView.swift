@@ -281,7 +281,7 @@ struct CloudChatView: View {
 			Task {
 				if let data = try? await item.loadTransferable(type: Data.self),
 				   let uiImage = UIImage(data: data),
-				   let jpeg = uiImage.jpegData(compressionQuality: 0.72)
+				   let jpeg = downscaleImageForUpload(uiImage).jpegData(compressionQuality: 0.72)
 				{
 					let att = CloudAttachment(
 						kind: "image",
@@ -410,10 +410,10 @@ struct CloudChatView: View {
 		ScrollView {
 			VStack(spacing: 18) {
 				Spacer(minLength: 40)
-				MouliBrandAvatar(size: 112, showBackdrop: true)
+				MouliDynamicLogo(iconHeight: 54, wordmarkSize: 32)
 				Text(L10n.Cloud.greeting)
-					.font(.title2.weight(.semibold))
-					.foregroundStyle(Theme.ink)
+					.font(.title3.weight(.medium))
+					.foregroundStyle(Theme.ink.opacity(0.82))
 				Text(L10n.Cloud.subtitle)
 					.font(.subheadline)
 					.foregroundStyle(Theme.dim)
@@ -667,11 +667,38 @@ struct CloudChatView: View {
 	}
 }
 
+private enum DataURLImageCache {
+	static let shared: NSCache<NSString, UIImage> = {
+		let cache = NSCache<NSString, UIImage>()
+		cache.countLimit = 48
+		cache.totalCostLimit = 64 * 1024 * 1024
+		return cache
+	}()
+}
+
 private func decodeDataURLImage(_ dataUrl: String) -> UIImage? {
 	guard dataUrl.hasPrefix("data:image/"), let comma = dataUrl.firstIndex(of: ",") else { return nil }
+	let cacheKey = dataUrl as NSString
+	if let cached = DataURLImageCache.shared.object(forKey: cacheKey) {
+		return cached
+	}
 	let b64 = String(dataUrl[dataUrl.index(after: comma)...])
-	guard let data = Data(base64Encoded: b64) else { return nil }
-	return UIImage(data: data)
+	guard let data = Data(base64Encoded: b64), let image = UIImage(data: data) else { return nil }
+	let pixelCost = Int(image.size.width * image.scale * image.size.height * image.scale * 4)
+	DataURLImageCache.shared.setObject(image, forKey: cacheKey, cost: max(1, pixelCost))
+	return image
+}
+
+private func downscaleImageForUpload(_ image: UIImage, maxDimension: CGFloat = 1600) -> UIImage {
+	let longest = max(image.size.width, image.size.height)
+	guard longest > maxDimension, longest > 0 else { return image }
+	let scale = maxDimension / longest
+	let targetSize = CGSize(width: max(1, floor(image.size.width * scale)), height: max(1, floor(image.size.height * scale)))
+	let format = UIGraphicsImageRendererFormat.default()
+	format.scale = 1
+	return UIGraphicsImageRenderer(size: targetSize, format: format).image { _ in
+		image.draw(in: CGRect(origin: .zero, size: targetSize))
+	}
 }
 
 private struct CloudMessageRow: View {
@@ -693,7 +720,7 @@ private struct CloudMessageRow: View {
 			VStack(alignment: .trailing, spacing: 6) {
 				if !message.attachments.isEmpty {
 					HStack(spacing: 6) {
-						ForEach(message.attachments) { att in
+						ForEach(Array(message.attachments.enumerated()), id: \.offset) { _, att in
 							if let img = decodeDataURLImage(att.dataUrl) {
 								Image(uiImage: img)
 									.resizable()
@@ -801,7 +828,7 @@ private struct CloudMessageRow: View {
 				}
 
 				if !message.attachments.isEmpty {
-					ForEach(message.attachments) { att in
+					ForEach(Array(message.attachments.enumerated()), id: \.offset) { _, att in
 						if att.kind == "image" {
 							if let img = decodeDataURLImage(att.dataUrl) {
 								Image(uiImage: img)

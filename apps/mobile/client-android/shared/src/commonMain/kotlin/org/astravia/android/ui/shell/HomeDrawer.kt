@@ -87,6 +87,7 @@ fun HomeDrawer(
         }
 
         // Drawer layer beneath the shifted content card.
+        val clamped = progress.value.coerceIn(0f, 1f)
         if (enabled && (covered || open)) {
             Box(
                 Modifier
@@ -111,8 +112,8 @@ fun HomeDrawer(
                         },
                     )
                     .graphicsLayer {
-                        translationX = (progress.value - 1f) * drawerWidthPx * 0.22f
-                        alpha = 0.6f + 0.4f * progress.value
+                        translationX = (clamped - 1f) * drawerWidthPx * 0.22f
+                        alpha = (0.6f + 0.4f * clamped).coerceIn(0f, 1f)
                     },
             ) {
                 drawer()
@@ -120,18 +121,17 @@ fun HomeDrawer(
         }
 
         // Main content card shifts right and rounds its corners while the drawer is open.
-        val corner = (progress.value * 24f).dp
+        val corner = (clamped * 24f).dp
         val cardShape = RoundedCornerShape(corner)
         Box(
             Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    translationX = progress.value * drawerWidthPx
-                    clip = progress.value > 0.01f
+                    translationX = clamped * drawerWidthPx
+                    clip = clamped > 0.01f
                     shape = cardShape
-                    shadowElevation = progress.value * with(density) { 18.dp.toPx() }
+                    shadowElevation = clamped * with(density) { 18.dp.toPx() }
                 }
-                .then(if (progress.value > 0.01f) Modifier.shadow(elevation = 14.dp, shape = cardShape).clip(cardShape) else Modifier)
                 .then(if (open) Modifier.clearAndSetSemantics {} else Modifier)
                 .pointerInput(enabled, fullWidth) {
                     if (!enabled) return@pointerInput
@@ -152,7 +152,7 @@ fun HomeDrawer(
                 Box(
                     Modifier
                         .fillMaxSize()
-                        .graphicsLayer { alpha = progress.value }
+                        .graphicsLayer { alpha = clamped }
                         .background(Color.Black.copy(alpha = 0.04f))
                         .clickable(interactionSource = tapSource, indication = null) {
                             change(false)

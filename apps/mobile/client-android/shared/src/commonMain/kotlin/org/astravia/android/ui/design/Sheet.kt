@@ -53,7 +53,7 @@ fun AstraviaSheet(
     val state = rememberModalBottomSheetState(skipPartiallyExpanded = expanded)
     val scope = rememberCoroutineScope()
     val close: () -> Unit = {
-        scope.launch { state.hide() }.invokeOnCompletion { if (!state.isVisible) onDismiss() }
+        scope.launch { runCatching { state.hide() } }.invokeOnCompletion { if (!state.isVisible) onDismiss() }
     }
     ModalBottomSheet(
         onDismissRequest = onDismiss,

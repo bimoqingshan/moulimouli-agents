@@ -8,6 +8,7 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import androidx.sqlite.driver.AndroidSQLiteDriver
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -20,6 +21,7 @@ import org.astravia.android.core.nowEpochMs
 import org.astravia.android.data.remote.SqliteSessionCache
 import org.astravia.android.data.secure.KeystoreSecretStore
 import org.astravia.android.domain.cloud.CloudChatStore
+import org.astravia.android.domain.remote.connection.PlatformRemoteLogger
 import org.astravia.android.domain.work.DesktopMirror
 import org.astravia.android.domain.work.WidgetSummary
 import org.astravia.android.ui.remote.NativeRemoteDesktopSessions
@@ -41,7 +43,14 @@ object AndroidAppContainer {
     private fun create(context: Context): AppContainer {
         NativeRemoteDesktopSessions.configure(context)
         val preferences = AppPreferences()
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val errorHandler =
+            CoroutineExceptionHandler { _, error ->
+                PlatformRemoteLogger.warn(
+                    "unhandled coroutine error",
+                    mapOf("error" to (error.message ?: error::class.simpleName)),
+                )
+            }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + errorHandler)
         val cachePath = context.getDatabasePath(CACHE_FILE).also { it.parentFile?.mkdirs() }.path
         val secrets = KeystoreSecretStore(context)
         val deviceName = phoneName(context)
@@ -76,7 +85,7 @@ object AndroidAppContainer {
                     if (state.online) lastOnline = nowEpochMs()
                     WidgetSummary.of(state, lastOnline ?: state.desktop?.lastSeenAt?.takeIf { it > 0 })
                 }.distinctUntilChanged()
-                .collect { SessionsWidget.update(context, it) }
+                .collect { runCatching { SessionsWidget.update(context, it) } }
         }
         // The link service runs while the user wants news in the background and a desktop is
         // paired; it is started while the app is on screen, which Android requires.
@@ -89,8 +98,8 @@ object AndroidAppContainer {
                 }
             }.distinctUntilChanged().collect { run ->
                 when (run) {
-                    true -> LinkService.start(context)
-                    false -> LinkService.stop(context)
+                    true -> runCatching { LinkService.start(context) }
+                    false -> runCatching { LinkService.stop(context) }
                     null -> Unit
                 }
             }
@@ -112,7 +121,7 @@ private object TurnEndHaptics {
                 context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
             }
         if (vibrator?.hasVibrator() != true) return
-        vibrator.vibrate(VibrationEffect.createOneShot(40, VibrationEffect.DEFAULT_AMPLITUDE))
+        runCatching { vibrator.vibrate(VibrationEffect.createOneShot(40, VibrationEffect.DEFAULT_AMPLITUDE)) }
     }
 }
 

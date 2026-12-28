@@ -30,6 +30,24 @@ public enum CloudOAuthPKCE {
 	public static let redirectURI = "astravia://oauth/callback"
 	public static let sessionTTLMs: Double = 10 * 60 * 1000
 
+	public static func normalizeServerURL(_ serverUrl: String) -> String {
+		var trimmed = serverUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+		while trimmed.hasSuffix("/") { trimmed.removeLast() }
+		guard !trimmed.isEmpty else { return defaultCloudServerUrl }
+		let lower = trimmed.lowercased()
+		let candidate = (lower.hasPrefix("http://") || lower.hasPrefix("https://")) ? trimmed : "https://\(trimmed)"
+		guard let components = URLComponents(string: candidate),
+		      let scheme = components.scheme?.lowercased(),
+		      scheme == "http" || scheme == "https",
+		      let host = components.host,
+		      !host.isEmpty,
+		      components.url != nil
+		else {
+			return defaultCloudServerUrl
+		}
+		return candidate
+	}
+
 	public static func createAuthorizeSession(
 		serverUrl: String,
 		clientVersion: String,
@@ -38,15 +56,13 @@ public enum CloudOAuthPKCE {
 		nowMs: Double = WallClock.nowMs(),
 		platform: String = "ios"
 	) -> (session: PendingOAuthSession, authorizeURL: URL) {
-		let cleanServer = serverUrl.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+		let cleanServer = normalizeServerURL(serverUrl)
 		let verifier = randomBase64URL(byteCount: 32)
 		let state = randomBase64URL(byteCount: 24)
 		let challenge = sha256Base64URL(verifier)
 		let encodedState = state.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? state
 		let clientRedirect = "\(redirectURI)?state=\(encodedState)"
-
-		var components = URLComponents(string: "\(cleanServer)/auth/deep-link")!
-		components.queryItems = [
+		let queryItems = [
 			URLQueryItem(name: "client_redirect", value: clientRedirect),
 			URLQueryItem(name: "client", value: "mobile"),
 			URLQueryItem(name: "client_version", value: clientVersion),
@@ -56,13 +72,35 @@ public enum CloudOAuthPKCE {
 			URLQueryItem(name: "code_challenge", value: challenge),
 			URLQueryItem(name: "code_challenge_method", value: "S256"),
 		]
+
+		var resolvedServer = cleanServer
+		var components = URLComponents(string: "\(cleanServer)/auth/deep-link")
+		if components == nil {
+			resolvedServer = defaultCloudServerUrl
+			components = URLComponents(string: "\(defaultCloudServerUrl)/auth/deep-link")
+		}
+		var resolvedURL: URL?
+		if var comps = components {
+			comps.queryItems = queryItems
+			resolvedURL = comps.url
+		}
+		if resolvedURL == nil {
+			resolvedServer = defaultCloudServerUrl
+			var fallback = URLComponents()
+			fallback.scheme = "https"
+			fallback.host = "moulimouli.com"
+			fallback.path = "/auth/deep-link"
+			fallback.queryItems = queryItems
+			resolvedURL = fallback.url
+		}
+		let finalURL = resolvedURL ?? URL(string: "https://moulimouli.com/auth/deep-link")!
 		let session = PendingOAuthSession(
 			state: state,
 			codeVerifier: verifier,
-			serverUrl: cleanServer,
+			serverUrl: resolvedServer,
 			createdAtMs: nowMs
 		)
-		return (session, components.url!)
+		return (session, finalURL)
 	}
 
 	public static func sha256Base64URL(_ input: String) -> String {

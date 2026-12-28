@@ -119,22 +119,19 @@ struct CloudAuthView: View {
 		}
 		.background(Theme.page.ignoresSafeArea())
 		.onAppear { serverUrl = cloud.serverUrl }
+		.onDisappear { webAuth.cancel() }
 	}
 
 	private var heroContent: some View {
 		ScrollView {
 			VStack(spacing: 0) {
-				Spacer(minLength: 48)
-				MouliBrandAvatar(size: 184, showBackdrop: true)
-				HStack(spacing: 10) {
-					Text(L10n.MouliUI.authHeroGreeting)
-						.font(.system(size: 28, weight: .bold))
-						.foregroundStyle(Theme.ink)
-					Circle()
-						.fill(Theme.ink)
-						.frame(width: 18, height: 18)
-				}
-				.padding(.top, 30)
+				Spacer(minLength: 64)
+				MouliDynamicLogo(iconHeight: 60, wordmarkSize: 36)
+				Text(L10n.MouliUI.authHeroGreeting)
+					.font(.system(size: 18, weight: .medium))
+					.foregroundStyle(Theme.ink.opacity(0.78))
+					.multilineTextAlignment(.center)
+					.padding(.top, 18)
 
 				VStack(spacing: 14) {
 					Button {

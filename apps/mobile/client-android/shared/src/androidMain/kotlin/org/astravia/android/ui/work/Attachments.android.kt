@@ -1,7 +1,6 @@
 package org.astravia.android.ui.work
 
 import android.Manifest
-import android.content.ActivityNotFoundException
 import android.content.ContentResolver
 import android.content.Context
 import android.content.pm.PackageManager
@@ -75,14 +74,16 @@ actual fun rememberAttachmentLaunchers(onPick: (AttachmentPick) -> Unit): Attach
         }
 
     fun launchCamera() {
-        val file = AttachmentReader.newShotFile(context)
-        val uri = FileProvider.getUriForFile(context, AttachmentReader.authority(context), file)
-        shot = file.path
-        try {
+        var file: File? = null
+        runCatching {
+            val target = AttachmentReader.newShotFile(context)
+            file = target
+            val uri = FileProvider.getUriForFile(context, AttachmentReader.authority(context), target)
+            shot = target.path
             camera.launch(uri)
-        } catch (_: ActivityNotFoundException) {
+        }.onFailure {
             shot = null
-            file.delete()
+            file?.delete()
             deliver(AttachmentPick.CameraUnavailable)
         }
     }
@@ -95,15 +96,23 @@ actual fun rememberAttachmentLaunchers(onPick: (AttachmentPick) -> Unit): Attach
 
     return remember(photos, files, camera, permission) {
         AttachmentLaunchers(
-            photos = { photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+            photos = {
+                runCatching {
+                    photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                }
+            },
             camera = {
                 when {
                     !context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY) -> deliver(AttachmentPick.CameraUnavailable)
                     ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED -> launchCamera()
-                    else -> permission.launch(Manifest.permission.CAMERA)
+                    else -> runCatching { permission.launch(Manifest.permission.CAMERA) }.onFailure { deliver(AttachmentPick.CameraDenied) }
                 }
             },
-            files = { files.launch(arrayOf("*/*")) },
+            files = {
+                runCatching {
+                    files.launch(arrayOf("*/*"))
+                }
+            },
         )
     }
 }

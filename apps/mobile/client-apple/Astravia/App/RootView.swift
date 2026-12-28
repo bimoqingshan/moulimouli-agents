@@ -83,6 +83,16 @@ final class Router {
 		activeFeature = route
 	}
 
+	func openCloudAuth() {
+		dismissKeyboard()
+		if showSettings {
+			afterSettings = { [weak self] in self?.showCloudAuth = true }
+			showSettings = false
+		} else {
+			showCloudAuth = true
+		}
+	}
+
 	func openPairing() {
 		dismissKeyboard()
 		if showSettings {

@@ -25,6 +25,10 @@ actual fun rememberNotificationAccess(onResult: (Boolean) -> Unit): Notification
         }
     return NotificationAccess(granted) {
         // Before Android 13 posting needs no permission.
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !granted) launcher.launch(Manifest.permission.POST_NOTIFICATIONS) else result(true)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !granted) {
+            runCatching { launcher.launch(Manifest.permission.POST_NOTIFICATIONS) }.onFailure { result(false) }
+        } else {
+            result(true)
+        }
     }
 }

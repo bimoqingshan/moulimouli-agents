@@ -81,6 +81,7 @@ import org.astravia.android.resources.delete
 import org.astravia.android.ui.components.AstraviaConfirmDialog
 import org.astravia.android.ui.design.form.Picker
 import org.astravia.android.ui.design.form.Segment
+import org.astravia.android.ui.design.withUniqueKeys
 import org.astravia.android.ui.theme.astraviaExtra
 import org.astravia.android.ui.work.workColors
 
@@ -171,7 +172,8 @@ fun AutomationsScreen(
                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        items(state.automations, key = { it.id }) { task ->
+                        val keyedAutomations = state.automations.withUniqueKeys { it.id }
+                        items(keyedAutomations, key = { it.first }) { (_, task) ->
                             Surface(
                                 shape = RoundedCornerShape(20.dp),
                                 color = MaterialTheme.colorScheme.surface,

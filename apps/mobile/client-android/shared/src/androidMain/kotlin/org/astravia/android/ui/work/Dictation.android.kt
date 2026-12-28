@@ -83,23 +83,34 @@ private class AndroidDictation(private val context: Context) : Dictation {
             listening = false
             return DictationFailure.Unavailable
         }
-        val next = SpeechRecognizer.createSpeechRecognizer(context)
+        val next = runCatching { SpeechRecognizer.createSpeechRecognizer(context) }.getOrNull()
+        if (next == null) {
+            listening = false
+            return DictationFailure.Unavailable
+        }
         recognizer = next
         finalResult = CompletableDeferred()
-        next.setRecognitionListener(Listener())
-        next.startListening(
-            Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
-            },
-        )
+        val started =
+            runCatching {
+                next.setRecognitionListener(Listener())
+                next.startListening(
+                    Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                        putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                        putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+                    },
+                )
+            }
+        if (started.isFailure) {
+            release()
+            return DictationFailure.Unavailable
+        }
         return null
     }
 
     override suspend fun stop(): String {
         if (!listening) return transcript
-        recognizer?.stopListening()
+        runCatching { recognizer?.stopListening() }
         // The recognizer delivers its final result shortly after it stops hearing audio.
         finalResult?.let { withTimeoutOrNull(FINAL_WAIT_MS) { it.await() } }
         release()
@@ -112,9 +123,12 @@ private class AndroidDictation(private val context: Context) : Dictation {
     }
 
     private fun release() {
-        recognizer?.cancel()
-        recognizer?.destroy()
+        val current = recognizer
         recognizer = null
+        if (current != null) {
+            runCatching { current.cancel() }
+            runCatching { current.destroy() }
+        }
         finalResult = null
         permissionAnswer?.complete(false)
         listening = false

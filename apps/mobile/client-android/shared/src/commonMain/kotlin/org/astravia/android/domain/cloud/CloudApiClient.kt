@@ -1,6 +1,7 @@
 package org.astravia.android.domain.cloud
 
 import io.ktor.client.HttpClient
+import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.request.delete
 import io.ktor.client.request.get
 import io.ktor.client.request.header
@@ -204,7 +205,16 @@ interface CloudApi {
 
 class CloudApiClient : CloudApi {
     private val json = Json { ignoreUnknownKeys = true }
-    private val client by lazy { HttpClient(platformHttpClientEngine()) { expectSuccess = false } }
+    private val client by lazy {
+        HttpClient(platformHttpClientEngine()) {
+            expectSuccess = false
+            install(HttpTimeout) {
+                connectTimeoutMillis = 30_000L
+                socketTimeoutMillis = 240_000L
+                requestTimeoutMillis = 300_000L
+            }
+        }
+    }
 
     override suspend fun login(
         serverUrl: String,
@@ -1227,16 +1237,19 @@ class CloudApiClient : CloudApi {
                     error = obj.str("error"),
                 )
             }
+        val role = str("role")
+        val createdAt = long("created_at")
+        val msgId = str("id").ifBlank { "srv_${createdAt}_$role" }
         return CloudMessage(
-            id = str("id"),
+            id = msgId,
             conversationId = str("conversation_id"),
-            role = str("role"),
+            role = role,
             content = str("content"),
             reasoning = str("reasoning"),
             model = str("model"),
             attachments = attachments,
             toolCalls = toolCalls,
-            createdAt = long("created_at"),
+            createdAt = createdAt,
         )
     }
 
@@ -1248,7 +1261,7 @@ class CloudApiClient : CloudApi {
             inviteUri = strOrNull("invite_uri"),
         )
 
-    private fun normalize(url: String): String = url.trim().trimEnd('/')
+    private fun normalize(url: String): String = CloudOAuthPkce.normalizeServerUrl(url)
 
     private fun JsonObject.parseCurrency(): CloudCurrencyConfig {
         val obj = this["currency"] as? JsonObject ?: return CloudCurrencyConfig()

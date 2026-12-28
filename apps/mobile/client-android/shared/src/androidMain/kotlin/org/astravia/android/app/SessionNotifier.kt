@@ -73,13 +73,17 @@ object SessionNotifier {
         // News that came while the app still counted as on screen, in case it was already leaving.
         val held = mutableListOf<HeldAlert>()
         suspend fun announce(alert: SessionAlert) {
-            val state = container.mirror.state.value
-            val now = LocalTime.now()
-            val delivery =
-                NotificationRules.delivery(alert, state.session(alert.sessionId)?.projectCwd, container.preferences.notifications.value, now.hour * 60 + now.minute)
-            if (delivery == Delivery.Skip) return
-            val question = (alert as? SessionAlert.NeedsYou)?.let { state.transcript(it.sessionId).pendingQuestion }
-            post(context, alert, question, silent = delivery == Delivery.Silent)
+            runCatching {
+                val state = container.mirror.state.value
+                val now = LocalTime.now()
+                val delivery =
+                    NotificationRules.delivery(alert, state.session(alert.sessionId)?.projectCwd, container.preferences.notifications.value, now.hour * 60 + now.minute)
+                if (delivery == Delivery.Skip) return@runCatching
+                val question = (alert as? SessionAlert.NeedsYou)?.let { state.transcript(it.sessionId).pendingQuestion }
+                post(context, alert, question, silent = delivery == Delivery.Silent)
+            }.onFailure { error ->
+                PlatformRemoteLogger.warn("session notification announce failed", mapOf("error" to (error.message ?: error::class.simpleName)))
+            }
         }
         scope.launch {
             var last = container.mirror.state.value.sessions
@@ -156,7 +160,9 @@ object SessionNotifier {
     private suspend fun updateSummary(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
         val grouped =
-            manager.activeNotifications.filter { it.notification.group == GROUP_SESSIONS && it.id != SUMMARY_NOTIFICATION_ID }
+            runCatching {
+                manager.activeNotifications.filter { it.notification.group == GROUP_SESSIONS && it.id != SUMMARY_NOTIFICATION_ID }
+            }.getOrNull() ?: return
         if (grouped.size < 2) {
             NotificationManagerCompat.from(context).cancel(SUMMARY_NOTIFICATION_ID)
             return

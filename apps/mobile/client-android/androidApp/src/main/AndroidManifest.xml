@@ -34,7 +34,7 @@
         <activity
             android:exported="true"
             android:name=".MainActivity"
-            android:launchMode="singleTop"
+            android:launchMode="singleTask"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
@@ -58,7 +58,14 @@
                 <data
                     android:host="PAIR"
                     android:scheme="ASTRAVIA" />
-                <!-- Browser PKCE OAuth callback for MouliMouli Cloud quick sign-in. -->
+            </intent-filter>
+            <!-- Browser PKCE OAuth callback for MouliMouli Cloud quick sign-in. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+
                 <data
                     android:host="oauth"
                     android:pathPrefix="/callback"

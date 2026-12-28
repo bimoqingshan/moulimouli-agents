@@ -95,7 +95,7 @@ import org.astravia.android.resources.cloud_auth_title_2fa
 import org.astravia.android.resources.cloud_auth_title_login
 import org.astravia.android.resources.cloud_auth_title_register
 import org.astravia.android.resources.cloud_auth_username
-import org.astravia.android.ui.design.MouliBrandAvatar
+import org.astravia.android.ui.design.MouliDynamicLogo
 import org.astravia.android.ui.design.form.Picker
 import org.astravia.android.ui.design.form.Segment
 import org.astravia.android.ui.theme.astraviaExtra
@@ -148,7 +148,13 @@ fun CloudAuthSheet(
         }
         errorMessage = null
         val targetServer = serverUrl.trim().takeIf { showServer && it.isNotEmpty() }
-        val authorizeUrl = starter(targetServer)
+        val authorizeUrl =
+            runCatching { starter(targetServer) }
+                .onFailure { err ->
+                    pendingBrowserUrl = null
+                    errorMessage = err.message?.takeIf { it.isNotBlank() } ?: browserOpenFailedErr
+                }
+                .getOrNull() ?: return
         val launched = openBrowser(authorizeUrl)
         if (launched) {
             pendingBrowserUrl = authorizeUrl
@@ -309,28 +315,18 @@ fun CloudAuthSheet(
                         .padding(horizontal = 28.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Spacer(Modifier.weight(0.6f))
-                    MouliBrandAvatar(size = 188.dp, showBackdrop = true)
-                    Spacer(Modifier.height(32.dp))
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Text(
-                            text = stringResource(Res.string.auth_hero_greeting),
-                            fontSize = 28.sp,
-                            lineHeight = 34.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = primaryInk,
-                        )
-                        Box(
-                            Modifier
-                                .size(18.dp)
-                                .clip(CircleShape)
-                                .background(primaryInk),
-                        )
-                    }
-                    Spacer(Modifier.height(40.dp))
+                    Spacer(Modifier.height(64.dp))
+                    MouliDynamicLogo(iconHeight = 60.dp, wordmarkSize = 36.sp)
+                    Spacer(Modifier.height(18.dp))
+                    Text(
+                        text = stringResource(Res.string.auth_hero_greeting),
+                        fontSize = 18.sp,
+                        lineHeight = 26.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = primaryInk.copy(alpha = 0.78f),
+                        textAlign = TextAlign.Center,
+                    )
+                    Spacer(Modifier.height(44.dp))
 
                     // Primary black pill CTA
                     Button(
@@ -415,7 +411,7 @@ fun CloudAuthSheet(
                         )
                     }
 
-                    Spacer(Modifier.weight(1f))
+                    Spacer(Modifier.height(32.dp))
                 }
             } else {
                 // Credentials / Register / 2FA form

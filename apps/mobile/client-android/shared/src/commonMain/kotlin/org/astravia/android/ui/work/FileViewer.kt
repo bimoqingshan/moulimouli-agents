@@ -79,6 +79,7 @@ import org.astravia.android.resources.files_retry
 import org.astravia.android.resources.files_root
 import org.astravia.android.resources.files_title
 import org.astravia.android.ui.i18n.relativeTimeLabel
+import org.astravia.android.ui.design.withUniqueKeys
 import org.astravia.android.ui.theme.astraviaExtra
 
 /** What the file views need from the desktop, each throwing [FileViewException]. */
@@ -136,13 +137,14 @@ fun FilesPanel(source: FileSource, onOpenFile: (String) -> Unit, onDismiss: () -
                 }
             }
             val shown = entries
+            val err = error
             when {
-                error != null -> Failure(error!!) { reload += 1 }
+                err != null -> Failure(err) { reload += 1 }
                 shown == null -> Loading()
                 shown.isEmpty() -> Message(stringResource(Res.string.files_empty))
                 else ->
                     LazyColumn(Modifier.fillMaxWidth().heightIn(max = 480.dp)) {
-                        items(shown, key = { it.path }) { entry ->
+                        items(shown.withUniqueKeys { it.path }, key = { it.first }) { (_, entry) ->
                             Row(
                                 Modifier
                                     .fillMaxWidth()

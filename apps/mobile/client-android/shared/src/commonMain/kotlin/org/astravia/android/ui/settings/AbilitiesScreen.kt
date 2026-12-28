@@ -60,6 +60,7 @@ import org.astravia.android.resources.abilities_use_now
 import org.astravia.android.resources.back
 import org.astravia.android.ui.design.MouliBadgeColors
 import org.astravia.android.ui.design.SettingsIconBadge
+import org.astravia.android.ui.design.withUniqueKeys
 import org.astravia.android.ui.design.form.Picker
 import org.astravia.android.ui.design.form.Segment
 import org.astravia.android.ui.theme.astraviaExtra
@@ -175,7 +176,8 @@ fun AbilitiesScreen(
                     contentPadding = PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    items(filteredMarket, key = { "${it.type}:${it.slug}" }) { item ->
+                    val keyedMarket = filteredMarket.withUniqueKeys { "${it.type}:${it.slug}" }
+                    items(keyedMarket, key = { it.first }) { (_, item) ->
                         Surface(
                             shape = RoundedCornerShape(18.dp),
                             color = MaterialTheme.colorScheme.surface,
@@ -240,7 +242,8 @@ fun AbilitiesScreen(
                     contentPadding = PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    items(computerSkills, key = { it.id }) { skill ->
+                    val keyedSkills = computerSkills.withUniqueKeys { it.id }
+                    items(keyedSkills, key = { it.first }) { (_, skill) ->
                         Surface(
                             shape = RoundedCornerShape(18.dp),
                             color = MaterialTheme.colorScheme.surface,

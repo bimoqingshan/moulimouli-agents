@@ -444,4 +444,52 @@ struct CloudChatTests {
 		await waitUntil { !model.streaming && api.getAppendedCount() == 4 }
 		#expect(model.messages.last?.content == "Hello iOS")
 	}
+
+	@Test func oauthPkceNormalizesInvalidServerUrlWithoutCrashing() async throws {
+		#expect(CloudOAuthPKCE.normalizeServerURL("api.moulimouli.com/") == "https://api.moulimouli.com")
+		#expect(CloudOAuthPKCE.normalizeServerURL("   ") == defaultCloudServerUrl)
+		#expect(CloudOAuthPKCE.normalizeServerURL("not a valid url ://") == defaultCloudServerUrl)
+
+		let schemeLess = CloudOAuthPKCE.createAuthorizeSession(
+			serverUrl: "api.moulimouli.com/",
+			clientVersion: "1.0.0",
+			deviceId: "ios-1",
+			deviceName: "iPhone",
+			nowMs: 1_000
+		)
+		#expect(schemeLess.session.serverUrl == "https://api.moulimouli.com")
+		#expect(schemeLess.authorizeURL.scheme == "https")
+
+		let invalid = CloudOAuthPKCE.createAuthorizeSession(
+			serverUrl: "ftp://invalid host with spaces",
+			clientVersion: "1.0.0",
+			deviceId: "ios-1",
+			deviceName: "iPhone",
+			nowMs: 1_000
+		)
+		#expect(invalid.session.serverUrl == defaultCloudServerUrl)
+		#expect(invalid.authorizeURL.path == "/auth/deep-link")
+
+		let api = FakeCloudAPI()
+		let failingSecrets = FailingKeyValueStore()
+		let model = CloudChatModel(settings: MemoryKeyValueStore(), secrets: failingSecrets, api: api)
+		let authURL = model.startBrowserOAuth(serverUrl: "api.moulimouli.com/")
+		let redirectRaw = URLComponents(url: authURL, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "client_redirect" })?.value
+		let state = redirectRaw.flatMap { URLComponents(string: $0)?.queryItems?.first(where: { $0.name == "state" })?.value } ?? ""
+		let callback = try #require(URL(string: "astravia://oauth/callback?code=ios-dup&state=\(state)"))
+
+		let first = try await model.completeBrowserOAuth(callbackURL: callback)
+		#expect(first == true)
+		#expect(model.authenticated == true)
+
+		let second = try await model.completeBrowserOAuth(callbackURL: callback)
+		#expect(second == true)
+		#expect(model.authenticated == true)
+	}
+}
+
+private final class FailingKeyValueStore: KeyValueStore {
+	func get(_ key: String) -> String? { nil }
+	func set(_ key: String, _ value: String) {}
+	func remove(_ key: String) {}
 }

@@ -17,7 +17,7 @@ enum OrientationLock {
 		mask = next
 		for scene in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }) {
 			for window in scene.windows { window.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations() }
-			scene.requestGeometryUpdate(.iOS(interfaceOrientations: turn ?? next)) { _ in }
+			scene.requestGeometryUpdate(.iOS(interfaceOrientations: turn ?? next)) { @Sendable _ in }
 		}
 	}
 }

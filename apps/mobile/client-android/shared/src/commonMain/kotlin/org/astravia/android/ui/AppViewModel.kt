@@ -173,7 +173,11 @@ class AppViewModel(
 
     fun closeCloudAuth() = _state.update { it.copy(showCloudAuth = false) }
 
+    private var activeOAuthCallback: String? = null
+
     fun handleOAuthCallback(callbackUri: String, onFailed: (String?) -> Unit = {}) {
+        if (activeOAuthCallback == callbackUri) return
+        activeOAuthCallback = callbackUri
         viewModelScope.launch {
             try {
                 val ok = container.cloud.completeBrowserOAuth(callbackUri)
@@ -187,6 +191,8 @@ class AppViewModel(
                 throw error
             } catch (error: Throwable) {
                 onFailed(error.message)
+            } finally {
+                if (activeOAuthCallback == callbackUri) activeOAuthCallback = null
             }
         }
     }

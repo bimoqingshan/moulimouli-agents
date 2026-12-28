@@ -71,7 +71,7 @@ struct QRScannerView: UIViewRepresentable {
 			let coordinator = AVCaptureDevice.RotationCoordinator(device: device, previewLayer: previewLayer)
 			rotationCoordinator = coordinator
 			applyPreviewRotation(coordinator.videoRotationAngleForHorizonLevelPreview)
-			rotationObservation = coordinator.observe(\.videoRotationAngleForHorizonLevelPreview, options: [.new]) { [weak self] _, change in
+			rotationObservation = coordinator.observe(\.videoRotationAngleForHorizonLevelPreview, options: [.new]) { @Sendable [weak self] _, change in
 				guard let angle = change.newValue else { return }
 				Task { @MainActor [weak self] in
 					self?.applyPreviewRotation(angle)

@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.IBinder
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -21,7 +22,14 @@ import kotlinx.coroutines.launch
  * it holds a quiet ongoing notification naming the computer.
  */
 class LinkService : Service() {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val exceptionHandler =
+        CoroutineExceptionHandler { _, error ->
+            org.astravia.android.domain.remote.connection.PlatformRemoteLogger.warn(
+                "link service coroutine failed",
+                mapOf("error" to (error.message ?: error::class.simpleName)),
+            )
+        }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + exceptionHandler)
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -34,7 +42,9 @@ class LinkService : Service() {
         }
         val container = AndroidAppContainer.get(this)
         val name = container.mirror.state.value.desktop?.desktopName.orEmpty()
-        scope.launch { goForeground(SessionNotifier.linkNotification(this@LinkService, name)) }
+        scope.launch {
+            runCatching { goForeground(SessionNotifier.linkNotification(this@LinkService, name)) }
+        }
         return START_STICKY
     }
 
@@ -54,7 +64,7 @@ class LinkService : Service() {
         }
 
         fun stop(context: Context) {
-            context.stopService(Intent(context, LinkService::class.java))
+            runCatching { context.stopService(Intent(context, LinkService::class.java)) }
         }
     }
 }

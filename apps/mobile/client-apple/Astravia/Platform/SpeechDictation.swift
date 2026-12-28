@@ -133,6 +133,7 @@ private nonisolated final class SpeechEngine: @unchecked Sendable {
 	private let audio = AVAudioEngine()
 	private let request = SFSpeechAudioBufferRecognitionRequest()
 	private var task: SFSpeechRecognitionTask?
+	private var tapInstalled = false
 
 	static func authorize() async -> Bool {
 		let speech = await withCheckedContinuation { (continuation: CheckedContinuation<SFSpeechRecognizerAuthorizationStatus, Never>) in
@@ -155,11 +156,15 @@ private nonisolated final class SpeechEngine: @unchecked Sendable {
 		if recognizer.supportsOnDeviceRecognition { request.requiresOnDeviceRecognition = true }
 		let input = audio.inputNode
 		let format = input.outputFormat(forBus: 0)
+		guard format.sampleRate > 0, format.channelCount > 0 else {
+			throw SpeechUnavailable()
+		}
 		let request = request
 		input.installTap(onBus: 0, bufferSize: 1024, format: format) { @Sendable buffer, _ in
 			request.append(buffer)
 			onLevel(Self.loudness(buffer))
 		}
+		tapInstalled = true
 		task = recognizer.recognitionTask(with: request) { @Sendable result, error in
 			onResult(result?.bestTranscription.formattedString, error != nil || result?.isFinal == true)
 		}
@@ -170,12 +175,15 @@ private nonisolated final class SpeechEngine: @unchecked Sendable {
 	/// Stop feeding audio; the recognizer delivers its final result shortly after.
 	func finish() {
 		audio.stop()
-		audio.inputNode.removeTap(onBus: 0)
+		if tapInstalled {
+			audio.inputNode.removeTap(onBus: 0)
+			tapInstalled = false
+		}
 		request.endAudio()
 	}
 
 	func cancel() {
-		if audio.isRunning { finish() }
+		if audio.isRunning || tapInstalled { finish() }
 		task?.cancel()
 		task = nil
 		try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)

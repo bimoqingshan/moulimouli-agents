@@ -49,6 +49,10 @@ class CloudChatStore(
     private var started = false
     private val deviceId: String = loadOrCreateDeviceId()
     private var pendingOAuth: PendingOAuthSession? = loadPendingOAuth()
+    private var oauthCompleting = false
+    private var lastCompletedOAuthCode: String? = null
+    private var cachedAccessToken: String? = null
+    private var cachedRefreshToken: String? = null
     private var memoryProvider: (() -> String?)? = null
 
     fun setMemoryProvider(provider: () -> String?) {
@@ -56,14 +60,16 @@ class CloudChatStore(
     }
 
     private var accessToken: String?
-        get() = secrets.get(KEY_ACCESS_TOKEN)?.takeIf { it.isNotBlank() }
+        get() = cachedAccessToken?.takeIf { it.isNotBlank() } ?: secrets.get(KEY_ACCESS_TOKEN)?.takeIf { it.isNotBlank() }?.also { cachedAccessToken = it }
         set(value) {
+            cachedAccessToken = value?.takeIf { it.isNotBlank() }
             if (value.isNullOrBlank()) secrets.remove(KEY_ACCESS_TOKEN) else secrets.set(KEY_ACCESS_TOKEN, value)
         }
 
     private var refreshToken: String?
-        get() = secrets.get(KEY_REFRESH_TOKEN)?.takeIf { it.isNotBlank() }
+        get() = cachedRefreshToken?.takeIf { it.isNotBlank() } ?: secrets.get(KEY_REFRESH_TOKEN)?.takeIf { it.isNotBlank() }?.also { cachedRefreshToken = it }
         set(value) {
+            cachedRefreshToken = value?.takeIf { it.isNotBlank() }
             if (value.isNullOrBlank()) secrets.remove(KEY_REFRESH_TOKEN) else secrets.set(KEY_REFRESH_TOKEN, value)
         }
 
@@ -94,7 +100,7 @@ class CloudChatStore(
     }
 
     suspend fun login(username: String, password: String, serverUrl: String? = null): CloudAuthResult {
-        val targetUrl = serverUrl?.trim()?.trimEnd('/')?.takeIf { it.isNotBlank() } ?: _state.value.serverUrl
+        val targetUrl = CloudOAuthPkce.normalizeServerUrl(serverUrl?.takeIf { it.isNotBlank() } ?: _state.value.serverUrl)
         saveServerUrl(targetUrl)
         val result = api.login(targetUrl, username.trim(), password, deviceId, deviceName)
         if (result is CloudAuthResult.Authenticated) {
@@ -112,7 +118,7 @@ class CloudChatStore(
     }
 
     suspend fun register(username: String, password: String, nickname: String = "", serverUrl: String? = null): CloudAuthResult {
-        val targetUrl = serverUrl?.trim()?.trimEnd('/')?.takeIf { it.isNotBlank() } ?: _state.value.serverUrl
+        val targetUrl = CloudOAuthPkce.normalizeServerUrl(serverUrl?.takeIf { it.isNotBlank() } ?: _state.value.serverUrl)
         saveServerUrl(targetUrl)
         val result = api.register(targetUrl, username.trim(), password, nickname.trim(), deviceId, deviceName)
         if (result is CloudAuthResult.Authenticated) {
@@ -123,7 +129,7 @@ class CloudChatStore(
 
     /** Creates and persists a PKCE S256 session, returning the browser authorization URL. */
     fun startBrowserOAuth(serverUrl: String? = null): String {
-        val targetUrl = serverUrl?.trim()?.trimEnd('/')?.takeIf { it.isNotBlank() } ?: _state.value.serverUrl
+        val targetUrl = CloudOAuthPkce.normalizeServerUrl(serverUrl?.takeIf { it.isNotBlank() } ?: _state.value.serverUrl)
         saveServerUrl(targetUrl)
         val (session, authorizeUrl) =
             CloudOAuthPkce.createAuthorizeSession(
@@ -141,15 +147,25 @@ class CloudChatStore(
     /** Validates the OAuth callback state against the pending PKCE session and exchanges the code. */
     suspend fun completeBrowserOAuth(callbackUri: String): Boolean {
         val callback = CloudOAuthPkce.parseCallbackUri(callbackUri) ?: return false
-        val session = pendingOAuth ?: loadPendingOAuth()
-        clearPendingOAuth()
-        if (session == null) return false
-        if (nowEpochMs() - session.createdAtMs > CloudOAuthPkce.SESSION_TTL_MS) return false
+        if (callback.code == lastCompletedOAuthCode && _state.value.authenticated) return true
+        if (oauthCompleting) return false
+        val session = pendingOAuth ?: loadPendingOAuth() ?: return false
+        if (nowEpochMs() - session.createdAtMs > CloudOAuthPkce.SESSION_TTL_MS) {
+            clearPendingOAuth()
+            return false
+        }
         if (callback.state != session.state) return false
-        saveServerUrl(session.serverUrl)
-        val auth = api.exchangeOAuthCode(session.serverUrl, callback.code, session.codeVerifier)
-        applyAuth(auth)
-        return true
+        oauthCompleting = true
+        clearPendingOAuth()
+        try {
+            saveServerUrl(session.serverUrl)
+            val auth = api.exchangeOAuthCode(session.serverUrl, callback.code, session.codeVerifier)
+            applyAuth(auth)
+            lastCompletedOAuthCode = callback.code
+            return true
+        } finally {
+            oauthCompleting = false
+        }
     }
 
     /** Requests a single-use web-handoff URL that opens the portal signed in as the current user. */
@@ -949,6 +965,7 @@ class CloudChatStore(
     }
 
     private fun clearSession() {
+        lastCompletedOAuthCode = null
         accessToken = null
         refreshToken = null
         settings.remove(KEY_CACHED_CONVERSATIONS)
@@ -993,10 +1010,10 @@ class CloudChatStore(
     }
 
     private fun loadServerUrl(): String =
-        settings.getStringOrNull(KEY_SERVER_URL)?.trim()?.trimEnd('/')?.takeIf { it.isNotBlank() } ?: DEFAULT_CLOUD_SERVER_URL
+        CloudOAuthPkce.normalizeServerUrl(settings.getStringOrNull(KEY_SERVER_URL).orEmpty())
 
     private fun saveServerUrl(url: String) {
-        val clean = url.trim().trimEnd('/').ifBlank { DEFAULT_CLOUD_SERVER_URL }
+        val clean = CloudOAuthPkce.normalizeServerUrl(url)
         settings[KEY_SERVER_URL] = clean
         _state.update { it.copy(serverUrl = clean) }
     }
@@ -1016,7 +1033,9 @@ class CloudChatStore(
 
     private fun savePendingOAuth(session: PendingOAuthSession) {
         pendingOAuth = session
-        settings[KEY_PENDING_OAUTH] = json.encodeToString(PendingOAuthSession.serializer(), session)
+        runCatching {
+            settings[KEY_PENDING_OAUTH] = json.encodeToString(PendingOAuthSession.serializer(), session)
+        }
     }
 
     private fun loadPendingOAuth(): PendingOAuthSession? =

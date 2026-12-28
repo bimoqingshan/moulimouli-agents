@@ -37,13 +37,14 @@ struct UnpairedView: View {
 	var body: some View {
 		ScrollView {
 			VStack(spacing: 16) {
-				Spacer(minLength: 36)
-				Image(systemName: UIDevice.current.userInterfaceIdiom == .pad ? "laptopcomputer.and.ipad" : "laptopcomputer.and.iphone")
-					.font(.system(size: 46, weight: .light))
-					.foregroundStyle(Theme.dim)
-				Text(cloud.authenticated ? L10n.Home.unpairedTitle : L10n.Cloud.welcomeTitle)
-					.font(.title2.weight(.semibold))
-					.foregroundStyle(Theme.ink)
+				Spacer(minLength: 48)
+				MouliDynamicLogo(
+					iconHeight: cloud.authenticated ? 48 : 60,
+					wordmarkSize: cloud.authenticated ? 28 : 36
+				)
+				Text(cloud.authenticated ? L10n.Home.unpairedTitle : L10n.MouliUI.authHeroGreeting)
+					.font(cloud.authenticated ? .title2.weight(.semibold) : .system(size: 18, weight: .medium))
+					.foregroundStyle(cloud.authenticated ? Theme.ink : Theme.ink.opacity(0.78))
 				Text(
 					!cloud.authenticated
 						? L10n.Cloud.welcomeDescription

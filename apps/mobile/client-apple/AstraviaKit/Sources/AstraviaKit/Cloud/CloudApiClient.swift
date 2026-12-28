@@ -866,16 +866,20 @@ public final class URLSessionCloudAPI: CloudAPI, Sendable {
 				error: tc["error"]?.stringValue ?? ""
 			)
 		}
+		let role = obj["role"]?.stringValue ?? "assistant"
+		let createdAt = Int64(obj["created_at"]?.numberValue ?? 0)
+		let rawId = obj["id"]?.stringValue ?? ""
+		let resolvedId = rawId.isEmpty ? "srv-\(createdAt)-\(role)-\(UUID().uuidString.prefix(8))" : rawId
 		return CloudMessage(
-			id: obj["id"]?.stringValue ?? "",
+			id: resolvedId,
 			conversationId: obj["conversation_id"]?.stringValue ?? "",
-			role: obj["role"]?.stringValue ?? "assistant",
+			role: role,
 			content: obj["content"]?.stringValue ?? "",
 			reasoning: obj["reasoning"]?.stringValue ?? "",
 			model: obj["model"]?.stringValue ?? "",
 			attachments: attachments,
 			toolCalls: toolCalls,
-			createdAt: Int64(obj["created_at"]?.numberValue ?? 0)
+			createdAt: createdAt
 		)
 	}
 
@@ -895,8 +899,6 @@ public final class URLSessionCloudAPI: CloudAPI, Sendable {
 	}
 
 	private func normalize(_ url: String) -> String {
-		var trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
-		while trimmed.hasSuffix("/") { trimmed.removeLast() }
-		return trimmed.isEmpty ? defaultCloudServerUrl : trimmed
+		CloudOAuthPKCE.normalizeServerURL(url)
 	}
 }

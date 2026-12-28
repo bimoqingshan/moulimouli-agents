@@ -207,7 +207,7 @@ fun SessionScreen(
                 object : UriHandler {
                     override fun openUri(uri: String) {
                         when (val link = ReplyLink.classify(uri)) {
-                            ReplyLink.System -> systemLinks.openUri(uri)
+                            ReplyLink.System -> runCatching { systemLinks.openUri(uri) }
                             is ReplyLink.DesktopFile -> if (files != null) previewing = link.href
                         }
                     }

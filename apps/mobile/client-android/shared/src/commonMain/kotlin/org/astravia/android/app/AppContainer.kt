@@ -2,6 +2,7 @@ package org.astravia.android.app
 
 import com.russhwolf.settings.Settings
 import java.io.File
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -30,7 +31,17 @@ import org.astravia.android.domain.work.MirrorPlatform
  */
 class AppContainer(
     val preferences: AppPreferences = AppPreferences(),
-    val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
+    val scope: CoroutineScope =
+        CoroutineScope(
+            SupervisorJob() +
+                Dispatchers.Main.immediate +
+                CoroutineExceptionHandler { _, error ->
+                    PlatformRemoteLogger.warn(
+                        "unhandled coroutine error",
+                        mapOf("error" to (error.message ?: error::class.simpleName)),
+                    )
+                },
+        ),
     val mirror: DesktopMirror = DesktopMirror(defaultMirrorPlatform(preferences, scope), scope),
     val cloud: CloudChatStore =
         CloudChatStore(

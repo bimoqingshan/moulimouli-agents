@@ -35,6 +35,22 @@ object CloudOAuthPkce {
 
     private val base64Url = Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT)
 
+    fun normalizeServerUrl(serverUrl: String): String {
+        val trimmed = serverUrl.trim().trimEnd('/')
+        if (trimmed.isBlank()) return DEFAULT_CLOUD_SERVER_URL
+        val candidate =
+            if (trimmed.startsWith("http://", ignoreCase = true) || trimmed.startsWith("https://", ignoreCase = true)) {
+                trimmed
+            } else {
+                "https://$trimmed"
+            }
+        return runCatching {
+            val parsed = Url(candidate)
+            val scheme = parsed.protocol.name.lowercase()
+            if ((scheme == "http" || scheme == "https") && parsed.host.isNotBlank()) candidate else null
+        }.getOrNull() ?: DEFAULT_CLOUD_SERVER_URL
+    }
+
     fun createAuthorizeSession(
         serverUrl: String,
         clientVersion: String,
@@ -43,13 +59,13 @@ object CloudOAuthPkce {
         nowMs: Long,
         platform: String = "android",
     ): Pair<PendingOAuthSession, String> {
-        val cleanServer = serverUrl.trim().trimEnd('/')
+        val cleanServer = normalizeServerUrl(serverUrl)
         val verifier = randomUrlSafeToken(32)
         val state = randomUrlSafeToken(24)
         val challenge = sha256Base64Url(verifier)
         val clientRedirect = "$REDIRECT_URI?state=${state.encodeURLQueryComponent()}"
-        val url =
-            URLBuilder("$cleanServer/auth/deep-link").apply {
+        fun buildUrl(base: String): String =
+            URLBuilder("$base/auth/deep-link").apply {
                 parameters.append("client_redirect", clientRedirect)
                 parameters.append("client", "mobile")
                 parameters.append("client_version", clientVersion)
@@ -59,11 +75,21 @@ object CloudOAuthPkce {
                 parameters.append("code_challenge", challenge)
                 parameters.append("code_challenge_method", "S256")
             }.buildString()
+        val resolvedServer: String
+        val url: String
+        val built = runCatching { buildUrl(cleanServer) }.getOrNull()
+        if (built != null) {
+            resolvedServer = cleanServer
+            url = built
+        } else {
+            resolvedServer = DEFAULT_CLOUD_SERVER_URL
+            url = buildUrl(DEFAULT_CLOUD_SERVER_URL)
+        }
         val session =
             PendingOAuthSession(
                 state = state,
                 codeVerifier = verifier,
-                serverUrl = cleanServer,
+                serverUrl = resolvedServer,
                 createdAtMs = nowMs,
             )
         return session to url

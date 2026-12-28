@@ -243,8 +243,10 @@ private struct ToolMediaCard: View {
 
 	private var badgeText: String {
 		switch media.kind {
-		case .image: L10n.Chat.mediaImage
-		case .video: L10n.Chat.mediaVideo
+		case .image:
+			return L10n.Chat.mediaImage
+		case .video:
+			return L10n.Chat.mediaVideo
 		case .file:
 			let ext = FileNames.extensionOf(media.name)
 			return ext.isEmpty ? L10n.Chat.mediaDocument : ext.uppercased()

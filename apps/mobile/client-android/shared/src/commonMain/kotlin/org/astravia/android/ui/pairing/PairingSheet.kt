@@ -92,7 +92,7 @@ import org.astravia.android.resources.auth_hero_badge
 import org.astravia.android.resources.auth_hero_greeting
 import org.astravia.android.resources.auth_pair_computer_cta
 import org.astravia.android.resources.auth_quick_login_cta
-import org.astravia.android.ui.design.MouliBrandAvatar
+import org.astravia.android.ui.design.MouliDynamicLogo
 import org.astravia.android.resources.unlinked_description
 import org.astravia.android.resources.unlinked_this_computer
 import org.astravia.android.resources.unlinked_title_computer
@@ -416,27 +416,25 @@ fun UnpairedView(
                     modifier = Modifier.padding(bottom = 24.dp),
                 )
             }
-            MouliBrandAvatar(size = if (onSignIn != null) 172.dp else 112.dp, showBackdrop = true)
+            MouliDynamicLogo(
+                iconHeight = if (onSignIn != null) 60.dp else 48.dp,
+                wordmarkSize = if (onSignIn != null) 36.sp else 28.sp,
+            )
             if (onSignIn != null) {
-                Row(
-                    Modifier.padding(top = 28.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Text(
-                        stringResource(Res.string.auth_hero_greeting),
-                        fontSize = 27.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = primaryInk,
-                    )
-                    Box(Modifier.size(16.dp).clip(CircleShape).background(primaryInk))
-                }
+                Text(
+                    stringResource(Res.string.auth_hero_greeting),
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = primaryInk.copy(alpha = 0.78f),
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(top = 16.dp),
+                )
             } else {
                 Text(
                     stringResource(Res.string.work_unpaired_title),
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(top = 24.dp),
+                    modifier = Modifier.padding(top = 20.dp),
                 )
             }
             Text(
@@ -508,9 +506,7 @@ fun UnpairedView(
                     onClick = onSignIn,
                     shape = RoundedCornerShape(28.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = buttonBg, contentColor = buttonInk),
-                    modifier = Modifier.fillMaxWidth().height(54.dp).padding(top = 0.dp).let {
-                        Modifier.padding(top = 34.dp).fillMaxWidth().height(54.dp)
-                    }.testTag("welcome.signIn"),
+                    modifier = Modifier.padding(top = 34.dp).fillMaxWidth().height(54.dp).testTag("welcome.signIn"),
                 ) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Outlined.OpenInBrowser, contentDescription = null, modifier = Modifier.size(20.dp))

@@ -61,6 +61,7 @@ import org.astravia.android.resources.search_tab_projects
 import org.astravia.android.resources.search_title
 import org.astravia.android.ui.design.MouliBadgeColors
 import org.astravia.android.ui.design.SettingsIconBadge
+import org.astravia.android.ui.design.withUniqueKeys
 import org.astravia.android.ui.design.form.Picker
 import org.astravia.android.ui.design.form.Segment
 import org.astravia.android.ui.theme.astraviaExtra
@@ -196,7 +197,8 @@ fun GlobalSearchScreen(
                     contentPadding = PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    items(hits, key = { it.key }) { hit ->
+                    val keyedHits = hits.withUniqueKeys { it.key }
+                    items(keyedHits, key = { it.first }) { (_, hit) ->
                         Surface(
                             shape = RoundedCornerShape(18.dp),
                             color = MaterialTheme.colorScheme.surface,

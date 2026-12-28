@@ -1,5 +1,6 @@
 package org.astravia.android.ui.work
 
+import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ComponentName
@@ -25,32 +26,37 @@ actual fun rememberFileExport(): FileExport {
 
 private class AndroidFileExport(private val context: Context) : FileExport {
     override suspend fun share(name: String, mimeType: String, data: ByteArray) {
-        val (uri, type) = PreviewFiles.shared(context, name, mimeType, data)
-        val send =
-            Intent(Intent.ACTION_SEND)
-                .setType(type)
-                .putExtra(Intent.EXTRA_STREAM, uri)
-                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        send.clipData = ClipData.newRawUri(name, uri)
-        // Astravia takes shares to start a session; offering it here would only loop back.
-        val own =
-            context.packageManager.queryIntentActivities(send, 0)
-                .filter { it.activityInfo.packageName == context.packageName }
-                .map { ComponentName(it.activityInfo.packageName, it.activityInfo.name) }
-        val chooser = Intent.createChooser(send, null).putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, own.toTypedArray())
-        context.startActivity(chooser)
-    }
-
-    override suspend fun open(name: String, mimeType: String, data: ByteArray): Boolean {
-        val (uri, type) = PreviewFiles.shared(context, name, mimeType, data)
-        val view = Intent(Intent.ACTION_VIEW).setDataAndType(uri, type).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        return try {
-            context.startActivity(view)
-            true
-        } catch (_: ActivityNotFoundException) {
-            false
+        runCatching {
+            val (uri, type) = PreviewFiles.shared(context, name, mimeType, data)
+            val send =
+                Intent(Intent.ACTION_SEND)
+                    .setType(type)
+                    .putExtra(Intent.EXTRA_STREAM, uri)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            send.clipData = ClipData.newRawUri(name, uri)
+            // Astravia takes shares to start a session; offering it here would only loop back.
+            val own =
+                context.packageManager.queryIntentActivities(send, 0)
+                    .filter { it.activityInfo.packageName == context.packageName }
+                    .map { ComponentName(it.activityInfo.packageName, it.activityInfo.name) }
+            val chooser = Intent.createChooser(send, null).putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, own.toTypedArray())
+            if (context !is Activity) chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(chooser)
         }
     }
+
+    override suspend fun open(name: String, mimeType: String, data: ByteArray): Boolean =
+        runCatching {
+            val (uri, type) = PreviewFiles.shared(context, name, mimeType, data)
+            val view = Intent(Intent.ACTION_VIEW).setDataAndType(uri, type).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            if (context !is Activity) view.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            try {
+                context.startActivity(view)
+                true
+            } catch (_: ActivityNotFoundException) {
+                false
+            }
+        }.getOrDefault(false)
 }
 
 /**

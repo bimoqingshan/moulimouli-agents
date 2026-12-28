@@ -1,3 +1,4 @@
+import os
 import Photos
 import PhotosUI
 import SwiftUI
@@ -204,7 +205,13 @@ struct AttachmentSheet: View {
 		options.deliveryMode = .highQualityFormat
 		options.version = .current
 		return await withCheckedContinuation { continuation in
+			let resumed = OSAllocatedUnfairLock(initialState: false)
 			PHImageManager.default().requestImageDataAndOrientation(for: asset, options: options) { @Sendable data, _, _, _ in
+				guard resumed.withLock({ state in
+					if state { return false }
+					state = true
+					return true
+				}) else { return }
 				continuation.resume(returning: data)
 			}
 		}
@@ -305,7 +312,13 @@ private struct RecentPhoto: View {
 		options.deliveryMode = .highQualityFormat
 		options.resizeMode = .fast
 		return await withCheckedContinuation { continuation in
+			let resumed = OSAllocatedUnfairLock(initialState: false)
 			PHImageManager.default().requestImage(for: asset, targetSize: size, contentMode: .aspectFill, options: options) { @Sendable image, _ in
+				guard resumed.withLock({ state in
+					if state { return false }
+					state = true
+					return true
+				}) else { return }
 				continuation.resume(returning: image)
 			}
 		}

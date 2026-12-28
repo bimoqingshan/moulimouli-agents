@@ -9,7 +9,7 @@ public enum SessionLink {
 		components.scheme = PairingURI.scheme
 		components.host = host
 		components.queryItems = [URLQueryItem(name: "id", value: sessionId)]
-		return components.url!
+		return components.url ?? URL(string: "\(PairingURI.scheme)://\(host)")!
 	}
 
 	/// The session a link opens, or nil when it is not a session link.

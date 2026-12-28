@@ -9,6 +9,7 @@ import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+import org.astravia.android.domain.remote.connection.PlatformRemoteLogger
 import org.astravia.android.domain.remote.pairing.SecretStore
 
 /**
@@ -31,19 +32,44 @@ class KeystoreSecretStore(context: Context) : SecretStore {
     }
 
     override fun set(key: String, value: String) {
+        val first = runCatching { encryptAndStore(key, value) }
+        if (first.isSuccess) return
+        // Android Keystore keys can be permanently invalidated after OS upgrades or backup restores.
+        runCatching { deleteKey() }
+        runCatching { encryptAndStore(key, value) }
+            .onFailure { error ->
+                PlatformRemoteLogger.warn(
+                    "keystore secret write failed",
+                    mapOf("error" to (error.message ?: error::class.simpleName)),
+                )
+            }
+    }
+
+    override fun remove(key: String) {
+        runCatching { preferences.edit().remove(key).apply() }
+    }
+
+    private fun encryptAndStore(key: String, value: String) {
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, key())
         val sealed = cipher.iv + cipher.doFinal(value.toByteArray(Charsets.UTF_8))
         preferences.edit().putString(key, Base64.encodeToString(sealed, Base64.NO_WRAP)).apply()
     }
 
-    override fun remove(key: String) {
-        preferences.edit().remove(key).apply()
+    private fun deleteKey() {
+        val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+        if (keyStore.containsAlias(ALIAS)) {
+            keyStore.deleteEntry(ALIAS)
+        }
     }
 
     private fun key(): SecretKey {
         val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-        (keyStore.getKey(ALIAS, null) as? SecretKey)?.let { return it }
+        val existing =
+            runCatching { keyStore.getKey(ALIAS, null) as? SecretKey }
+                .onFailure { runCatching { keyStore.deleteEntry(ALIAS) } }
+                .getOrNull()
+        if (existing != null) return existing
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
         generator.init(
             KeyGenParameterSpec

@@ -4,37 +4,77 @@ import UIKit
 @MainActor
 final class WebAuthSession: NSObject, ASWebAuthenticationPresentationContextProviding {
 	private var session: ASWebAuthenticationSession?
+	private var finishCurrent: (@MainActor (Result<URL?, Error>) -> Void)?
+
+	func cancel() {
+		let active = session
+		session = nil
+		let finish = finishCurrent
+		finishCurrent = nil
+		active?.cancel()
+		finish?(.success(nil))
+	}
 
 	func start(url: URL, callbackScheme: String = "astravia") async throws -> URL? {
-		try await withCheckedThrowingContinuation { continuation in
-			let authSession = ASWebAuthenticationSession(url: url, callbackURLScheme: callbackScheme) { [weak self] callbackURL, error in
+		cancel()
+		return try await withCheckedThrowingContinuation { continuation in
+			var resumed = false
+			let finish: @MainActor (Result<URL?, Error>) -> Void = { [weak self] result in
+				guard !resumed else { return }
+				resumed = true
+				self?.session = nil
+				self?.finishCurrent = nil
+				continuation.resume(with: result)
+			}
+			self.finishCurrent = finish
+			let authSession = Self.makeSession(url: url, callbackScheme: callbackScheme) { @Sendable callbackURL, error in
 				Task { @MainActor in
-					self?.session = nil
 					if let error {
 						if let authError = error as? ASWebAuthenticationSessionError, authError.code == .canceledLogin {
-							continuation.resume(returning: nil)
+							finish(.success(nil))
 						} else {
-							continuation.resume(throwing: error)
+							finish(.failure(error))
 						}
 						return
 					}
-					continuation.resume(returning: callbackURL)
+					finish(.success(callbackURL))
 				}
 			}
 			authSession.presentationContextProvider = self
 			authSession.prefersEphemeralWebBrowserSession = false
 			self.session = authSession
-			if !authSession.start() {
-				self.session = nil
-				continuation.resume(returning: nil)
+			guard authSession.canStart, authSession.start() else {
+				finish(.success(nil))
+				return
 			}
 		}
 	}
 
+	private nonisolated static func makeSession(
+		url: URL,
+		callbackScheme: String,
+		completion: @escaping @Sendable (URL?, (any Error)?) -> Void
+	) -> sending ASWebAuthenticationSession {
+		ASWebAuthenticationSession(url: url, callbackURLScheme: callbackScheme) { callbackURL, error in
+			completion(callbackURL, error)
+		}
+	}
+
 	func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
-		UIApplication.shared.connectedScenes
-			.compactMap { $0 as? UIWindowScene }
-			.flatMap(\.windows)
-			.first(where: \.isKeyWindow) ?? UIWindow()
+		let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+		let activeScene = scenes.first { $0.activationState == .foregroundActive } ?? scenes.first
+		if let keyWindow = activeScene?.windows.first(where: \.isKeyWindow) {
+			return keyWindow
+		}
+		if let window = activeScene?.windows.first {
+			return window
+		}
+		if let anyWindow = scenes.flatMap(\.windows).first {
+			return anyWindow
+		}
+		if let activeScene {
+			return UIWindow(windowScene: activeScene)
+		}
+		return UIWindow()
 	}
 }

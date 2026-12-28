@@ -168,23 +168,32 @@ private fun LivePreview(onScanned: (String) -> Unit, onFailed: () -> Unit, modif
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val executor = remember(context) { ContextCompat.getMainExecutor(context) }
-    val scanner = rememberBarcodeScanner()
     val controller = remember(context) {
         LifecycleCameraController(context).apply { cameraSelector = CameraSelector.DEFAULT_BACK_CAMERA }
     }
     val currentOnScanned by rememberUpdatedState(onScanned)
     val currentOnFailed by rememberUpdatedState(onFailed)
 
-    DisposableEffect(controller, lifecycleOwner, scanner) {
+    DisposableEffect(controller, lifecycleOwner) {
         var disposed = false
         var delivered = false
+        val scanner =
+            runCatching {
+                BarcodeScanning.getClient(
+                    BarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build(),
+                )
+            }.getOrNull()
+        if (scanner == null) {
+            currentOnFailed()
+            return@DisposableEffect onDispose {}
+        }
         val analyzer =
             MlKitAnalyzer(
                 listOf(scanner),
                 ImageAnalysis.COORDINATE_SYSTEM_VIEW_REFERENCED,
                 executor,
             ) { result ->
-                val value = result?.getValue(scanner)?.firstOrNull()?.rawValue
+                val value = runCatching { result?.getValue(scanner)?.firstOrNull()?.rawValue }.getOrNull()
                 if (!disposed && !delivered && !value.isNullOrBlank()) {
                     delivered = true
                     currentOnScanned(value)
@@ -217,9 +226,9 @@ private fun LivePreview(onScanned: (String) -> Unit, onFailed: () -> Unit, modif
         }
         onDispose {
             disposed = true
-            controller.clearImageAnalysisAnalyzer()
-            controller.unbind()
-            scanner.close()
+            runCatching { controller.clearImageAnalysisAnalyzer() }
+            runCatching { controller.unbind() }
+            runCatching { scanner.close() }
         }
     }
 
@@ -279,14 +288,6 @@ private fun CameraMessage(text: String, modifier: Modifier = Modifier) {
     )
 }
 
-@Composable
-private fun rememberBarcodeScanner(): BarcodeScanner =
-    remember {
-        BarcodeScanning.getClient(
-            BarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build(),
-        )
-    }
-
 private fun Context.findActivity(): ComponentActivity? {
     var current: Context = this
     while (current is ContextWrapper) {
@@ -299,7 +300,9 @@ private fun Context.findActivity(): ComponentActivity? {
 }
 
 private fun openAppSettings(context: Context) {
-    val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
-    val activity = context.findActivity()
-    if (activity != null) activity.startActivity(intent) else context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    runCatching {
+        val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
+        val activity = context.findActivity()
+        if (activity != null) activity.startActivity(intent) else context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
 }

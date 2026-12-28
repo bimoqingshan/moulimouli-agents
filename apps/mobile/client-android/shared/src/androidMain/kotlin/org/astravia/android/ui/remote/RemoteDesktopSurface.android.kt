@@ -179,7 +179,7 @@ actual fun RemoteDesktopSurface(
             }.pointerInput(session) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
-                    if (!keyboardOpen) focusRequester.requestFocus()
+                    if (!keyboardOpen) runCatching { focusRequester.requestFocus() }
                     if (picture.isEmpty) return@awaitEachGesture
                     val moveThreshold = MOVE_THRESHOLD_DP * density.density
                     // Holding still half a second presses the button; moving then drags.
@@ -455,7 +455,7 @@ private fun RemoteKeyboard(open: Boolean, onClosed: () -> Unit, onType: (RemoteT
     val closed by rememberUpdatedState(onClosed)
     LaunchedEffect(open) {
         if (open) {
-            focus.requestFocus()
+            runCatching { focus.requestFocus() }
             keyboard?.show()
         } else {
             keyboard?.hide()

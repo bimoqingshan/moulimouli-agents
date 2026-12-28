@@ -64,7 +64,7 @@ struct SettingsView: View {
 					.accessibilityIdentifier("settings.account")
 				} else {
 					Button {
-						router.showCloudAuth = true
+						router.openCloudAuth()
 					} label: {
 						HStack(spacing: 14) {
 							UserAvatarCircle(name: "", size: 46)
@@ -95,7 +95,7 @@ struct SettingsView: View {
 							}
 						}
 					} else {
-						router.showCloudAuth = true
+						router.openCloudAuth()
 					}
 				} label: {
 					HStack(spacing: 14) {
@@ -125,7 +125,7 @@ struct SettingsView: View {
 					}
 				} else {
 					Button {
-						router.showCloudAuth = true
+						router.openCloudAuth()
 					} label: {
 						HStack(spacing: 14) {
 							SettingsIconBadge(systemName: "gauge.with.dots.needle.33percent", color: MouliBadgeColors.blue)

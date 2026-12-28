@@ -15,6 +15,7 @@ import java.util.Date
 import java.util.Locale
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -100,7 +101,14 @@ private const val FIELD_TRIALS = "WebRTC-ForcePlayoutDelay/min_ms:0,max_ms:0/"
  * restarts, say) it reopens in the background and the link stays up.
  */
 class NativeRemoteDesktopSession(private val context: Context, private val target: String) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val exceptionHandler =
+        CoroutineExceptionHandler { _, error ->
+            PlatformRemoteLogger.warn(
+                "remote desktop coroutine failed",
+                mapOf("error" to (error.message ?: error::class.simpleName)),
+            )
+        }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + exceptionHandler)
     private val json = Json { ignoreUnknownKeys = true }
     private val client = HttpClient { install(WebSockets) }
     private val eglBase = EglBase.create()

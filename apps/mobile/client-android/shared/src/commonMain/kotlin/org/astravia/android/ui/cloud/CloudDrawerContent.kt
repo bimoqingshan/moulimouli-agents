@@ -109,7 +109,9 @@ import org.astravia.android.resources.save
 import org.astravia.android.resources.search_title
 import org.astravia.android.ui.components.AstraviaConfirmDialog
 import org.astravia.android.ui.design.MouliBrandAvatar
+import org.astravia.android.ui.design.MouliMascotMark
 import org.astravia.android.ui.design.UserAvatarCircle
+import org.astravia.android.ui.design.withUniqueKeys
 import org.astravia.android.ui.theme.astraviaExtra
 import org.astravia.android.ui.work.workColors
 
@@ -211,15 +213,18 @@ fun CloudDrawerContent(
             .background(extra.canvasBackground)
             .statusBarsPadding(),
     ) {
-        // Minimal top header: Brand + online dot + search button
+        // Minimal top header: Mascot mark + Brand + online dot + search button
         Row(
-            Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 10.dp, bottom = 8.dp),
+            Modifier.fillMaxWidth().padding(start = 18.dp, end = 12.dp, top = 10.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            MouliMascotMark(size = 24.dp)
+            Spacer(Modifier.size(8.dp))
             Text(
                 text = stringResource(Res.string.app_name),
-                fontSize = 22.sp,
-                fontWeight = FontWeight.Bold,
+                fontSize = 21.sp,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = (-0.4).sp,
                 color = MaterialTheme.colorScheme.onBackground,
             )
             if (desktopOnline) {
@@ -433,7 +438,8 @@ fun CloudDrawerContent(
                     )
                 }
             } else {
-                items(recentItems, key = { it.key }) { item ->
+                val keyedRecent = recentItems.withUniqueKeys { it.key }
+                items(keyedRecent, key = { it.first }) { (_, item) ->
                     val isSelected =
                         when (item) {
                             is UnifiedRecentItem.Cloud -> currentMode == AppMode.Cloud && item.conv.id == state.activeConversationId

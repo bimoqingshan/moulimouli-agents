@@ -174,8 +174,9 @@ fun FilePreviewScreen(
             Box(Modifier.fillMaxSize()) {
                 val file = info
                 val data = content
+                val err = error
                 when {
-                    error != null -> Failure(error!!) { reload += 1 }
+                    err != null -> Failure(err) { reload += 1 }
                     file == null || data == null -> Loading()
                     else -> FileBody(file, data, onOpen = open, onShare = share)
                 }

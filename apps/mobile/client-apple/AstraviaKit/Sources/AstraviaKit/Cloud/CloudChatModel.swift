@@ -32,6 +32,10 @@ public final class CloudChatModel {
 	private var streamTask: Task<Void, Never>?
 	private var started = false
 	private var pendingOAuth: PendingOAuthSession?
+	private var oauthCompleting = false
+	private var lastCompletedOAuthCode: String?
+	private var cachedAccessToken: String?
+	private var cachedRefreshToken: String?
 
 	public private(set) var ready = false
 	public var mode: AppMode
@@ -91,7 +95,7 @@ public final class CloudChatModel {
 		self.secrets = secrets
 		self.api = api
 		self.deviceName = deviceName
-		self.serverUrl = settings.get(Self.serverUrlKey)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty ?? defaultCloudServerUrl
+		self.serverUrl = CloudOAuthPKCE.normalizeServerURL(settings.get(Self.serverUrlKey) ?? defaultCloudServerUrl)
 		self.selectedModelId = settings.get(Self.modelIdKey) ?? ""
 		self.mode = settings.get(Self.appModeKey).flatMap(AppMode.init(rawValue:)) ?? defaultMode
 		self.defaultSystemPrompt = settings.get(Self.defaultSystemPromptKey) ?? ""
@@ -196,8 +200,22 @@ public final class CloudChatModel {
 		Task { await restoreSession() }
 	}
 
+	private var accessTokenValue: String? {
+		if let cachedAccessToken, !cachedAccessToken.isEmpty { return cachedAccessToken }
+		let saved = secrets.get(Self.accessTokenKey)?.nilIfEmpty
+		if let saved { cachedAccessToken = saved }
+		return saved
+	}
+
+	private var refreshTokenValue: String? {
+		if let cachedRefreshToken, !cachedRefreshToken.isEmpty { return cachedRefreshToken }
+		let saved = secrets.get(Self.refreshTokenKey)?.nilIfEmpty
+		if let saved { cachedRefreshToken = saved }
+		return saved
+	}
+
 	private var hasTokens: Bool {
-		(secrets.get(Self.accessTokenKey)?.isEmpty == false) || (secrets.get(Self.refreshTokenKey)?.isEmpty == false)
+		(accessTokenValue?.isEmpty == false) || (refreshTokenValue?.isEmpty == false)
 	}
 
 	private func restoreSession() async {
@@ -213,7 +231,7 @@ public final class CloudChatModel {
 		} catch is CloudAPIError {
 			clearSession()
 		} catch {
-			authenticated = secrets.get(Self.accessTokenKey)?.isEmpty == false
+			authenticated = accessTokenValue?.isEmpty == false
 			ready = true
 		}
 	}
@@ -281,15 +299,23 @@ public final class CloudChatModel {
 
 	public func completeBrowserOAuth(callbackURL: URL) async throws -> Bool {
 		guard let params = CloudOAuthPKCE.parseCallbackURL(callbackURL) else { return false }
+		if params.code == lastCompletedOAuthCode && authenticated { return true }
+		guard !oauthCompleting else { return false }
 		let session: PendingOAuthSession? = pendingOAuth ?? settings.get(Self.pendingOAuthKey).flatMap { raw in
 			guard let data = raw.data(using: .utf8) else { return nil }
 			return try? JSONDecoder().decode(PendingOAuthSession.self, from: data)
 		}
+		guard let session else { return false }
+		guard WallClock.nowMs() - session.createdAtMs <= CloudOAuthPKCE.sessionTTLMs else {
+			pendingOAuth = nil
+			settings.remove(Self.pendingOAuthKey)
+			return false
+		}
+		guard params.state == session.state else { return false }
+		oauthCompleting = true
+		defer { oauthCompleting = false }
 		pendingOAuth = nil
 		settings.remove(Self.pendingOAuthKey)
-		guard let session else { return false }
-		guard WallClock.nowMs() - session.createdAtMs <= CloudOAuthPKCE.sessionTTLMs else { return false }
-		guard params.state == session.state else { return false }
 		saveServerUrl(session.serverUrl)
 		let tokens = try await api.exchangeOAuthCode(
 			serverUrl: session.serverUrl,
@@ -297,6 +323,7 @@ public final class CloudChatModel {
 			codeVerifier: session.codeVerifier
 		)
 		try await applyAuth(accessToken: tokens.accessToken, refreshToken: tokens.refreshToken)
+		lastCompletedOAuthCode = params.code
 		return true
 	}
 
@@ -387,8 +414,12 @@ public final class CloudChatModel {
 	}
 
 	private func applyAuth(accessToken: String, refreshToken: String) async throws {
+		cachedAccessToken = accessToken.nilIfEmpty
 		secrets.set(Self.accessTokenKey, accessToken)
-		if !refreshToken.isEmpty { secrets.set(Self.refreshTokenKey, refreshToken) }
+		if !refreshToken.isEmpty {
+			cachedRefreshToken = refreshToken
+			secrets.set(Self.refreshTokenKey, refreshToken)
+		}
 		user = try await withAuth { token in
 			try await self.api.fetchMe(serverUrl: self.serverUrl, accessToken: token)
 		}
@@ -935,8 +966,8 @@ public final class CloudChatModel {
 
 	public func signOut() {
 		stopStreaming()
-		let access = secrets.get(Self.accessTokenKey)
-		let refresh = secrets.get(Self.refreshTokenKey)
+		let access = accessTokenValue
+		let refresh = refreshTokenValue
 		let url = serverUrl
 		clearSession()
 		if let access, !access.isEmpty {
@@ -961,6 +992,9 @@ public final class CloudChatModel {
 	}
 
 	private func clearSession() {
+		cachedAccessToken = nil
+		cachedRefreshToken = nil
+		lastCompletedOAuthCode = nil
 		secrets.remove(Self.accessTokenKey)
 		secrets.remove(Self.refreshTokenKey)
 		settings.remove(Self.cachedConversationsKey)
@@ -980,7 +1014,7 @@ public final class CloudChatModel {
 
 	private func withAuth<T>(_ op: (String) async throws -> T) async throws -> T {
 		let token: String
-		if let saved = secrets.get(Self.accessTokenKey), !saved.isEmpty {
+		if let saved = accessTokenValue, !saved.isEmpty {
 			token = saved
 		} else if let refreshed = await refreshAccessToken() {
 			token = refreshed
@@ -999,17 +1033,17 @@ public final class CloudChatModel {
 	}
 
 	private func refreshAccessToken() async -> String? {
-		guard let refresh = secrets.get(Self.refreshTokenKey), !refresh.isEmpty else { return nil }
+		guard let refresh = refreshTokenValue, !refresh.isEmpty else { return nil }
 		guard let result = try? await api.refresh(serverUrl: serverUrl, refreshToken: refresh) else { return nil }
+		cachedAccessToken = result.accessToken.nilIfEmpty
+		cachedRefreshToken = result.refreshToken.nilIfEmpty
 		secrets.set(Self.accessTokenKey, result.accessToken)
 		secrets.set(Self.refreshTokenKey, result.refreshToken)
 		return result.accessToken
 	}
 
 	private func saveServerUrl(_ url: String) {
-		var clean = url.trimmingCharacters(in: .whitespacesAndNewlines)
-		while clean.hasSuffix("/") { clean.removeLast() }
-		let resolved = clean.isEmpty ? defaultCloudServerUrl : clean
+		let resolved = CloudOAuthPKCE.normalizeServerURL(url)
 		serverUrl = resolved
 		settings.set(Self.serverUrlKey, resolved)
 	}

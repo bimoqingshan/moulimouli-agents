@@ -69,10 +69,12 @@ struct CloudDrawerView: View {
 
 	var body: some View {
 		VStack(spacing: 0) {
-			// Minimal top header: Brand + online dot + search icon
+			// Minimal top header: Mascot mark + Brand + online dot + search icon
 			HStack(spacing: 8) {
+				MouliMascotMark(size: 24)
 				Text(L10n.appName)
-					.font(.system(size: 22, weight: .bold))
+					.font(.system(size: 21, weight: .heavy))
+					.tracking(-0.4)
 					.foregroundStyle(Theme.ink)
 				if model.paired && model.online {
 					Circle()

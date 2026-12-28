@@ -68,6 +68,9 @@ class SqliteSessionCache(driver: SQLiteDriver, path: String) : SessionCache {
     private val db: SQLiteConnection? =
         runCatching {
             driver.open(path).also { connection ->
+                runCatching { connection.execSQL("PRAGMA journal_mode = WAL") }
+                runCatching { connection.execSQL("PRAGMA synchronous = NORMAL") }
+                runCatching { connection.execSQL("PRAGMA busy_timeout = 3000") }
                 connection.execSQL(
                     """
                     CREATE TABLE IF NOT EXISTS sessions (
@@ -147,31 +150,35 @@ class SqliteSessionCache(driver: SQLiteDriver, path: String) : SessionCache {
 
     private fun transaction(block: () -> Unit) {
         val connection = db ?: return
-        connection.execSQL("BEGIN")
-        try {
+        val started = runCatching { connection.execSQL("BEGIN") }.isSuccess
+        if (!started) return
+        runCatching {
             block()
             connection.execSQL("COMMIT")
-        } catch (error: Throwable) {
+        }.onFailure {
             runCatching { connection.execSQL("ROLLBACK") }
-            throw error
         }
     }
 
     private fun run(sql: String, vararg bindings: Any) {
         val connection = db ?: return
-        connection.prepare(sql).use { statement ->
-            bind(statement, bindings)
-            statement.step()
+        runCatching {
+            connection.prepare(sql).use { statement ->
+                bind(statement, bindings)
+                statement.step()
+            }
         }
     }
 
     /** Returns the first column of every row as text. */
     private fun query(sql: String, vararg bindings: Any): List<String> {
         val connection = db ?: return emptyList()
-        return connection.prepare(sql).use { statement ->
-            bind(statement, bindings)
-            buildList { while (statement.step()) add(statement.getText(0)) }
-        }
+        return runCatching {
+            connection.prepare(sql).use { statement ->
+                bind(statement, bindings)
+                buildList { while (statement.step()) add(statement.getText(0)) }
+            }
+        }.getOrDefault(emptyList())
     }
 
     private fun bind(statement: SQLiteStatement, bindings: Array<out Any>) {

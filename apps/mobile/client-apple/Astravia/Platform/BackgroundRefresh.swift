@@ -21,7 +21,11 @@ final class BackgroundGrace {
 
 	func begin() {
 		guard task == .invalid else { return }
-		task = UIApplication.shared.beginBackgroundTask(withName: "astravia.sessions") { [weak self] in self?.end() }
+		task = UIApplication.shared.beginBackgroundTask(withName: "astravia.sessions") { @Sendable [weak self] in
+			Task { @MainActor [weak self] in
+				self?.end()
+			}
+		}
 	}
 
 	func end() {

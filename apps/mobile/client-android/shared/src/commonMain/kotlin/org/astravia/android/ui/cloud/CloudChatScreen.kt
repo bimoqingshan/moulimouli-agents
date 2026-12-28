@@ -210,7 +210,8 @@ import org.astravia.android.ui.work.AttachmentPick
 import org.astravia.android.ui.work.AttachmentSheet
 import org.astravia.android.resources.chat_read_aloud
 import org.astravia.android.resources.chat_read_stop
-import org.astravia.android.ui.design.MouliBrandAvatar
+import org.astravia.android.ui.design.MouliDynamicLogo
+import org.astravia.android.ui.design.withUniqueKeys
 import org.astravia.android.ui.theme.LocalChatFontScale
 import org.astravia.android.ui.work.rememberReadAloud
 import org.astravia.android.ui.work.HtmlPreview
@@ -394,13 +395,14 @@ fun CloudChatScreen(
                     )
                 }
                 else -> {
+                    val keyedMessages = state.messages.withUniqueKeys { it.id }
                     LazyColumn(
                         state = listState,
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
-                        items(state.messages, key = { it.id }) { msg ->
+                        items(keyedMessages, key = { it.first }) { (_, msg) ->
                             CloudMessageItem(
                                 message = msg,
                                 autoExpandThinking = state.autoExpandThinking,
@@ -978,12 +980,13 @@ private fun CloudWelcomeEmpty(onPickPrompt: (String) -> Unit) {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        MouliBrandAvatar(size = 112.dp, showBackdrop = true)
-        Spacer(Modifier.height(16.dp))
+        MouliDynamicLogo(iconHeight = 54.dp, wordmarkSize = 32.sp)
+        Spacer(Modifier.height(14.dp))
         Text(
             stringResource(Res.string.cloud_chat_greeting),
-            style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.SemiBold,
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.82f),
+            fontWeight = FontWeight.Medium,
         )
         Spacer(Modifier.height(8.dp))
         Text(
@@ -1570,7 +1573,8 @@ private fun CloudModelSheet(
                             modifier = Modifier.padding(start = 6.dp, top = 8.dp, bottom = 2.dp),
                         )
                     }
-                    items(groupItems, key = { it.modelId }) { model ->
+                    val keyedModels = groupItems.withUniqueKeys { it.modelId }
+                    items(keyedModels, key = { it.first }) { (_, model) ->
                         val selected = model.modelId == selectedModelId
                         Surface(
                             shape = RoundedCornerShape(14.dp),
