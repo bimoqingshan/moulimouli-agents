@@ -176,7 +176,7 @@ fun MemoryScreen(
                 stringResource(Res.string.memory_desktop_section),
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 6.dp, top = 6.dp),
+                modifier = Modifier.padding(start = 6.dp, end = 6.dp, top = 6.dp),
             )
             SettingsCard {
                 if (!workState.paired || !workState.online || !desktopSupported) {

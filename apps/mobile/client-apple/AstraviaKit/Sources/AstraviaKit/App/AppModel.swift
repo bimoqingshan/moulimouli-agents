@@ -1231,7 +1231,7 @@ public final class AppModel {
 			let result = try await manager.request(.automationList)
 			automations = RemoteAPI.readAutomationTasks(result)
 		} catch {
-			report(error)
+			reportError(error)
 		}
 	}
 
@@ -1243,7 +1243,7 @@ public final class AppModel {
 			}
 			return true
 		} catch {
-			report(error)
+			reportError(error)
 			return false
 		}
 	}
@@ -1254,7 +1254,7 @@ public final class AppModel {
 			await refreshAutomations()
 			return true
 		} catch {
-			report(error)
+			reportError(error)
 			return false
 		}
 	}
@@ -1267,7 +1267,7 @@ public final class AppModel {
 			}
 			return true
 		} catch {
-			report(error)
+			reportError(error)
 			return false
 		}
 	}
@@ -1278,7 +1278,7 @@ public final class AppModel {
 			automations.removeAll { $0.id == id }
 			return true
 		} catch {
-			report(error)
+			reportError(error)
 			return false
 		}
 	}
@@ -1295,7 +1295,7 @@ public final class AppModel {
 			let result = try await manager.request(.memoryRead, payload: payload)
 			memory = RemoteAPI.readMemorySnapshot(result)
 		} catch {
-			report(error)
+			reportError(error)
 		}
 	}
 
@@ -1310,7 +1310,7 @@ public final class AppModel {
 			await loadMemory(cwd: cwd)
 			return true
 		} catch {
-			report(error)
+			reportError(error)
 			return false
 		}
 	}

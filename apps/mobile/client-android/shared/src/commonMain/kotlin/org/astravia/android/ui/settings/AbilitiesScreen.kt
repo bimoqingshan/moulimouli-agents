@@ -97,7 +97,7 @@ fun AbilitiesScreen(
     val computerSkills =
         remember(workState.skillCatalogs, query) {
             val q = query.trim().lowercase()
-            val all = workState.skillCatalogs[""]?.skills.orEmpty()
+            val all = workState.skillCatalogs[""]?.options.orEmpty()
             if (q.isEmpty()) all else all.filter { it.displayName.lowercase().contains(q) || it.description.lowercase().contains(q) }
         }
 

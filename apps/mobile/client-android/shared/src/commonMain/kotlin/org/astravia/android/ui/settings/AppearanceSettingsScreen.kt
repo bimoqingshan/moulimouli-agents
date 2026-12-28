@@ -101,13 +101,13 @@ fun AppearanceSettingsScreen(
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                         Surface(
                             shape = RoundedCornerShape(18.dp, 18.dp, 4.dp, 18.dp),
-                            color = MaterialTheme.workColors.userBubble,
+                            color = MaterialTheme.workColors.pill,
                         ) {
                             Text(
                                 stringResource(Res.string.appearance_preview_user),
                                 fontSize = (15f * textScale.factor).sp,
                                 lineHeight = (22f * textScale.factor).sp,
-                                color = Color.White,
+                                color = MaterialTheme.workColors.pillInk,
                                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                             )
                         }
