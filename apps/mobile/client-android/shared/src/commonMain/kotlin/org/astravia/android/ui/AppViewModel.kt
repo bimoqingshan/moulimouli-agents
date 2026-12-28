@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.astravia.android.app.AppContainer
 import org.astravia.android.app.ThemeMode
+import org.astravia.android.domain.cloud.AppMode
 import org.astravia.android.domain.remote.normalizeRelayBaseUrl
 import org.astravia.android.domain.remote.pairing.InviteCodeLookup
 import org.astravia.android.domain.remote.pairing.InviteLookup
@@ -46,6 +47,8 @@ data class PairingError(val title: UiText, val message: UiText)
  * so it reopens where it was left. Pairing is a sheet over whatever is showing.
  */
 data class AppUiState(
+    val mode: AppMode = AppMode.Cloud,
+    val showCloudAuth: Boolean = false,
     val slot: Slot = Slot.NewSession(),
     val drawerOpen: Boolean = false,
     val homePath: List<HomePage> = emptyList(),
@@ -79,7 +82,12 @@ class AppViewModel(
     private val container: AppContainer,
     private val inviteCodes: InviteCodeLookup = InviteCodeLookup(),
 ) : ViewModel() {
-    private val _state = MutableStateFlow(AppUiState(themeMode = container.preferences.themeMode.value))
+    private val _state = MutableStateFlow(
+        AppUiState(
+            mode = container.preferences.appMode.value ?: if (container.mirror.state.value.paired) AppMode.Computer else AppMode.Cloud,
+            themeMode = container.preferences.themeMode.value,
+        ),
+    )
     val state: StateFlow<AppUiState> = _state.asStateFlow()
 
     init {
@@ -98,6 +106,28 @@ class AppViewModel(
             container.mirror.state.map { it.paired || it.unlinked != null }.distinctUntilChanged().collect { shown -> if (!shown) reset() }
         }
         container.mirror.start()
+        container.cloud.start()
+    }
+
+    fun setMode(mode: AppMode) {
+        container.preferences.setAppMode(mode)
+        _state.update { it.copy(mode = mode, drawerOpen = false) }
+    }
+
+    fun openCloudAuth() = _state.update { it.copy(showCloudAuth = true) }
+
+    fun closeCloudAuth() = _state.update { it.copy(showCloudAuth = false) }
+
+    fun connectOnlineDesktop(desktopId: String) {
+        viewModelScope.launch {
+            val inviteUri =
+                runCatching { container.cloud.pairWithOnlineDesktop(desktopId) }
+                    .getOrNull()
+            if (!inviteUri.isNullOrBlank()) {
+                setMode(AppMode.Computer)
+                connectDesktop(inviteUri)
+            }
+        }
     }
 
     fun setThemeMode(mode: ThemeMode) = container.preferences.setThemeMode(mode)
@@ -232,7 +262,8 @@ class AppViewModel(
                     }
                 if (paired) {
                     container.mirror.refreshLink()
-                    _state.update { it.copy(showPairing = false) }
+                    container.preferences.setAppMode(AppMode.Computer)
+                    _state.update { it.copy(showPairing = false, mode = AppMode.Computer) }
                 } else {
                     val failure = (container.mirror.state.value.pairing as? PairingPhase.Failed)?.reason
                     // A code that led nowhere already said why; an earlier failure must not replace it.

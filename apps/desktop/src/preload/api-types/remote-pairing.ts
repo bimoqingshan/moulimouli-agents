@@ -64,6 +64,7 @@ export interface RemotePairingApi {
 	cancelInvite(): Promise<RemotePairingState>;
 	setCloudEnabled(enabled: boolean): Promise<RemotePairingState>;
 	approve(id: string, allow: boolean): Promise<RemotePairingState>;
+	resolveAccountPairRequest(requestId: string, allow: boolean): Promise<{ ok: boolean; error?: string }>;
 	revokeDevice(id: string): Promise<RemotePairingState>;
 	renameDevice(id: string, name: string): Promise<RemotePairingState>;
 	setDesktopControl(id: string, enabled: boolean): Promise<RemotePairingState>;

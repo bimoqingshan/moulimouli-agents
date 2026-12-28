@@ -22,11 +22,13 @@ struct SettingsSheet: View {
 
 struct SettingsView: View {
 	@Environment(AppModel.self) private var model
+	@Environment(CloudChatModel.self) private var cloud
 	@Environment(Router.self) private var router
 	@State private var confirmUnpair = false
 
 	var body: some View {
 		List {
+			accountSection
 			computerSection
 
 			Section {
@@ -58,6 +60,25 @@ struct SettingsView: View {
 			Button(L10n.Settings.unpair, role: .destructive) { model.unpair() }
 		} message: {
 			Text(L10n.Settings.unpairConfirm)
+		}
+	}
+
+	@ViewBuilder
+	private var accountSection: some View {
+		Section(L10n.Cloud.accountSection) {
+			if cloud.authenticated, let user = cloud.user {
+				LabeledContent(user.displayName, value: cloud.subscription?.tierName ?? "")
+				Button(L10n.Cloud.authSignOut, role: .destructive) { cloud.signOut() }
+					.accessibilityIdentifier("settings.cloudSignOut")
+			} else {
+				Button {
+					router.showCloudAuth = true
+				} label: {
+					Label(L10n.Cloud.accountSignInCta, systemImage: "person.crop.circle")
+				}
+				.foregroundStyle(Theme.ink)
+				.accessibilityIdentifier("settings.cloudSignIn")
+			}
 		}
 	}
 

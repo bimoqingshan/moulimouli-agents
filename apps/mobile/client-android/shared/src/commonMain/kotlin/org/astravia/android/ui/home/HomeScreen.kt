@@ -36,6 +36,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.Cancel
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.DesktopWindows
 import androidx.compose.material.icons.outlined.EditNote
@@ -90,6 +91,7 @@ import org.astravia.android.resources.Res
 import org.astravia.android.resources.app_name
 import org.astravia.android.resources.cancel
 import org.astravia.android.resources.close
+import org.astravia.android.resources.cloud_chat_switch_cloud
 import org.astravia.android.resources.home_connect_computer
 import org.astravia.android.resources.home_no_results
 import org.astravia.android.resources.home_no_results_hint
@@ -480,6 +482,10 @@ fun connectComputerDetail(paired: Boolean, desktopName: String?): String? =
  * then the computer's screen once it can be reached.
  */
 @Composable
+fun cloudChatEntry(onClick: () -> Unit) =
+    HomeEntry(Icons.Outlined.ChatBubbleOutline, stringResource(Res.string.cloud_chat_switch_cloud), "home.cloudChat", onClick)
+
+@Composable
 fun homeEntries(
     projectName: String?,
     computerName: String?,
@@ -487,8 +493,10 @@ fun homeEntries(
     onOpenBoard: () -> Unit,
     onConnect: () -> Unit,
     onRemote: (() -> Unit)?,
+    onSwitchToCloud: (() -> Unit)? = null,
 ): List<HomeEntry> =
     listOfNotNull(
+        onSwitchToCloud?.let { cloudChatEntry(it) },
         newSessionEntry(projectName, onNewSession),
         taskBoardEntry(onOpenBoard),
         connectComputerEntry(computerName, onConnect),

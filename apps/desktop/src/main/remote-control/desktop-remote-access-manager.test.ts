@@ -475,15 +475,39 @@ describe("DesktopRemoteAccessManager", () => {
 		await manager.shutdown();
 	});
 
-	// 无中继时连接码立即可用：同一局域网下手机凭码和密码直接向本机 LAN 服务认证，不需要中继信封。
-	it("offers the connection code without the relay, for a phone on this LAN", async () => {
+	// 无中继时不生成依赖信箱的连接码与精简二维码，直接回退为包含局域网地址的完整配对 URI。
+	it("shows the full LAN pairing URI without a connection code when the relay is off", async () => {
 		const { manager, mailbox } = harness();
 		await manager.setCloudEnabled(false);
 		await manager.createInvite();
 		await new Promise((resolve) => setTimeout(resolve, 0));
-		expect(manager.getState().invite?.code?.status).toBe("ready");
-		expect(manager.getState().invite?.qrText).toBeTruthy();
+		const invite = manager.getState().invite;
+		expect(invite?.code).toBeUndefined();
+		expect(invite?.qrText).toBe(invite?.inviteUri);
+		const parsed = parsePairingUri(invite?.qrText ?? "");
+		expect(parsed.lanEndpoints).toEqual(["192.168.1.20:43117"]);
+		expect(parsed.relayBaseUrl).toBeUndefined();
 		expect(mailbox.published).toHaveLength(0);
+		await manager.shutdown();
+	});
+
+	it("handles a relay URL with a path prefix when publishing mailbox invites and building compact QRs", async () => {
+		const relayBaseUrl = "wss://api.moulimouli.com/remote-relay";
+		const { manager, mailbox } = harness();
+		await manager.setRelayBaseUrl(relayBaseUrl);
+		const created = await manager.createInvite();
+		await vi.waitFor(() => expect(manager.getState().invite?.code?.status).toBe("ready"));
+		const view = manager.getState().invite?.code;
+		const code = normalizeInviteCode(view?.code ?? "") ?? "";
+		expect(mailbox.published[0]?.boxUrl).toBe(
+			`https://api.moulimouli.com/remote-relay/v2/invite/${inviteBoxId(code)}`,
+		);
+		expect(parseInviteQr(manager.getState().invite?.qrText ?? "")).toEqual({
+			code,
+			password: view?.password,
+			relayBaseUrl,
+		});
+		expect(parsePairingUri(created.invite?.inviteUri ?? "").relayBaseUrl).toBe(relayBaseUrl);
 		await manager.shutdown();
 	});
 

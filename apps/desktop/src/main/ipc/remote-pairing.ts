@@ -7,6 +7,7 @@ const CHANNELS = {
 	CANCEL_INVITE: "astravia:remote-pairing:cancel-invite",
 	SET_CLOUD_ENABLED: "astravia:remote-pairing:set-cloud-enabled",
 	APPROVE: "astravia:remote-pairing:approve",
+	RESOLVE_ACCOUNT_PAIR: "astravia:remote-pairing:resolve-account-pair",
 	REVOKE_DEVICE: "astravia:remote-pairing:revoke-device",
 	RENAME_DEVICE: "astravia:remote-pairing:rename-device",
 	SET_DESKTOP_CONTROL: "astravia:remote-pairing:set-desktop-control",
@@ -21,13 +22,26 @@ function asString(value: unknown): string {
 	return typeof value === "string" ? value : "";
 }
 
-export function registerRemotePairingIpc(manager: DesktopRemoteAccessManager): () => void {
+export type ResolveAccountPairRequest = (
+	requestId: string,
+	approved: boolean,
+) => Promise<{ ok: boolean; error?: string }>;
+
+export function registerRemotePairingIpc(
+	manager: DesktopRemoteAccessManager,
+	resolveAccountPairRequest?: ResolveAccountPairRequest,
+): () => void {
 	ipcMain.handle(CHANNELS.GET_STATE, () => manager.getState());
 	ipcMain.handle(CHANNELS.CREATE_INVITE, () => manager.createInvite());
 	ipcMain.handle(CHANNELS.CANCEL_INVITE, () => manager.cancelInvite());
 	ipcMain.handle(CHANNELS.SET_CLOUD_ENABLED, (_event, enabled: unknown) => manager.setCloudEnabled(enabled === true));
 	ipcMain.handle(CHANNELS.APPROVE, (_event, id: unknown, allow: unknown) =>
 		manager.approvePairing(asString(id), allow === true),
+	);
+	ipcMain.handle(CHANNELS.RESOLVE_ACCOUNT_PAIR, (_event, requestId: unknown, allow: unknown) =>
+		resolveAccountPairRequest
+			? resolveAccountPairRequest(asString(requestId), allow === true)
+			: Promise.resolve({ ok: false, error: "unavailable" }),
 	);
 	ipcMain.handle(CHANNELS.REVOKE_DEVICE, (_event, id: unknown) => manager.revokeDevice(asString(id)));
 	ipcMain.handle(CHANNELS.RENAME_DEVICE, (_event, id: unknown, name: unknown) =>

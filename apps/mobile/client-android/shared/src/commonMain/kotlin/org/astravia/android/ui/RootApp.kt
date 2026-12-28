@@ -48,6 +48,8 @@ import kotlin.reflect.KClass
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 import org.astravia.android.app.AppContainer
+import org.astravia.android.domain.cloud.AppMode
+import org.astravia.android.domain.cloud.CloudState
 import org.astravia.android.domain.work.IncomingShare
 import org.astravia.android.domain.work.LaunchTarget
 import org.astravia.android.domain.work.MirrorState
@@ -58,6 +60,9 @@ import org.astravia.android.resources.new_session_title
 import org.astravia.android.resources.share_skipped
 import org.astravia.android.resources.share_title
 import org.astravia.android.ui.board.TaskBoardSheet
+import org.astravia.android.ui.cloud.CloudAuthSheet
+import org.astravia.android.ui.cloud.CloudChatScreen
+import org.astravia.android.ui.cloud.CloudDrawerContent
 import org.astravia.android.ui.components.AstraviaInfoDialog
 import org.astravia.android.ui.design.AstraviaMotion
 import org.astravia.android.ui.home.HomeScreen
@@ -127,6 +132,7 @@ fun RootApp(
     val state by vm.state.collectAsState()
     val work: WorkViewModel = viewModel(factory = remember(container) { WorkViewModelFactory(container) })
     val workState by work.state.collectAsState()
+    val cloudState by container.cloud.state.collectAsState()
     // The desktop's screen, where the pairing has a relay to reach it through.
     // Only while paired: after an unpairing the computer's screen is out of reach.
     val viewerUrl = remember(workState.desktop, workState.paired) { container.mirror.viewerUrl() }
@@ -212,27 +218,84 @@ fun RootApp(
 
     AstraviaTheme(themeMode = state.themeMode) {
         BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.astraviaExtra.pageBackground)) {
+            val isCloudMode = state.mode == AppMode.Cloud
+            val showCloudChat = isCloudMode && cloudState.authenticated
             // After an unpairing the sessions stay readable, so Home keeps its place.
-            val hasSessions = workState.paired || workState.unlinked != null
+            val hasSessions = if (showCloudChat) true else (workState.paired || workState.unlinked != null)
             val wide = maxWidth >= HomeBesideMinWidth && hasSessions
             LaunchedEffect(wide) { beside = wide }
             CompositionLocalProvider(LocalHomeBeside provides wide) {
                 if (wide) {
                     // Wide enough for both: Home keeps its place on the left, the slot fills the rest.
                     Row(Modifier.fillMaxSize()) {
-                        Box(Modifier.width(HomeBesideWidth).fillMaxHeight()) { HomeStack(state, workState, vm, work, viewerUrl) }
+                        Box(Modifier.width(HomeBesideWidth).fillMaxHeight()) {
+                            if (showCloudChat) {
+                                CloudDrawer(cloudState, state.mode, container, vm)
+                            } else {
+                                HomeStack(state, workState, cloudState, container, vm, work, viewerUrl)
+                            }
+                        }
                         VerticalDivider(color = MaterialTheme.astraviaExtra.border)
-                        Box(Modifier.weight(1f).fillMaxHeight()) { SlotContent(state.slot, workState, vm, work) }
+                        Box(Modifier.weight(1f).fillMaxHeight()) {
+                            if (showCloudChat) {
+                                CloudChatScreen(
+                                    state = cloudState,
+                                    onOpenHome = vm::openDrawer,
+                                    onNewChat = container.cloud::newConversation,
+                                    onSelectModel = container.cloud::selectModel,
+                                    onSend = container.cloud::sendMessage,
+                                    onStop = container.cloud::stopStreaming,
+                                    onSwitchToComputer = { vm.setMode(AppMode.Computer) },
+                                    onClearError = container.cloud::clearError,
+                                )
+                            } else {
+                                SlotContent(state.slot, workState, cloudState.authenticated, vm, work)
+                            }
+                        }
                     }
                 } else {
                     HomeDrawer(
                         open = state.drawerOpen,
                         enabled = hasSessions,
                         onOpenChange = { if (it) vm.openDrawer() else vm.closeDrawer() },
-                        closableByDrag = state.homePath.isEmpty(),
+                        closableByDrag = if (showCloudChat) true else state.homePath.isEmpty(),
                         backProgress = backProgress,
-                        content = { SlotContent(state.slot, workState, vm, work) },
-                        drawer = { HomeStack(state, workState, vm, work, viewerUrl) },
+                        content = {
+                            if (showCloudChat) {
+                                CloudChatScreen(
+                                    state = cloudState,
+                                    onOpenHome = vm::openDrawer,
+                                    onNewChat = container.cloud::newConversation,
+                                    onSelectModel = container.cloud::selectModel,
+                                    onSend = container.cloud::sendMessage,
+                                    onStop = container.cloud::stopStreaming,
+                                    onSwitchToComputer = { vm.setMode(AppMode.Computer) },
+                                    onClearError = container.cloud::clearError,
+                                )
+                            } else {
+                                SlotContent(state.slot, workState, cloudState.authenticated, vm, work)
+                            }
+                        },
+                        drawer = {
+                            if (showCloudChat) {
+                                CloudDrawer(cloudState, state.mode, container, vm)
+                            } else {
+                                HomeStack(state, workState, cloudState, container, vm, work, viewerUrl)
+                            }
+                        },
+                    )
+                }
+                if (state.showCloudAuth) {
+                    CloudAuthSheet(
+                        initialServerUrl = cloudState.serverUrl,
+                        onLogin = container.cloud::login,
+                        onRegister = container.cloud::register,
+                        onVerify2FA = container.cloud::login2FA,
+                        onAuthenticated = {
+                            vm.closeCloudAuth()
+                            vm.setMode(AppMode.Cloud)
+                        },
+                        onDismiss = vm::closeCloudAuth,
                     )
                 }
                 AnimatedVisibility(
@@ -280,7 +343,7 @@ fun RootApp(
 
 /** The root slot: one session, or New Session; until a desktop is paired, how to pair. */
 @Composable
-private fun SlotContent(slot: Slot, workState: MirrorState, vm: AppViewModel, work: WorkViewModel) {
+private fun SlotContent(slot: Slot, workState: MirrorState, cloudAuthenticated: Boolean, vm: AppViewModel, work: WorkViewModel) {
     val drafts by work.drafts.collectAsState()
     // A new slot starts fresh; the change happens at once, under the drawer as it slides away.
     key(slot) {
@@ -290,7 +353,7 @@ private fun SlotContent(slot: Slot, workState: MirrorState, vm: AppViewModel, wo
                     val unlinked = workState.unlinked
                     when {
                         unlinked != null -> UnlinkedView(workState.desktop?.desktopName.orEmpty(), unlinked, onPair = vm::openPairing, onOpenHome = vm::openDrawer)
-                        workState.ready -> UnpairedView(onPair = vm::openPairing)
+                        workState.ready -> UnpairedView(onPair = vm::openPairing, onSignIn = if (!cloudAuthenticated) vm::openCloudAuth else null)
                     }
                 } else {
                     val restored = remember { work.takeFailedStart() }
@@ -345,9 +408,51 @@ private fun SlotContent(slot: Slot, workState: MirrorState, vm: AppViewModel, wo
     }
 }
 
+@Composable
+private fun CloudDrawer(
+    cloudState: CloudState,
+    currentMode: AppMode,
+    container: AppContainer,
+    vm: AppViewModel,
+) {
+    CloudDrawerContent(
+        state = cloudState,
+        currentMode = currentMode,
+        onModeChange = vm::setMode,
+        onNewChat = {
+            container.cloud.newConversation()
+            vm.closeDrawer()
+        },
+        onSelectConversation = { id ->
+            container.cloud.selectConversation(id)
+            vm.closeDrawer()
+        },
+        onPinConversation = container.cloud::pinConversation,
+        onDeleteConversation = container.cloud::deleteConversation,
+        onConnectOnlineDesktop = vm::connectOnlineDesktop,
+        onOpenQrPairing = {
+            vm.closeDrawer()
+            vm.openPairing()
+        },
+        onSignOut = {
+            container.cloud.signOut()
+            vm.closeDrawer()
+        },
+        onClose = vm::closeDrawer,
+    )
+}
+
 /** Home and the pages pushed over it, sliding in from the right as a navigation stack does. */
 @Composable
-private fun HomeStack(state: AppUiState, workState: MirrorState, vm: AppViewModel, work: WorkViewModel, viewerUrl: String?) {
+private fun HomeStack(
+    state: AppUiState,
+    workState: MirrorState,
+    cloudState: CloudState,
+    container: AppContainer,
+    vm: AppViewModel,
+    work: WorkViewModel,
+    viewerUrl: String?,
+) {
     val chosenFilter by work.filter.collectAsState()
     // A workspace the desktop no longer has falls back to the main one.
     val filter = remember(chosenFilter, workState.spaces) { chosenFilter.withScope(workState.workspaces.normalize(chosenFilter.scope)) }
@@ -382,6 +487,9 @@ private fun HomeStack(state: AppUiState, workState: MirrorState, vm: AppViewMode
                             onOpenBoard = vm::openBoard,
                             onConnect = vm::openPairing,
                             onRemote = viewerUrl?.let { vm::openRemote },
+                            onSwitchToCloud = {
+                                if (cloudState.authenticated) vm.setMode(AppMode.Cloud) else vm.openCloudAuth()
+                            },
                         ),
                     onClose = vm::closeDrawer,
                     onOpenSession = vm::show,
@@ -416,6 +524,9 @@ private fun HomeStack(state: AppUiState, workState: MirrorState, vm: AppViewMode
                     onBackgroundLink = vm::setBackgroundLink,
                     onOpenRemote = viewerUrl?.let { vm::openRemote },
                     onOpenNotifications = { vm.push(HomePage.Notifications) },
+                    cloudUserName = if (cloudState.authenticated) cloudState.user?.displayName else null,
+                    onCloudSignIn = vm::openCloudAuth,
+                    onCloudSignOut = container.cloud::signOut,
                 )
             HomePage.Notifications ->
                 NotificationSettingsScreen(

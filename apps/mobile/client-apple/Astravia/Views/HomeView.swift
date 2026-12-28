@@ -7,6 +7,7 @@ import AstraviaKit
 /// field there. Only there once a desktop is paired.
 struct HomeView: View {
 	@Environment(AppModel.self) private var model
+	@Environment(CloudChatModel.self) private var cloud
 	@Environment(Router.self) private var router
 	@Environment(\.homeBeside) private var homeBeside
 	@State private var filter = SessionFilter()
@@ -118,6 +119,15 @@ struct HomeView: View {
 	/// Ways in, as plain icon-and-label rows. One list row, so they sit closer than list rows can.
 	private var entries: some View {
 		VStack(spacing: 0) {
+			EntryRow(symbol: "bubble.left.and.bubble.right", title: L10n.Cloud.switchCloud, identifier: "home.cloudChat") {
+				if cloud.authenticated {
+					cloud.setMode(.cloud)
+					router.closeDrawer()
+				} else {
+					router.closeDrawer()
+					router.showCloudAuth = true
+				}
+			}
 			EntryRow(
 				symbol: "square.and.pencil",
 				title: L10n.NewSession.title,

@@ -1,0 +1,252 @@
+import Foundation
+
+public let defaultCloudServerUrl = "https://api.moulimouli.com"
+
+public enum AppMode: String, Codable, Sendable, Equatable {
+	case cloud
+	case computer
+}
+
+public struct CloudUser: Equatable, Sendable {
+	public var id: Int
+	public var username: String
+	public var nickname: String
+	public var email: String
+	public var avatar: String
+	public var isActive: Bool
+	public var createdAt: String
+
+	public var displayName: String {
+		nickname.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? username : nickname
+	}
+
+	public init(
+		id: Int,
+		username: String,
+		nickname: String = "",
+		email: String = "",
+		avatar: String = "",
+		isActive: Bool = true,
+		createdAt: String = ""
+	) {
+		self.id = id
+		self.username = username
+		self.nickname = nickname
+		self.email = email
+		self.avatar = avatar
+		self.isActive = isActive
+		self.createdAt = createdAt
+	}
+}
+
+public struct CloudSubscriptionWindow: Equatable, Sendable {
+	public var kind: String
+	public var limit: Int64
+	public var consumed: Int64
+	public var resetAt: String
+
+	public var remaining: Int64 { max(0, limit - consumed) }
+
+	public init(kind: String = "month", limit: Int64 = 0, consumed: Int64 = 0, resetAt: String = "") {
+		self.kind = kind
+		self.limit = limit
+		self.consumed = consumed
+		self.resetAt = resetAt
+	}
+}
+
+public struct CloudSubscription: Equatable, Sendable {
+	public var active: Bool
+	public var goEnabled: Bool
+	public var tierId: String
+	public var tierName: String
+	public var badgeText: String
+	public var description: String
+	public var windows: [CloudSubscriptionWindow]
+	public var expiresAt: String?
+
+	public init(
+		active: Bool = false,
+		goEnabled: Bool = false,
+		tierId: String = "",
+		tierName: String = "",
+		badgeText: String = "",
+		description: String = "",
+		windows: [CloudSubscriptionWindow] = [],
+		expiresAt: String? = nil
+	) {
+		self.active = active
+		self.goEnabled = goEnabled
+		self.tierId = tierId
+		self.tierName = tierName
+		self.badgeText = badgeText
+		self.description = description
+		self.windows = windows
+		self.expiresAt = expiresAt
+	}
+}
+
+public struct CloudModelOption: Equatable, Sendable, Identifiable {
+	public var id: String
+	public var modelId: String
+	public var name: String
+	public var vendor: String
+	public var category: String
+	public var reasoning: Bool
+	public var contextWindow: Int
+
+	public var displayName: String {
+		name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? modelId : name
+	}
+
+	public init(
+		id: String,
+		modelId: String,
+		name: String,
+		vendor: String = "",
+		category: String = "text",
+		reasoning: Bool = false,
+		contextWindow: Int = 0
+	) {
+		self.id = id
+		self.modelId = modelId
+		self.name = name
+		self.vendor = vendor
+		self.category = category
+		self.reasoning = reasoning
+		self.contextWindow = contextWindow
+	}
+}
+
+public struct CloudConversationSummary: Equatable, Sendable, Identifiable {
+	public var id: String
+	public var title: String
+	public var model: String
+	public var systemPrompt: String
+	public var pinned: Bool
+	public var messageCount: Int
+	public var lastMessagePreview: String
+	public var createdAt: Int64
+	public var updatedAt: Int64
+
+	public init(
+		id: String,
+		title: String = "",
+		model: String = "",
+		systemPrompt: String = "",
+		pinned: Bool = false,
+		messageCount: Int = 0,
+		lastMessagePreview: String = "",
+		createdAt: Int64 = 0,
+		updatedAt: Int64 = 0
+	) {
+		self.id = id
+		self.title = title
+		self.model = model
+		self.systemPrompt = systemPrompt
+		self.pinned = pinned
+		self.messageCount = messageCount
+		self.lastMessagePreview = lastMessagePreview
+		self.createdAt = createdAt
+		self.updatedAt = updatedAt
+	}
+}
+
+public struct CloudMessage: Equatable, Sendable, Identifiable {
+	public var id: String
+	public var conversationId: String
+	public var role: String
+	public var content: String
+	public var reasoning: String
+	public var model: String
+	public var createdAt: Int64
+	public var streaming: Bool
+	public var error: String?
+
+	public init(
+		id: String,
+		conversationId: String = "",
+		role: String,
+		content: String,
+		reasoning: String = "",
+		model: String = "",
+		createdAt: Int64 = 0,
+		streaming: Bool = false,
+		error: String? = nil
+	) {
+		self.id = id
+		self.conversationId = conversationId
+		self.role = role
+		self.content = content
+		self.reasoning = reasoning
+		self.model = model
+		self.createdAt = createdAt
+		self.streaming = streaming
+		self.error = error
+	}
+}
+
+public struct CloudOnlineDesktop: Equatable, Sendable, Identifiable {
+	public var id: String { deviceId }
+	public var deviceId: String
+	public var deviceName: String
+	public var osLabel: String
+	public var desktopIdentityKey: String
+	public var lanEndpoints: [String]
+	public var relayBaseUrl: String
+	public var runningSessions: Int
+	public var lastSeenAt: Int64
+
+	public init(
+		deviceId: String,
+		deviceName: String,
+		osLabel: String = "",
+		desktopIdentityKey: String = "",
+		lanEndpoints: [String] = [],
+		relayBaseUrl: String = "",
+		runningSessions: Int = 0,
+		lastSeenAt: Int64 = 0
+	) {
+		self.deviceId = deviceId
+		self.deviceName = deviceName
+		self.osLabel = osLabel
+		self.desktopIdentityKey = desktopIdentityKey
+		self.lanEndpoints = lanEndpoints
+		self.relayBaseUrl = relayBaseUrl
+		self.runningSessions = runningSessions
+		self.lastSeenAt = lastSeenAt
+	}
+}
+
+public struct CloudPairRequestState: Equatable, Sendable {
+	public var requestId: String
+	public var targetDeviceId: String
+	public var status: String
+	public var inviteUri: String?
+
+	public init(requestId: String, targetDeviceId: String, status: String, inviteUri: String? = nil) {
+		self.requestId = requestId
+		self.targetDeviceId = targetDeviceId
+		self.status = status
+		self.inviteUri = inviteUri
+	}
+}
+
+public enum CloudAuthResult: Equatable, Sendable {
+	case authenticated(accessToken: String, refreshToken: String)
+	case twoFactorRequired(challenge: String)
+}
+
+public struct CloudAPIError: Error, Equatable, Sendable, LocalizedError {
+	public var statusCode: Int
+	public var code: Int
+	public var message: String
+
+	public var errorDescription: String? { message }
+
+	public init(statusCode: Int, code: Int, message: String) {
+		self.statusCode = statusCode
+		self.code = code
+		self.message = message
+	}
+}

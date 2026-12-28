@@ -8,6 +8,7 @@ struct AstraviaApp: App {
 	@UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 	@State private var notifier: SessionNotifier
 	@State private var model: AppModel
+	@State private var cloud: CloudChatModel
 	@State private var grace = BackgroundGrace()
 	@State private var network: NetworkWatcher
 	@Environment(\.scenePhase) private var scenePhase
@@ -23,7 +24,14 @@ struct AstraviaApp: App {
 		UITextView.appearance().tintColor = Theme.selectionUI
 		_notifier = State(initialValue: notifier)
 		let model = AstraviaApp.makeModel(ephemeral: ephemeral, signals: ephemeral ? nil : notifier)
+		let cloud = CloudChatModel(
+			settings: ephemeral ? MemoryKeyValueStore() : UserDefaultsStore(),
+			secrets: ephemeral ? MemoryKeyValueStore() : KeychainStore(),
+			deviceName: String(UIDevice.current.name.prefix(64)),
+			defaultMode: model.paired ? .computer : .cloud
+		)
 		_model = State(initialValue: model)
+		_cloud = State(initialValue: cloud)
 		_network = State(initialValue: NetworkWatcher { model.networkChanged() })
 		// Here rather than in the view: a tap on the Live Activity may launch the app with no window.
 		AnswerQuestionHandler.run = { sessionId, requestId, question, choice in
@@ -38,9 +46,11 @@ struct AstraviaApp: App {
 		WindowGroup {
 			RootView()
 				.environment(model)
+				.environment(cloud)
 				.environment(notifier)
 				.onAppear {
 					model.start()
+					cloud.start()
 					// After the first frame, so warming the keyboard does not hold up launch.
 					KeyboardWarmup.schedule()
 					#if DEBUG

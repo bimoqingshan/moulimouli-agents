@@ -15,6 +15,7 @@ import kotlinx.coroutines.launch
 import org.astravia.android.core.nowEpochMs
 import org.astravia.android.data.remote.MemorySessionCache
 import org.astravia.android.data.remote.SessionCache
+import org.astravia.android.domain.cloud.CloudChatStore
 import org.astravia.android.domain.remote.connection.KtorWebSocketRemoteTransport
 import org.astravia.android.domain.remote.connection.PlatformRemoteLogger
 import org.astravia.android.domain.remote.link.P2pRemoteTransportFactory
@@ -31,6 +32,12 @@ class AppContainer(
     val preferences: AppPreferences = AppPreferences(),
     val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
     val mirror: DesktopMirror = DesktopMirror(defaultMirrorPlatform(preferences, scope), scope),
+    val cloud: CloudChatStore =
+        CloudChatStore(
+            secrets = SettingsSecretStore(Settings()),
+            settings = Settings(),
+            scope = scope,
+        ),
 ) {
     private val _visible = MutableStateFlow(false)
     private var screensOnView = 0

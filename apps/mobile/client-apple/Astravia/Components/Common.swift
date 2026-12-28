@@ -28,24 +28,38 @@ struct Pill: View {
 	}
 }
 
-/// Shown in place of New Session until a desktop is paired.
+/// Shown on launch before the user signs in to MouliMouli Cloud or pairs a desktop.
 struct UnpairedView: View {
 	@Environment(Router.self) private var router
+	@Environment(CloudChatModel.self) private var cloud
 
 	var body: some View {
 		ContentUnavailableView {
 			Label(
-				L10n.Home.unpairedTitle,
+				cloud.authenticated ? L10n.Home.unpairedTitle : L10n.Cloud.welcomeTitle,
 				systemImage: UIDevice.current.userInterfaceIdiom == .pad ? "laptopcomputer.and.ipad" : "laptopcomputer.and.iphone"
 			)
 		} description: {
-			Text(L10n.Home.unpairedDescription)
+			Text(cloud.authenticated ? L10n.Home.unpairedDescription : L10n.Cloud.welcomeDescription)
 		} actions: {
-			Button(L10n.Home.unpairedScan) { router.showPairing = true }
-				.buttonStyle(.glassProminent)
-				.tint(Theme.pill)
-				.foregroundStyle(Theme.pillInk)
-				.accessibilityIdentifier("home.pair")
+			if !cloud.authenticated {
+				VStack(spacing: 12) {
+					Button(L10n.Cloud.welcomeSignIn) { router.showCloudAuth = true }
+						.buttonStyle(.glassProminent)
+						.tint(Theme.pill)
+						.foregroundStyle(Theme.pillInk)
+						.accessibilityIdentifier("welcome.signIn")
+					Button(L10n.Cloud.welcomePair) { router.showPairing = true }
+						.buttonStyle(.glass)
+						.accessibilityIdentifier("home.pair")
+				}
+			} else {
+				Button(L10n.Home.unpairedScan) { router.showPairing = true }
+					.buttonStyle(.glassProminent)
+					.tint(Theme.pill)
+					.foregroundStyle(Theme.pillInk)
+					.accessibilityIdentifier("home.pair")
+			}
 		}
 	}
 }

@@ -15,9 +15,9 @@ public enum InviteCode {
 
 	/// The relay a desktop uses unless it was set up with its own: a project domain, pointed
 	/// wherever the relay is hosted, so moving the relay needs no app update.
-	public static let defaultRelayBaseUrl = "wss://relay.astravia.com"
+	public static let defaultRelayBaseUrl = "wss://api.moulimouli.com/remote-relay"
 	/// Earlier defaults: a desktop not yet updated still leaves its connection codes there.
-	public static let legacyRelayBaseUrls = ["wss://relay.flowerwine.dpdns.org"]
+	public static let legacyRelayBaseUrls = ["wss://relay.astravia.com", "wss://relay.flowerwine.dpdns.org"]
 
 	/// Crockford base32: no I, L, O or U, so a code read aloud or retyped survives.
 	private static let alphabet = Set("0123456789ABCDEFGHJKMNPQRSTVWXYZ")

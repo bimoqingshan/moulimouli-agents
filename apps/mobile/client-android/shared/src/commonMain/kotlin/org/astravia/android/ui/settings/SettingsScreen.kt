@@ -62,6 +62,9 @@ import org.astravia.android.domain.work.MirrorState
 import org.astravia.android.resources.Res
 import org.astravia.android.resources.appearance
 import org.astravia.android.resources.back
+import org.astravia.android.resources.cloud_account_section
+import org.astravia.android.resources.cloud_account_sign_in_cta
+import org.astravia.android.resources.cloud_auth_sign_out
 import org.astravia.android.resources.link_live
 import org.astravia.android.resources.remote_control
 import org.astravia.android.resources.settings_background_link
@@ -123,6 +126,9 @@ fun SettingsScreen(
     onOpenRemote: (() -> Unit)? = null,
     /** Opens the page choosing which session news becomes a notification. */
     onOpenNotifications: () -> Unit = {},
+    cloudUserName: String? = null,
+    onCloudSignIn: (() -> Unit)? = null,
+    onCloudSignOut: (() -> Unit)? = null,
 ) {
     var confirmUnpair by remember { mutableStateOf(false) }
     val preferences = state.preferences
@@ -144,6 +150,25 @@ fun SettingsScreen(
             modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp).semantics { heading() },
         )
         Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(FormMetrics.SectionGap)) {
+            if (onCloudSignIn != null || onCloudSignOut != null) {
+                Section(header = stringResource(Res.string.cloud_account_section)) {
+                    if (cloudUserName != null) {
+                        button(
+                            "${stringResource(Res.string.cloud_auth_sign_out)} ($cloudUserName)",
+                            onClick = { onCloudSignOut?.invoke() },
+                            role = ButtonRole.Destructive,
+                            tag = "settings.cloudSignOut",
+                        )
+                    } else {
+                        button(
+                            stringResource(Res.string.cloud_account_sign_in_cta),
+                            onClick = { onCloudSignIn?.invoke() },
+                            role = ButtonRole.Disclosure,
+                            tag = "settings.cloudSignIn",
+                        )
+                    }
+                }
+            }
             LinkCard(state, onPair, onOpenRemote)
 
             // Notifications need the permission first; turning it on asks for it.

@@ -19,6 +19,7 @@ import org.astravia.android.core.DeviceName
 import org.astravia.android.core.nowEpochMs
 import org.astravia.android.data.remote.SqliteSessionCache
 import org.astravia.android.data.secure.KeystoreSecretStore
+import org.astravia.android.domain.cloud.CloudChatStore
 import org.astravia.android.domain.work.DesktopMirror
 import org.astravia.android.domain.work.WidgetSummary
 import org.astravia.android.ui.remote.NativeRemoteDesktopSessions
@@ -42,21 +43,30 @@ object AndroidAppContainer {
         val preferences = AppPreferences()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         val cachePath = context.getDatabasePath(CACHE_FILE).also { it.parentFile?.mkdirs() }.path
+        val secrets = KeystoreSecretStore(context)
+        val deviceName = phoneName(context)
         val platform =
             AppContainer.defaultMirrorPlatform(
                 preferences = preferences,
                 scope = scope,
                 cache = SqliteSessionCache(AndroidSQLiteDriver(), cachePath),
-                secrets = KeystoreSecretStore(context),
-                deviceName = phoneName(context),
+                secrets = secrets,
+                deviceName = deviceName,
                 onTurnEnd = { TurnEndHaptics.play(context) },
                 createP2pTransport = NativeRemoteDesktopSessions::transport,
                 // Plugin view files are fetched again when the system clears the cache.
                 pluginViewsDir = File(context.cacheDir, "plugin-views"),
             )
-        val container = AppContainer(preferences = preferences, scope = scope, mirror = DesktopMirror(platform, scope))
+        val cloud =
+            CloudChatStore(
+                secrets = secrets,
+                scope = scope,
+                deviceName = deviceName,
+            )
+        val container = AppContainer(preferences = preferences, scope = scope, mirror = DesktopMirror(platform, scope), cloud = cloud)
         // Started here too, for when the link service brings the process back without a screen.
         container.mirror.start()
+        container.cloud.start()
         SessionNotifier.watch(context, container, scope)
         // The home screen widget follows the counts; while offline it says since when.
         scope.launch {

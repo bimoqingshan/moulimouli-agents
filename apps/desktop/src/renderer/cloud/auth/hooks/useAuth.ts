@@ -107,6 +107,17 @@ export function useAuth() {
 		}, [logout]),
 	);
 
+	// 同账号手机端点击「一键连接」时自动签发配对链接（仍保持首次领取绑定与接入通知）。
+	useSSEEvent(
+		"remote:pair_request",
+		useCallback((payload: unknown) => {
+			const record = payload as { request_id?: unknown } | null;
+			const requestId = typeof record?.request_id === "string" ? record.request_id.trim() : "";
+			if (!requestId) return;
+			void window.astravia.remotePairing?.resolveAccountPairRequest(requestId, true).catch(console.warn);
+		}, []),
+	);
+
 	// 登录态变化时刷新远程模型列表与套餐状态；登出时清空。
 	useEffect(() => {
 		if (!signedIn) {

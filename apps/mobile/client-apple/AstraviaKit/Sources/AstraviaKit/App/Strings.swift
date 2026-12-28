@@ -402,6 +402,67 @@ public enum L10n {
 			}
 		}
 	}
+
+	public enum Cloud {
+		public static var authTitleLogin: String { tr("cloud.auth.titleLogin") }
+		public static var authTitleRegister: String { tr("cloud.auth.titleRegister") }
+		public static var authTitle2FA: String { tr("cloud.auth.title2FA") }
+		public static var authTabLogin: String { tr("cloud.auth.tabLogin") }
+		public static var authTabRegister: String { tr("cloud.auth.tabRegister") }
+		public static var authUsername: String { tr("cloud.auth.username") }
+		public static var authPassword: String { tr("cloud.auth.password") }
+		public static var authNickname: String { tr("cloud.auth.nickname") }
+		public static var auth2FACode: String { tr("cloud.auth.twoFactorCode") }
+		public static var auth2FAHint: String { tr("cloud.auth.twoFactorHint") }
+		public static var authServer: String { tr("cloud.auth.server") }
+		public static var authServerToggle: String { tr("cloud.auth.serverToggle") }
+		public static var authSubmitLogin: String { tr("cloud.auth.submitLogin") }
+		public static var authSubmitRegister: String { tr("cloud.auth.submitRegister") }
+		public static var authSubmitVerify: String { tr("cloud.auth.submitVerify") }
+		public static var authRequired: String { tr("cloud.auth.required") }
+		public static var authPasswordShort: String { tr("cloud.auth.passwordShort") }
+		public static var authCodeRequired: String { tr("cloud.auth.codeRequired") }
+		public static var authSignOut: String { tr("cloud.auth.signOut") }
+		public static var authSignOutConfirm: String { tr("cloud.auth.signOutConfirm") }
+		public static var accountSection: String { tr("cloud.account.section") }
+		public static var accountSignInCta: String { tr("cloud.account.signInCta") }
+		public static var modeCloud: String { tr("cloud.mode.cloud") }
+		public static var modeComputer: String { tr("cloud.mode.computer") }
+		public static var newChat: String { tr("cloud.chat.newChat") }
+		public static var placeholder: String { tr("cloud.chat.placeholder") }
+		public static var greeting: String { tr("cloud.chat.greeting") }
+		public static var subtitle: String { tr("cloud.chat.subtitle") }
+		public static var prompt1: String { tr("cloud.chat.prompt1") }
+		public static var prompt2: String { tr("cloud.chat.prompt2") }
+		public static var prompt3: String { tr("cloud.chat.prompt3") }
+		public static var selectModel: String { tr("cloud.chat.selectModel") }
+		public static var noModels: String { tr("cloud.chat.noModels") }
+		public static var thinking: String { tr("cloud.chat.thinking") }
+		public static var streaming: String { tr("cloud.chat.streaming") }
+		public static var stop: String { tr("cloud.chat.stop") }
+		public static var send: String { tr("cloud.chat.send") }
+		public static var copy: String { tr("cloud.chat.copy") }
+		public static var emptyHistory: String { tr("cloud.chat.emptyHistory") }
+		public static var pin: String { tr("cloud.chat.pin") }
+		public static var unpin: String { tr("cloud.chat.unpin") }
+		public static var delete: String { tr("cloud.chat.delete") }
+		public static var deleteConfirm: String { tr("cloud.chat.deleteConfirm") }
+		public static var untitled: String { tr("cloud.chat.untitled") }
+		public static var switchComputer: String { tr("cloud.chat.switchComputer") }
+		public static var switchCloud: String { tr("cloud.chat.switchCloud") }
+		public static var drawerHistory: String { tr("cloud.drawer.history") }
+		public static var drawerComputers: String { tr("cloud.drawer.computers") }
+		public static var drawerNoComputers: String { tr("cloud.drawer.noComputers") }
+		public static var drawerConnect: String { tr("cloud.drawer.connect") }
+		public static var drawerConnecting: String { tr("cloud.drawer.connecting") }
+		public static func drawerSessionsRunning(_ n: Int) -> String { tr("cloud.drawer.sessionsRunning \(n)") }
+		public static var drawerPairQR: String { tr("cloud.drawer.pairQR") }
+		public static func drawerQuotaRemaining(_ value: String) -> String { tr("cloud.drawer.quotaRemaining \(value)") }
+		public static var welcomeTitle: String { tr("cloud.welcome.title") }
+		public static var welcomeDescription: String { tr("cloud.welcome.description") }
+		public static var welcomeSignIn: String { tr("cloud.welcome.signIn") }
+		public static var welcomePair: String { tr("cloud.welcome.pair") }
+	}
 }
 
 private func tr(_ key: String.LocalizationValue) -> String {

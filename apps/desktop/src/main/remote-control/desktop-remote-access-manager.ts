@@ -500,6 +500,7 @@ export class DesktopRemoteAccessManager {
 	 */
 	private async publishInviteCode(pairingId: string): Promise<void> {
 		const relayBaseUrl = this.config.cloudEnabled ? this.config.relayBaseUrl : undefined;
+		if (!relayBaseUrl) return;
 		const invite = this.invite;
 		if (invite?.pairingId !== pairingId) return;
 		const view = this.inviteView(pairingId, invite.expiresAt);
@@ -508,8 +509,8 @@ export class DesktopRemoteAccessManager {
 		const code: InviteCode = {
 			code: rawCode,
 			password: generateInvitePassword(),
-			boxUrl: relayBaseUrl ? inviteBoxUrl(relayBaseUrl, inviteBoxId(rawCode)) : undefined,
-			token: relayBaseUrl ? randomToken(32) : undefined,
+			boxUrl: inviteBoxUrl(relayBaseUrl, inviteBoxId(rawCode)),
+			token: randomToken(32),
 			status: "preparing",
 		};
 		const settle = (status: InviteCode["status"], failure?: InviteCodeFailure): void => {
@@ -520,7 +521,7 @@ export class DesktopRemoteAccessManager {
 		settle("preparing");
 		try {
 			const envelope = await sealInvite(view.inviteUri, code.code, code.password);
-			if (relayBaseUrl && code.boxUrl && code.token) {
+			if (code.boxUrl && code.token) {
 				// With relay: publish to mailbox
 				await this.inviteMailbox.publish(
 					code.boxUrl,
@@ -534,7 +535,6 @@ export class DesktopRemoteAccessManager {
 					return;
 				}
 			}
-			// Without relay: the code/password are ready immediately (phone will use LAN)
 			settle("ready");
 		} catch (error) {
 			log.warn("remote invite code publish failed", { error: describe(error) });
@@ -1349,9 +1349,9 @@ export class DesktopRemoteAccessManager {
 			relayBaseUrl,
 		});
 		// With a relay a code is always on its way (publishInviteCode), even before it is recorded.
-		// Without a relay, the code is ready immediately and the QR code uses it for LAN pairing.
+		// Without a relay, fall back to the full pairing URI so phones on this LAN can scan directly.
 		const qrText =
-			code?.status === "ready"
+			relayBaseUrl && code?.status === "ready"
 				? buildInviteQr({
 						code: code.code,
 						password: code.password,

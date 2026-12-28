@@ -10,6 +10,8 @@ export function createRemotePairingApi(ipc: Pick<IpcRenderer, "invoke" | "on" | 
 		cancelInvite: () => ipc.invoke("astravia:remote-pairing:cancel-invite"),
 		setCloudEnabled: (enabled) => ipc.invoke("astravia:remote-pairing:set-cloud-enabled", enabled),
 		approve: (id, allow) => ipc.invoke("astravia:remote-pairing:approve", id, allow),
+		resolveAccountPairRequest: (requestId, allow) =>
+			ipc.invoke("astravia:remote-pairing:resolve-account-pair", requestId, allow),
 		revokeDevice: (id) => ipc.invoke("astravia:remote-pairing:revoke-device", id),
 		renameDevice: (id, name) => ipc.invoke("astravia:remote-pairing:rename-device", id, name),
 		setDesktopControl: (id, enabled) => ipc.invoke("astravia:remote-pairing:set-desktop-control", id, enabled),

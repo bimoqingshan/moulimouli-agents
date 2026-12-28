@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.json.Json
+import org.astravia.android.domain.cloud.AppMode
 import org.astravia.android.domain.work.NotificationPrefs
 
 enum class ThemeMode {
@@ -26,6 +27,9 @@ class AppPreferences(
 ) {
     private val _themeMode = MutableStateFlow(ThemeMode.fromStorage(settings.getStringOrNull(KEY_THEME)))
     val themeMode: StateFlow<ThemeMode> = _themeMode.asStateFlow()
+
+    private val _appMode = MutableStateFlow(AppMode.fromStorage(settings.getStringOrNull(KEY_APP_MODE)))
+    val appMode: StateFlow<AppMode?> = _appMode.asStateFlow()
 
     private val _backgroundLink = MutableStateFlow(settings.getBooleanOrNull(KEY_BACKGROUND_LINK) ?: false)
 
@@ -54,6 +58,11 @@ class AppPreferences(
         _themeMode.value = mode
     }
 
+    fun setAppMode(mode: AppMode) {
+        settings[KEY_APP_MODE] = mode.name
+        _appMode.value = mode
+    }
+
     fun setBackgroundLink(enabled: Boolean) {
         settings[KEY_BACKGROUND_LINK] = enabled
         _backgroundLink.value = enabled
@@ -73,6 +82,7 @@ class AppPreferences(
                 ignoreUnknownKeys = true
                 encodeDefaults = true
             }
+        private const val KEY_APP_MODE = "moulimouli.prefs.app_mode"
         private const val KEY_BACKGROUND_LINK = "astravia.prefs.background_link"
         private const val KEY_THEME = "astravia.prefs.theme"
         private const val KEY_REMOTE_IDENTITY = "astravia.prefs.remote_identity_v2"

@@ -88,6 +88,7 @@ import { refreshDesktopProxy } from "./proxy/proxy-host.js";
 import { stopAllUiohookConsumers } from "./quickpanel-trigger.js";
 import { createQuickPanelWindow } from "./quickpanel-window.js";
 import { executeBeforeQuit, setQuitCleanup } from "./quit-cleanup.js";
+import { desktopDeviceId, desktopDisplayName, formatOsLabel } from "./remote-control/desktop-host-info.js";
 import {
 	getDesktopRemoteAccessManager,
 	shutdownDesktopRemoteAccess,
@@ -96,6 +97,7 @@ import {
 	startDesktopRemoteDesktopHost,
 	stopDesktopRemoteDesktopHost,
 } from "./remote-control/desktop-remote-desktop-host.js";
+import { RemoteAccountPresence } from "./remote-control/remote-account-presence.js";
 import { RemotePluginCallBridge } from "./remote-control/remote-plugin-call.js";
 import { RemotePluginViewsHost } from "./remote-control/remote-plugin-views.js";
 import { configureRemoteVideoEncoding } from "./remote-control/remote-video-encoding.js";
@@ -236,10 +238,10 @@ const mainLog = getAppLogger("main");
  */
 const startupTrace = createStartupTrace({ log: mainLog });
 startupTrace.mark("main-module-loaded");
-/** 项目自建的 Cloudflare 中继；用户可在配置里改成自己的部署。换托管时改这个域名的指向，不改地址。 */
-const DEFAULT_REMOTE_RELAY_BASE_URL = "wss://relay.flowerwine.dpdns.org";
+/** 项目自建的 MouliMouli 中继；用户可在配置里改成自己的部署。换托管时改这个域名的指向，不改地址。 */
+const DEFAULT_REMOTE_RELAY_BASE_URL = "wss://api.moulimouli.com/remote-relay";
 /** 以前的默认中继：之前配对的手机还记着它，电脑在那里也等着，直到告诉过手机新地址。 */
-const LEGACY_REMOTE_RELAY_BASE_URLS: readonly string[] = [];
+const LEGACY_REMOTE_RELAY_BASE_URLS: readonly string[] = ["wss://relay.flowerwine.dpdns.org"];
 const rendererCdp = configureRendererCdp({
 	isCliMode,
 	isPackaged: app.isPackaged,
@@ -293,6 +295,7 @@ let teardownSchedulerIpc: (() => void) | undefined;
 let teardownBatchTasksIpc: (() => void) | undefined;
 let stopPresetAutoSync: (() => void) | undefined;
 let stopWorktreeAutoCleanup: (() => void) | undefined;
+let remoteAccountPresence: RemoteAccountPresence | undefined;
 let localRpcServer: DesktopLocalRpcServerHandle | undefined;
 let appMonitorInitializationPromise: Promise<void> | undefined;
 
@@ -919,11 +922,34 @@ if (!gotSingleLock) {
 			remotePluginViews,
 		);
 
+		remoteAccountPresence = new RemoteAccountPresence({
+			getSnapshot: () => {
+				const remoteState = remoteAccessManager.getState();
+				return {
+					deviceId: desktopDeviceId(),
+					deviceName: desktopDisplayName(),
+					osLabel: formatOsLabel(),
+					lanEndpoints: remoteState.lanEndpoints,
+					relayBaseUrl: remoteState.cloudEnabled ? remoteState.relayBaseUrl : undefined,
+					runningSessions: getSharedRuntime().getRunningSessionPaths().length,
+				};
+			},
+			createInviteUri: async () => {
+				const state = await remoteAccessManager.createInvite();
+				return state.invite?.inviteUri;
+			},
+		});
+		remoteAccountPresence.start();
+
 		// Register IPC handlers
 		ipcTeardown = registerAllIpc(mainWindow.webContents, {
 			actionApprovalBroker,
 			pluginActionService,
 			remoteAccessManager,
+			resolveAccountPairRequest: (requestId, approved) =>
+				remoteAccountPresence
+					? remoteAccountPresence.resolvePairRequest(requestId, approved)
+					: Promise.resolve({ ok: false, error: "unavailable" }),
 			remotePluginViews: { views: remotePluginViews, calls: remotePluginCalls },
 		});
 		teardownBatchTasksIpc = registerBatchTasksIpc(mainWindow.webContents, batchTaskService, batchTaskReadyPromise);
@@ -1113,6 +1139,8 @@ setQuitCleanup(async () => {
 	disposeAllRemoteDirectoryWatchers();
 	disposeSshPortForwardService();
 	disposeSshRuntime();
+	await remoteAccountPresence?.stop();
+	remoteAccountPresence = undefined;
 	await shutdownDesktopRemoteAccess();
 	await stopDesktopRemoteDesktopHost();
 	beginSharedRuntimeShutdown();

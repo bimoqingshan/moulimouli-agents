@@ -35,7 +35,7 @@ import { registerProjectCloneIpc } from "./project-clone.js";
 import { registerProjectExportIpc } from "./project-export.js";
 import { registerProjectsIpc } from "./projects.js";
 import { registerQuickPanelIpc } from "./quickpanel.js";
-import { registerRemotePairingIpc } from "./remote-pairing.js";
+import { type ResolveAccountPairRequest, registerRemotePairingIpc } from "./remote-pairing.js";
 import type { RemotePluginViewsIpcDependencies } from "./remote-plugin-views.js";
 import { registerRuntimeConfigurationIpc } from "./runtime-configuration.js";
 import { registerRuntimesIpc } from "./runtimes.js";
@@ -116,6 +116,7 @@ export function registerAllIpc(
 		actionApprovalBroker: ActionApprovalBroker;
 		pluginActionService: PluginActionService;
 		remoteAccessManager: DesktopRemoteAccessManager;
+		resolveAccountPairRequest?: ResolveAccountPairRequest;
 		remotePluginViews: RemotePluginViewsIpcDependencies;
 	},
 ): IpcTeardown {
@@ -172,7 +173,7 @@ export function registerAllIpc(
 		teardownAppshot: registerAppshotIpc(),
 		teardownDiagnostics: registerDiagnosticsIpc(),
 		teardownOnboarding: registerOnboardingIpc(),
-		teardownRemotePairing: registerRemotePairingIpc(options.remoteAccessManager),
+		teardownRemotePairing: registerRemotePairingIpc(options.remoteAccessManager, options.resolveAccountPairRequest),
 		teardownStorage: registerStorageIpc(),
 	};
 }

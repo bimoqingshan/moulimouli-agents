@@ -77,6 +77,10 @@ import org.astravia.android.resources.pair_troubleshoot_relay
 import org.astravia.android.resources.pair_troubleshoot_same_wifi
 import org.astravia.android.resources.pair_verification_code
 import org.astravia.android.resources.pair_waiting_approval
+import org.astravia.android.resources.cloud_welcome_description
+import org.astravia.android.resources.cloud_welcome_pair
+import org.astravia.android.resources.cloud_welcome_sign_in
+import org.astravia.android.resources.cloud_welcome_title
 import org.astravia.android.resources.unlinked_description
 import org.astravia.android.resources.unlinked_this_computer
 import org.astravia.android.resources.unlinked_title_computer
@@ -310,36 +314,57 @@ private fun DrawScope.cornerBrackets(color: Color, widthPx: Float) {
     }
 }
 
-/** Shown in place of New Session until a desktop is paired. */
+/** Shown on launch before the user signs in to MouliMouli Cloud or pairs a desktop. */
 @Composable
-fun UnpairedView(onPair: () -> Unit, modifier: Modifier = Modifier) {
+fun UnpairedView(
+    onPair: () -> Unit,
+    modifier: Modifier = Modifier,
+    onSignIn: (() -> Unit)? = null,
+) {
     Column(
         modifier.fillMaxSize().padding(horizontal = 32.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        BotAvatar(size = 56.dp, asleep = true)
+        BotAvatar(size = 56.dp, asleep = onSignIn == null)
         Text(
-            stringResource(Res.string.work_unpaired_title),
+            stringResource(if (onSignIn != null) Res.string.cloud_welcome_title else Res.string.work_unpaired_title),
             style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.SemiBold,
             modifier = Modifier.padding(top = 24.dp),
         )
         Text(
-            stringResource(Res.string.work_unpaired_description),
+            stringResource(if (onSignIn != null) Res.string.cloud_welcome_description else Res.string.work_unpaired_description),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
             modifier = Modifier.padding(top = 8.dp),
         )
-        GlassCapsuleButton(
-            text = stringResource(Res.string.work_unpaired_scan),
-            icon = Icons.Filled.QrCodeScanner,
-            prominent = true,
-            onClick = onPair,
-            modifier = Modifier.padding(top = 28.dp),
-            tag = "home.pair",
-        )
+        if (onSignIn != null) {
+            GlassCapsuleButton(
+                text = stringResource(Res.string.cloud_welcome_sign_in),
+                prominent = true,
+                onClick = onSignIn,
+                modifier = Modifier.fillMaxWidth().padding(top = 28.dp),
+                tag = "welcome.signIn",
+            )
+            GlassCapsuleButton(
+                text = stringResource(Res.string.cloud_welcome_pair),
+                icon = Icons.Filled.QrCodeScanner,
+                onClick = onPair,
+                modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                tag = "home.pair",
+            )
+        } else {
+            GlassCapsuleButton(
+                text = stringResource(Res.string.work_unpaired_scan),
+                icon = Icons.Filled.QrCodeScanner,
+                prominent = true,
+                onClick = onPair,
+                modifier = Modifier.padding(top = 28.dp),
+                tag = "home.pair",
+            )
+        }
     }
 }
 

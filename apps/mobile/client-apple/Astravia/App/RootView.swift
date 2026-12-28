@@ -28,6 +28,8 @@ final class Router {
 	var sidebarVisible = true
 	/// The pairing screen, opened on purpose from an empty state or Settings.
 	var showPairing = false
+	/// The cloud account sign-in / register / 2FA sheet.
+	var showCloudAuth = false
 	/// The task board, a sheet over whatever is showing.
 	var showBoard = false
 	/// Settings as a sheet on wide iPad windows, matching the task board.
@@ -157,28 +159,39 @@ final class Router {
 
 struct RootView: View {
 	@Environment(AppModel.self) private var model
+	@Environment(CloudChatModel.self) private var cloud
 	@Environment(SessionNotifier.self) private var notifier
 	@State private var router = Router()
 
+	private var showCloudChat: Bool { cloud.mode == .cloud && cloud.authenticated }
+
 	var body: some View {
-		HomeDrawer(enabled: model.paired) {
+		HomeDrawer(enabled: showCloudChat || model.paired) {
 			NavigationStack {
-				switch router.slot {
-				case let .newSession(projectCwd):
-					NewSessionView(projectCwd: projectCwd).id(router.slot)
-				case let .session(id):
-					SessionView(sessionId: id).id(id)
+				if showCloudChat {
+					CloudChatView()
+				} else {
+					switch router.slot {
+					case let .newSession(projectCwd):
+						NewSessionView(projectCwd: projectCwd).id(router.slot)
+					case let .session(id):
+						SessionView(sessionId: id).id(id)
+					}
 				}
 			}
 		} drawer: {
-			NavigationStack(path: $router.path) {
-				HomeView()
-					.navigationDestination(for: Route.self) { route in
-						switch route {
-						case let .project(cwd): ProjectView(cwd: cwd)
-						case .settings: SettingsView()
+			if showCloudChat {
+				CloudDrawerView()
+			} else {
+				NavigationStack(path: $router.path) {
+					HomeView()
+						.navigationDestination(for: Route.self) { route in
+							switch route {
+							case let .project(cwd): ProjectView(cwd: cwd)
+							case .settings: SettingsView()
+							}
 						}
-					}
+				}
 			}
 		}
 		.tint(Theme.ink)
@@ -201,6 +214,12 @@ struct RootView: View {
 		.sheet(isPresented: $router.showPairing, onDismiss: { model.cancelPairing() }) {
 			PairView()
 				.environment(router)
+		}
+		.sheet(isPresented: $router.showCloudAuth) {
+			CloudAuthView {
+				router.showCloudAuth = false
+				cloud.setMode(.cloud)
+			}
 		}
 		.sheet(isPresented: $router.showBoard) {
 			TaskBoardSheet()
