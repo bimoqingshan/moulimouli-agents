@@ -33,9 +33,15 @@ public enum CloudOAuthPKCE {
 	public static func normalizeServerURL(_ serverUrl: String) -> String {
 		var trimmed = serverUrl.trimmingCharacters(in: .whitespacesAndNewlines)
 		while trimmed.hasSuffix("/") { trimmed.removeLast() }
-		guard !trimmed.isEmpty else { return defaultCloudServerUrl }
+		guard !trimmed.isEmpty, trimmed.rangeOfCharacter(from: .whitespacesAndNewlines) == nil else {
+			return defaultCloudServerUrl
+		}
 		let lower = trimmed.lowercased()
-		let candidate = (lower.hasPrefix("http://") || lower.hasPrefix("https://")) ? trimmed : "https://\(trimmed)"
+		let hasHttpScheme = lower.hasPrefix("http://") || lower.hasPrefix("https://")
+		if trimmed.contains("://") && !hasHttpScheme {
+			return defaultCloudServerUrl
+		}
+		let candidate = hasHttpScheme ? trimmed : "https://\(trimmed)"
 		guard let components = URLComponents(string: candidate),
 		      let scheme = components.scheme?.lowercased(),
 		      scheme == "http" || scheme == "https",

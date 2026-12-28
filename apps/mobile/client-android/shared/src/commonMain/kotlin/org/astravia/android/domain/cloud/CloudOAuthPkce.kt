@@ -37,13 +37,11 @@ object CloudOAuthPkce {
 
     fun normalizeServerUrl(serverUrl: String): String {
         val trimmed = serverUrl.trim().trimEnd('/')
-        if (trimmed.isBlank()) return DEFAULT_CLOUD_SERVER_URL
-        val candidate =
-            if (trimmed.startsWith("http://", ignoreCase = true) || trimmed.startsWith("https://", ignoreCase = true)) {
-                trimmed
-            } else {
-                "https://$trimmed"
-            }
+        if (trimmed.isBlank() || trimmed.any { it.isWhitespace() }) return DEFAULT_CLOUD_SERVER_URL
+        val hasHttpScheme =
+            trimmed.startsWith("http://", ignoreCase = true) || trimmed.startsWith("https://", ignoreCase = true)
+        if (trimmed.contains("://") && !hasHttpScheme) return DEFAULT_CLOUD_SERVER_URL
+        val candidate = if (hasHttpScheme) trimmed else "https://$trimmed"
         return runCatching {
             val parsed = Url(candidate)
             val scheme = parsed.protocol.name.lowercase()
