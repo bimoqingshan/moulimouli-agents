@@ -221,17 +221,17 @@ class CloudChatStoreTest {
                 legacyIdentitySecret = null,
                 logger = org.astravia.android.domain.remote.connection.PlatformRemoteLogger,
             ),
-            scope = this,
+            scope = backgroundScope,
         )
         val cloud = CloudChatStore(
             secrets = SettingsSecretStore(MapSettings()),
             settings = MapSettings(),
             api = FakeCloudApi(),
-            scope = this,
+            scope = backgroundScope,
         )
         val container = org.astravia.android.app.AppContainer(
             preferences = preferences,
-            scope = this,
+            scope = backgroundScope,
             mirror = mirror,
             cloud = cloud,
         )
