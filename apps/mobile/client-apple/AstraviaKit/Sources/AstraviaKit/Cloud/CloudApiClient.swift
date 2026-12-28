@@ -29,9 +29,9 @@ public protocol CloudAPI: Sendable {
 }
 
 public final class URLSessionCloudAPI: CloudAPI, Sendable {
-	public nonisolated init() {}
+	public init() {}
 
-	public nonisolated func login(serverUrl: String, username: String, password: String, deviceId: String, deviceName: String) async throws -> CloudAuthResult {
+	public func login(serverUrl: String, username: String, password: String, deviceId: String, deviceName: String) async throws -> CloudAuthResult {
 		let data = try await sendJSON(
 			url: "\(normalize(serverUrl))/api/v1/auth/login",
 			method: "POST",
@@ -47,7 +47,7 @@ public final class URLSessionCloudAPI: CloudAPI, Sendable {
 		return try parseAuthResult(data)
 	}
 
-	public nonisolated func login2FA(serverUrl: String, challenge: String, code: String, deviceId: String, deviceName: String) async throws -> CloudAuthResult {
+	public func login2FA(serverUrl: String, challenge: String, code: String, deviceId: String, deviceName: String) async throws -> CloudAuthResult {
 		let data = try await sendJSON(
 			url: "\(normalize(serverUrl))/api/v1/auth/login/2fa",
 			method: "POST",
@@ -63,7 +63,7 @@ public final class URLSessionCloudAPI: CloudAPI, Sendable {
 		return try parseAuthResult(data)
 	}
 
-	public nonisolated func register(serverUrl: String, username: String, password: String, nickname: String, deviceId: String, deviceName: String) async throws -> CloudAuthResult {
+	public func register(serverUrl: String, username: String, password: String, nickname: String, deviceId: String, deviceName: String) async throws -> CloudAuthResult {
 		var body: [String: Any] = [
 			"username": username,
 			"password": password,
@@ -77,7 +77,7 @@ public final class URLSessionCloudAPI: CloudAPI, Sendable {
 		return try parseAuthResult(data)
 	}
 
-	public nonisolated func refresh(serverUrl: String, refreshToken: String) async throws -> (accessToken: String, refreshToken: String) {
+	public func refresh(serverUrl: String, refreshToken: String) async throws -> (accessToken: String, refreshToken: String) {
 		let data = try await sendJSON(
 			url: "\(normalize(serverUrl))/api/v1/auth/refresh",
 			method: "POST",
@@ -91,7 +91,7 @@ public final class URLSessionCloudAPI: CloudAPI, Sendable {
 		return (access, nextRefresh.isEmpty ? refreshToken : nextRefresh)
 	}
 
-	public nonisolated func logout(serverUrl: String, accessToken: String, refreshToken: String?) async {
+	public func logout(serverUrl: String, accessToken: String, refreshToken: String?) async {
 		var body: [String: Any] = [:]
 		if let refreshToken, !refreshToken.isEmpty { body["refresh_token"] = refreshToken }
 		_ = try? await sendJSON(
@@ -102,7 +102,7 @@ public final class URLSessionCloudAPI: CloudAPI, Sendable {
 		)
 	}
 
-	public nonisolated func fetchMe(serverUrl: String, accessToken: String) async throws -> CloudUser {
+	public func fetchMe(serverUrl: String, accessToken: String) async throws -> CloudUser {
 		let data = try await sendJSON(url: "\(normalize(serverUrl))/api/v1/users/me", method: "GET", bearer: accessToken)
 		return CloudUser(
 			id: Int(data["id"]?.numberValue ?? 0),
@@ -115,7 +115,7 @@ public final class URLSessionCloudAPI: CloudAPI, Sendable {
 		)
 	}
 
-	public nonisolated func fetchSubscription(serverUrl: String, accessToken: String) async throws -> CloudSubscription {
+	public func fetchSubscription(serverUrl: String, accessToken: String) async throws -> CloudSubscription {
 		let data = try await sendJSON(url: "\(normalize(serverUrl))/api/v1/subscription/me", method: "GET", bearer: accessToken)
 		let windows = (data["windows"]?.arrayValue ?? []).map { obj in
 			CloudSubscriptionWindow(
@@ -137,7 +137,7 @@ public final class URLSessionCloudAPI: CloudAPI, Sendable {
 		)
 	}
 
-	public nonisolated func fetchModels(serverUrl: String, accessToken: String) async throws -> [CloudModelOption] {
+	public func fetchModels(serverUrl: String, accessToken: String) async throws -> [CloudModelOption] {
 		let data = try await sendJSON(url: "\(normalize(serverUrl))/api/v1/providers/models.json", method: "GET", bearer: accessToken)
 		guard let providers = data["providers"]?.objectValue else { return [] }
 		var seen = Set<String>()
@@ -164,12 +164,12 @@ public final class URLSessionCloudAPI: CloudAPI, Sendable {
 		return results
 	}
 
-	public nonisolated func listConversations(serverUrl: String, accessToken: String) async throws -> [CloudConversationSummary] {
+	public func listConversations(serverUrl: String, accessToken: String) async throws -> [CloudConversationSummary] {
 		let data = try await sendJSON(url: "\(normalize(serverUrl))/api/v1/cloud-chats", method: "GET", bearer: accessToken)
 		return (data["conversations"]?.arrayValue ?? []).map(parseConversation)
 	}
 
-	public nonisolated func createConversation(serverUrl: String, accessToken: String, model: String, title: String, systemPrompt: String) async throws -> CloudConversationSummary {
+	public func createConversation(serverUrl: String, accessToken: String, model: String, title: String, systemPrompt: String) async throws -> CloudConversationSummary {
 		var body: [String: Any] = ["model": model]
 		if !title.isEmpty { body["title"] = title }
 		if !systemPrompt.isEmpty { body["system_prompt"] = systemPrompt }
@@ -177,7 +177,7 @@ public final class URLSessionCloudAPI: CloudAPI, Sendable {
 		return parseConversation(data)
 	}
 
-	public nonisolated func getConversation(serverUrl: String, accessToken: String, conversationId: String) async throws -> (CloudConversationSummary, [CloudMessage]) {
+	public func getConversation(serverUrl: String, accessToken: String, conversationId: String) async throws -> (CloudConversationSummary, [CloudMessage]) {
 		let data = try await sendJSON(url: "\(normalize(serverUrl))/api/v1/cloud-chats/\(conversationId)", method: "GET", bearer: accessToken)
 		guard let convValue = data["conversation"] else {
 			throw CloudAPIError(statusCode: 500, code: 50000, message: "Invalid conversation response")
@@ -186,7 +186,7 @@ public final class URLSessionCloudAPI: CloudAPI, Sendable {
 		return (parseConversation(convValue), messages)
 	}
 
-	public nonisolated func updateConversation(serverUrl: String, accessToken: String, conversationId: String, title: String?, model: String?, pinned: Bool?) async throws -> CloudConversationSummary {
+	public func updateConversation(serverUrl: String, accessToken: String, conversationId: String, title: String?, model: String?, pinned: Bool?) async throws -> CloudConversationSummary {
 		var body: [String: Any] = [:]
 		if let title { body["title"] = title }
 		if let model { body["model"] = model }
@@ -195,11 +195,11 @@ public final class URLSessionCloudAPI: CloudAPI, Sendable {
 		return parseConversation(data)
 	}
 
-	public nonisolated func deleteConversation(serverUrl: String, accessToken: String, conversationId: String) async throws {
+	public func deleteConversation(serverUrl: String, accessToken: String, conversationId: String) async throws {
 		_ = try await sendJSON(url: "\(normalize(serverUrl))/api/v1/cloud-chats/\(conversationId)", method: "DELETE", bearer: accessToken)
 	}
 
-	public nonisolated func appendMessages(serverUrl: String, accessToken: String, conversationId: String, messages: [CloudMessage]) async throws -> (CloudConversationSummary, [CloudMessage]) {
+	public func appendMessages(serverUrl: String, accessToken: String, conversationId: String, messages: [CloudMessage]) async throws -> (CloudConversationSummary, [CloudMessage]) {
 		let encoded = messages.map { msg -> [String: Any] in
 			var item: [String: Any] = ["role": msg.role, "content": msg.content]
 			if !msg.id.isEmpty { item["id"] = msg.id }
@@ -220,7 +220,7 @@ public final class URLSessionCloudAPI: CloudAPI, Sendable {
 		return (parseConversation(convValue), saved)
 	}
 
-	public nonisolated func listOnlineDesktops(serverUrl: String, accessToken: String) async throws -> [CloudOnlineDesktop] {
+	public func listOnlineDesktops(serverUrl: String, accessToken: String) async throws -> [CloudOnlineDesktop] {
 		let data = try await sendJSON(url: "\(normalize(serverUrl))/api/v1/remote-devices", method: "GET", bearer: accessToken)
 		return (data["devices"]?.arrayValue ?? []).compactMap { obj in
 			let deviceId = obj["device_id"]?.stringValue ?? ""
@@ -238,7 +238,7 @@ public final class URLSessionCloudAPI: CloudAPI, Sendable {
 		}
 	}
 
-	public nonisolated func requestDesktopPair(serverUrl: String, accessToken: String, targetDeviceId: String, mobileDeviceId: String, mobileDeviceName: String, mobileIdentityKey: String) async throws -> CloudPairRequestState {
+	public func requestDesktopPair(serverUrl: String, accessToken: String, targetDeviceId: String, mobileDeviceId: String, mobileDeviceName: String, mobileIdentityKey: String) async throws -> CloudPairRequestState {
 		var body: [String: Any] = [
 			"mobile_device_id": mobileDeviceId,
 			"mobile_device_name": mobileDeviceName,
@@ -253,7 +253,7 @@ public final class URLSessionCloudAPI: CloudAPI, Sendable {
 		return parsePairRequest(data)
 	}
 
-	public nonisolated func pollDesktopPairRequest(serverUrl: String, accessToken: String, requestId: String) async throws -> CloudPairRequestState {
+	public func pollDesktopPairRequest(serverUrl: String, accessToken: String, requestId: String) async throws -> CloudPairRequestState {
 		let data = try await sendJSON(
 			url: "\(normalize(serverUrl))/api/v1/remote-devices/pair-requests/\(requestId)",
 			method: "GET",
@@ -308,7 +308,7 @@ public final class URLSessionCloudAPI: CloudAPI, Sendable {
 		}
 	}
 
-	private nonisolated func sendJSON(url: String, method: String, bearer: String? = nil, body: [String: Any]? = nil) async throws -> JSONValue {
+	private func sendJSON(url: String, method: String, bearer: String? = nil, body: [String: Any]? = nil) async throws -> JSONValue {
 		guard let parsed = URL(string: url) else {
 			throw CloudAPIError(statusCode: 0, code: -1, message: "Invalid URL")
 		}
@@ -336,7 +336,7 @@ public final class URLSessionCloudAPI: CloudAPI, Sendable {
 		return root?["data"] ?? .object([:])
 	}
 
-	private nonisolated func parseAuthResult(_ data: JSONValue) throws -> CloudAuthResult {
+	private func parseAuthResult(_ data: JSONValue) throws -> CloudAuthResult {
 		if data["two_factor_required"]?.boolValue == true {
 			return .twoFactorRequired(challenge: data["challenge"]?.stringValue ?? "")
 		}
@@ -348,7 +348,7 @@ public final class URLSessionCloudAPI: CloudAPI, Sendable {
 		return .authenticated(accessToken: access, refreshToken: refresh)
 	}
 
-	private nonisolated func parseConversation(_ obj: JSONValue) -> CloudConversationSummary {
+	private func parseConversation(_ obj: JSONValue) -> CloudConversationSummary {
 		CloudConversationSummary(
 			id: obj["id"]?.stringValue ?? "",
 			title: obj["title"]?.stringValue ?? "",
@@ -362,7 +362,7 @@ public final class URLSessionCloudAPI: CloudAPI, Sendable {
 		)
 	}
 
-	private nonisolated func parseMessage(_ obj: JSONValue) -> CloudMessage {
+	private func parseMessage(_ obj: JSONValue) -> CloudMessage {
 		CloudMessage(
 			id: obj["id"]?.stringValue ?? "",
 			conversationId: obj["conversation_id"]?.stringValue ?? "",
@@ -374,7 +374,7 @@ public final class URLSessionCloudAPI: CloudAPI, Sendable {
 		)
 	}
 
-	private nonisolated func parsePairRequest(_ obj: JSONValue) -> CloudPairRequestState {
+	private func parsePairRequest(_ obj: JSONValue) -> CloudPairRequestState {
 		CloudPairRequestState(
 			requestId: obj["request_id"]?.stringValue ?? "",
 			targetDeviceId: obj["target_device_id"]?.stringValue ?? "",
@@ -383,13 +383,13 @@ public final class URLSessionCloudAPI: CloudAPI, Sendable {
 		)
 	}
 
-	private nonisolated func extractErrorMessage(_ raw: String) -> String {
+	private func extractErrorMessage(_ raw: String) -> String {
 		guard let root = try? JSONValue.parse(raw) else { return "" }
 		if let msg = root["error"]?["message"]?.stringValue, !msg.isEmpty { return msg }
 		return root["message"]?.stringValue ?? ""
 	}
 
-	private nonisolated func normalize(_ url: String) -> String {
+	private func normalize(_ url: String) -> String {
 		var trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
 		while trimmed.hasSuffix("/") { trimmed.removeLast() }
 		return trimmed.isEmpty ? defaultCloudServerUrl : trimmed

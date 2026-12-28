@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import AstraviaKit
 
-private actor FakeCloudAPI: CloudAPI {
+private final class FakeCloudAPI: CloudAPI {
 	var failFirstFetchMe = false
 	var refreshCount = 0
 	var appended: [CloudMessage] = []
@@ -128,7 +128,7 @@ struct CloudChatTests {
 		#expect(model.messages.count == 2)
 		#expect(model.messages.last?.content == "Hello iOS")
 		#expect(model.messages.last?.reasoning == "think")
-		#expect(await api.getAppendedCount() == 2)
+		#expect(api.getAppendedCount() == 2)
 
 		model.signOut()
 		#expect(!model.authenticated)
@@ -139,11 +139,11 @@ struct CloudChatTests {
 		secrets.set(CloudChatModel.accessTokenKey, "a1")
 		secrets.set(CloudChatModel.refreshTokenKey, "r1")
 		let api = FakeCloudAPI()
-		await api.setFailFirstFetchMe(true)
+		api.setFailFirstFetchMe(true)
 		let model = CloudChatModel(settings: MemoryKeyValueStore(), secrets: secrets, api: api)
 		model.start()
 		try? await Task.sleep(for: .milliseconds(80))
-		#expect(await api.getRefreshCount() == 1)
+		#expect(api.getRefreshCount() == 1)
 		#expect(model.authenticated)
 		#expect(secrets.get(CloudChatModel.accessTokenKey) == "arefreshed")
 	}

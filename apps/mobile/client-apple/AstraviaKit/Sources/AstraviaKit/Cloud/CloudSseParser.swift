@@ -18,7 +18,7 @@ public struct CloudStreamChunk: Equatable, Sendable {
 
 /// Pure parser for OpenAI Chat Completions SSE `data:` lines.
 public enum CloudSseParser {
-	public nonisolated static func parseOpenAiSseDataLine(_ rawLine: String) -> CloudStreamChunk? {
+	public static func parseOpenAiSseDataLine(_ rawLine: String) -> CloudStreamChunk? {
 		let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
 		guard !line.isEmpty, !line.hasPrefix(":"), line.hasPrefix("data:") else { return nil }
 		let payload = String(line.dropFirst(5)).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -35,7 +35,7 @@ public enum CloudSseParser {
 		return chunk.isEmpty ? nil : chunk
 	}
 
-	private nonisolated static func extractText(_ value: JSONValue?) -> String {
+	private static func extractText(_ value: JSONValue?) -> String {
 		guard let value else { return "" }
 		if let text = value.stringValue { return text }
 		if let parts = value.arrayValue {
