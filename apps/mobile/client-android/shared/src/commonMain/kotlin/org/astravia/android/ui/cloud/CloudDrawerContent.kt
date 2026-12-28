@@ -20,16 +20,22 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.DesktopWindows
 import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.Logout
 import androidx.compose.material.icons.outlined.QrCodeScanner
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -49,15 +55,22 @@ import org.astravia.android.domain.cloud.CloudConversationSummary
 import org.astravia.android.domain.cloud.CloudState
 import org.astravia.android.resources.Res
 import org.astravia.android.resources.app_name
+import org.astravia.android.resources.cancel
 import org.astravia.android.resources.close
 import org.astravia.android.resources.cloud_auth_sign_out
 import org.astravia.android.resources.cloud_auth_sign_out_confirm
 import org.astravia.android.resources.cloud_chat_delete
 import org.astravia.android.resources.cloud_chat_delete_confirm
 import org.astravia.android.resources.cloud_chat_empty_history
+import org.astravia.android.resources.cloud_chat_no_search_results
 import org.astravia.android.resources.cloud_chat_pin
+import org.astravia.android.resources.cloud_chat_rename
+import org.astravia.android.resources.cloud_chat_rename_title
+import org.astravia.android.resources.cloud_chat_search_hint
+import org.astravia.android.resources.cloud_chat_title_label
 import org.astravia.android.resources.cloud_chat_unpin
 import org.astravia.android.resources.cloud_chat_untitled
+import org.astravia.android.resources.save
 import org.astravia.android.resources.cloud_drawer_computers
 import org.astravia.android.resources.cloud_drawer_connect
 import org.astravia.android.resources.cloud_drawer_connecting
@@ -65,7 +78,9 @@ import org.astravia.android.resources.cloud_drawer_history
 import org.astravia.android.resources.cloud_drawer_no_computers
 import org.astravia.android.resources.cloud_drawer_pair_qr
 import org.astravia.android.resources.cloud_drawer_quota_remaining
+import org.astravia.android.resources.cloud_drawer_refresh
 import org.astravia.android.resources.cloud_drawer_sessions_running
+import org.astravia.android.resources.cloud_drawer_settings
 import org.astravia.android.resources.cloud_mode_cloud
 import org.astravia.android.resources.cloud_mode_computer
 import org.astravia.android.resources.cloud_new_chat
@@ -84,15 +99,32 @@ fun CloudDrawerContent(
     onModeChange: (AppMode) -> Unit,
     onNewChat: () -> Unit,
     onSelectConversation: (String) -> Unit,
+    onRenameConversation: (String, String) -> Unit = { _, _ -> },
     onPinConversation: (String, Boolean) -> Unit,
     onDeleteConversation: (String) -> Unit,
     onConnectOnlineDesktop: (String) -> Unit,
     onOpenQrPairing: () -> Unit,
+    onRefreshDesktops: () -> Unit = {},
+    onOpenSettings: () -> Unit = {},
     onSignOut: () -> Unit,
     onClose: () -> Unit,
 ) {
     var deleting by remember { mutableStateOf<CloudConversationSummary?>(null) }
+    var renaming by remember { mutableStateOf<CloudConversationSummary?>(null) }
+    var searchQuery by remember { mutableStateOf("") }
     var confirmSignOut by remember { mutableStateOf(false) }
+
+    val filteredConversations =
+        remember(state.conversations, searchQuery) {
+            val q = searchQuery.trim().lowercase()
+            if (q.isEmpty()) {
+                state.conversations
+            } else {
+                state.conversations.filter {
+                    it.title.lowercase().contains(q) || it.lastMessagePreview.lowercase().contains(q)
+                }
+            }
+        }
 
     Column(
         Modifier
@@ -146,6 +178,22 @@ fun CloudDrawerContent(
                     Text(stringResource(Res.string.cloud_new_chat), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
                 }
             }
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                placeholder = { Text(stringResource(Res.string.cloud_chat_search_hint), style = MaterialTheme.typography.bodySmall) },
+                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                trailingIcon = {
+                    if (searchQuery.isNotEmpty()) {
+                        IconButton(onClick = { searchQuery = "" }, modifier = Modifier.size(28.dp)) {
+                            Icon(Icons.Filled.Close, contentDescription = stringResource(Res.string.close), modifier = Modifier.size(16.dp))
+                        }
+                    }
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
 
         Spacer(Modifier.height(12.dp))
@@ -163,17 +211,17 @@ fun CloudDrawerContent(
                     modifier = Modifier.padding(vertical = 6.dp, horizontal = 4.dp),
                 )
             }
-            if (state.conversations.isEmpty()) {
+            if (filteredConversations.isEmpty()) {
                 item {
                     Text(
-                        stringResource(Res.string.cloud_chat_empty_history),
+                        stringResource(if (searchQuery.isBlank()) Res.string.cloud_chat_empty_history else Res.string.cloud_chat_no_search_results),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
                     )
                 }
             } else {
-                items(state.conversations, key = { it.id }) { conv ->
+                items(filteredConversations, key = { it.id }) { conv ->
                     val selected = conv.id == state.activeConversationId
                     Surface(
                         shape = RoundedCornerShape(12.dp),
@@ -203,25 +251,36 @@ fun CloudDrawerContent(
                                 }
                             }
                             IconButton(
+                                onClick = { renaming = conv },
+                                modifier = Modifier.size(30.dp),
+                            ) {
+                                Icon(
+                                    Icons.Filled.Edit,
+                                    contentDescription = stringResource(Res.string.cloud_chat_rename),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                            }
+                            IconButton(
                                 onClick = { onPinConversation(conv.id, !conv.pinned) },
-                                modifier = Modifier.size(32.dp),
+                                modifier = Modifier.size(30.dp),
                             ) {
                                 Icon(
                                     Icons.Filled.PushPin,
                                     contentDescription = stringResource(if (conv.pinned) Res.string.cloud_chat_unpin else Res.string.cloud_chat_pin),
                                     tint = if (conv.pinned) MaterialTheme.workColors.blue else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(16.dp),
+                                    modifier = Modifier.size(15.dp),
                                 )
                             }
                             IconButton(
                                 onClick = { deleting = conv },
-                                modifier = Modifier.size(32.dp),
+                                modifier = Modifier.size(30.dp),
                             ) {
                                 Icon(
                                     Icons.Filled.Delete,
                                     contentDescription = stringResource(Res.string.cloud_chat_delete),
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(16.dp),
+                                    modifier = Modifier.size(15.dp),
                                 )
                             }
                         }
@@ -242,6 +301,13 @@ fun CloudDrawerContent(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.weight(1f),
                     )
+                    IconButton(onClick = onRefreshDesktops, modifier = Modifier.size(32.dp)) {
+                        Icon(
+                            Icons.Filled.Refresh,
+                            contentDescription = stringResource(Res.string.cloud_drawer_refresh),
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
                     TextButton(onClick = onOpenQrPairing, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) {
                         Icon(Icons.Outlined.QrCodeScanner, contentDescription = null, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.size(4.dp))
@@ -309,7 +375,12 @@ fun CloudDrawerContent(
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(Modifier.weight(1f)) {
+            Column(
+                Modifier
+                    .weight(1f)
+                    .clickable(onClick = onOpenSettings)
+                    .padding(vertical = 2.dp),
+            ) {
                 Text(
                     state.user?.displayName.orEmpty(),
                     style = MaterialTheme.typography.bodyMedium,
@@ -336,12 +407,43 @@ fun CloudDrawerContent(
                     )
                 }
             }
+            IconButton(onClick = onOpenSettings) {
+                Icon(Icons.Outlined.Settings, contentDescription = stringResource(Res.string.cloud_drawer_settings))
+            }
             IconButton(onClick = { confirmSignOut = true }) {
                 Icon(Icons.Outlined.Logout, contentDescription = stringResource(Res.string.cloud_auth_sign_out))
             }
         }
     }
 
+    renaming?.let { target ->
+        var draftTitle by remember(target.id) { mutableStateOf(target.title) }
+        AlertDialog(
+            onDismissRequest = { renaming = null },
+            title = { Text(stringResource(Res.string.cloud_chat_rename_title)) },
+            text = {
+                OutlinedTextField(
+                    value = draftTitle,
+                    onValueChange = { draftTitle = it },
+                    label = { Text(stringResource(Res.string.cloud_chat_title_label)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = draftTitle.isNotBlank(),
+                    onClick = {
+                        onRenameConversation(target.id, draftTitle.trim())
+                        renaming = null
+                    },
+                ) { Text(stringResource(Res.string.save)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { renaming = null }) { Text(stringResource(Res.string.cancel)) }
+            },
+        )
+    }
     deleting?.let { target ->
         AstraviaConfirmDialog(
             title = stringResource(Res.string.cloud_chat_delete),

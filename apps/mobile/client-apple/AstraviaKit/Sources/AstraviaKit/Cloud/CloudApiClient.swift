@@ -5,16 +5,27 @@ public protocol CloudAPI: Sendable {
 	func login2FA(serverUrl: String, challenge: String, code: String, deviceId: String, deviceName: String) async throws -> CloudAuthResult
 	func register(serverUrl: String, username: String, password: String, nickname: String, deviceId: String, deviceName: String) async throws -> CloudAuthResult
 	func refresh(serverUrl: String, refreshToken: String) async throws -> (accessToken: String, refreshToken: String)
+	func exchangeOAuthCode(serverUrl: String, code: String, codeVerifier: String) async throws -> (accessToken: String, refreshToken: String)
+	func createWebHandoffUrl(serverUrl: String, accessToken: String, next: String) async throws -> String
 	func logout(serverUrl: String, accessToken: String, refreshToken: String?) async
 	func fetchMe(serverUrl: String, accessToken: String) async throws -> CloudUser
+	func updateProfile(serverUrl: String, accessToken: String, nickname: String) async throws -> CloudUser
+	func changePassword(serverUrl: String, accessToken: String, oldPassword: String, newPassword: String) async throws
 	func fetchSubscription(serverUrl: String, accessToken: String) async throws -> CloudSubscription
+	func redeemCode(serverUrl: String, accessToken: String, code: String) async throws -> CloudRedeemResult
+	func fetchUsageSeries(serverUrl: String, accessToken: String, days: Int) async throws -> CloudUsageSeries
+	func fetchAnnouncements(serverUrl: String, accessToken: String) async throws -> [CloudAnnouncement]
+	func markAnnouncementRead(serverUrl: String, accessToken: String, announcementId: String) async throws
 	func fetchModels(serverUrl: String, accessToken: String) async throws -> [CloudModelOption]
+	func fetchMarketSkills(serverUrl: String, accessToken: String) async throws -> [CloudMarketSkill]
+	func generateImage(serverUrl: String, accessToken: String, model: String, prompt: String) async throws -> CloudAttachment
 	func listConversations(serverUrl: String, accessToken: String) async throws -> [CloudConversationSummary]
 	func createConversation(serverUrl: String, accessToken: String, model: String, title: String, systemPrompt: String) async throws -> CloudConversationSummary
 	func getConversation(serverUrl: String, accessToken: String, conversationId: String) async throws -> (CloudConversationSummary, [CloudMessage])
-	func updateConversation(serverUrl: String, accessToken: String, conversationId: String, title: String?, model: String?, pinned: Bool?) async throws -> CloudConversationSummary
+	func updateConversation(serverUrl: String, accessToken: String, conversationId: String, title: String?, model: String?, systemPrompt: String?, pinned: Bool?) async throws -> CloudConversationSummary
 	func deleteConversation(serverUrl: String, accessToken: String, conversationId: String) async throws
 	func appendMessages(serverUrl: String, accessToken: String, conversationId: String, messages: [CloudMessage]) async throws -> (CloudConversationSummary, [CloudMessage])
+	func truncateConversation(serverUrl: String, accessToken: String, conversationId: String, fromMessageId: String) async throws -> CloudConversationSummary
 	func listOnlineDesktops(serverUrl: String, accessToken: String) async throws -> [CloudOnlineDesktop]
 	func requestDesktopPair(serverUrl: String, accessToken: String, targetDeviceId: String, mobileDeviceId: String, mobileDeviceName: String, mobileIdentityKey: String) async throws -> CloudPairRequestState
 	func pollDesktopPairRequest(serverUrl: String, accessToken: String, requestId: String) async throws -> CloudPairRequestState
@@ -23,6 +34,8 @@ public protocol CloudAPI: Sendable {
 		accessToken: String,
 		model: String,
 		messages: [CloudMessage],
+		systemPrompt: String,
+		reasoningEffort: CloudReasoningEffort,
 		onDelta: @MainActor (String) -> Void,
 		onReasoningDelta: @MainActor (String) -> Void
 	) async throws
@@ -91,6 +104,36 @@ public final class URLSessionCloudAPI: CloudAPI, Sendable {
 		return (access, nextRefresh.isEmpty ? refreshToken : nextRefresh)
 	}
 
+	public func exchangeOAuthCode(serverUrl: String, code: String, codeVerifier: String) async throws -> (accessToken: String, refreshToken: String) {
+		let data = try await sendJSON(
+			url: "\(normalize(serverUrl))/api/v1/auth/token",
+			method: "POST",
+			body: [
+				"code": code,
+				"code_verifier": codeVerifier,
+			]
+		)
+		let access = data["access_token"]?.stringValue ?? ""
+		let refresh = data["refresh_token"]?.stringValue ?? ""
+		guard !access.isEmpty else {
+			throw CloudAPIError(statusCode: 401, code: 40100, message: "Invalid OAuth token response")
+		}
+		return (access, refresh)
+	}
+
+	public func createWebHandoffUrl(serverUrl: String, accessToken: String, next: String = "/wallet") async throws -> String {
+		let data = try await sendJSON(
+			url: "\(normalize(serverUrl))/api/v1/auth/web-handoff",
+			method: "POST",
+			bearer: accessToken,
+			body: ["next": next]
+		)
+		guard let url = data["url"]?.stringValue, !url.isEmpty else {
+			throw CloudAPIError(statusCode: 500, code: 50000, message: "Missing web handoff URL")
+		}
+		return url
+	}
+
 	public func logout(serverUrl: String, accessToken: String, refreshToken: String?) async {
 		var body: [String: Any] = [:]
 		if let refreshToken, !refreshToken.isEmpty { body["refresh_token"] = refreshToken }
@@ -112,6 +155,96 @@ public final class URLSessionCloudAPI: CloudAPI, Sendable {
 			avatar: data["avatar"]?.stringValue ?? "",
 			isActive: data["is_active"]?.boolValue ?? true,
 			createdAt: data["created_at"]?.stringValue ?? ""
+		)
+	}
+
+	public func updateProfile(serverUrl: String, accessToken: String, nickname: String) async throws -> CloudUser {
+		let data = try await sendJSON(
+			url: "\(normalize(serverUrl))/api/v1/users/me",
+			method: "PUT",
+			bearer: accessToken,
+			body: ["nickname": nickname]
+		)
+		return CloudUser(
+			id: Int(data["id"]?.numberValue ?? 0),
+			username: data["username"]?.stringValue ?? "",
+			nickname: data["nickname"]?.stringValue ?? "",
+			email: data["email"]?.stringValue ?? "",
+			avatar: data["avatar"]?.stringValue ?? "",
+			isActive: data["is_active"]?.boolValue ?? true,
+			createdAt: data["created_at"]?.stringValue ?? ""
+		)
+	}
+
+	public func changePassword(serverUrl: String, accessToken: String, oldPassword: String, newPassword: String) async throws {
+		_ = try await sendJSON(
+			url: "\(normalize(serverUrl))/api/v1/auth/password/change",
+			method: "POST",
+			bearer: accessToken,
+			body: [
+				"old_password": oldPassword,
+				"new_password": newPassword,
+			]
+		)
+	}
+
+	public func redeemCode(serverUrl: String, accessToken: String, code: String) async throws -> CloudRedeemResult {
+		let data = try await sendJSON(
+			url: "\(normalize(serverUrl))/api/v1/redeem",
+			method: "POST",
+			bearer: accessToken,
+			body: ["code": code]
+		)
+		let granted = data["granted"]
+		return CloudRedeemResult(
+			quotaTokens: Int64(granted?["quotaTokens"]?.numberValue ?? 0),
+			budgetCost: granted?["budgetCost"]?.numberValue ?? 0
+		)
+	}
+
+	public func fetchUsageSeries(serverUrl: String, accessToken: String, days: Int = 30) async throws -> CloudUsageSeries {
+		let data = try await sendJSON(
+			url: "\(normalize(serverUrl))/api/v1/usage/me/series?days=\(days)",
+			method: "GET",
+			bearer: accessToken
+		)
+		let points = (data["points"]?.arrayValue ?? []).map { obj in
+			CloudUsagePoint(
+				date: obj["date"]?.stringValue ?? "",
+				credits: obj["credits"]?.numberValue ?? 0,
+				tokens: Int64(obj["tokens"]?.numberValue ?? 0),
+				requests: Int64(obj["requests"]?.numberValue ?? 0)
+			)
+		}
+		return CloudUsageSeries(
+			points: points,
+			totalCredits: points.reduce(0) { $0 + $1.credits },
+			totalTokens: points.reduce(0) { $0 + $1.tokens },
+			totalRequests: points.reduce(0) { $0 + $1.requests }
+		)
+	}
+
+	public func fetchAnnouncements(serverUrl: String, accessToken: String) async throws -> [CloudAnnouncement] {
+		let data = try await sendJSON(url: "\(normalize(serverUrl))/api/v1/announcements", method: "GET", bearer: accessToken)
+		return (data["list"]?.arrayValue ?? []).compactMap { obj in
+			let id = obj["id"]?.stringValue ?? ""
+			guard !id.isEmpty else { return nil }
+			return CloudAnnouncement(
+				id: id,
+				title: obj["title"]?.stringValue ?? "",
+				content: obj["content"]?.stringValue ?? "",
+				level: (obj["level"]?.stringValue).flatMap { $0.isEmpty ? nil : $0 } ?? "info",
+				createdAt: obj["created_at"]?.stringValue ?? "",
+				read: obj["read"]?.boolValue ?? false
+			)
+		}
+	}
+
+	public func markAnnouncementRead(serverUrl: String, accessToken: String, announcementId: String) async throws {
+		_ = try await sendJSON(
+			url: "\(normalize(serverUrl))/api/v1/announcements/\(announcementId)/read",
+			method: "POST",
+			bearer: accessToken
 		)
 	}
 
@@ -145,7 +278,7 @@ public final class URLSessionCloudAPI: CloudAPI, Sendable {
 		for provider in providers.values {
 			for item in provider["models"]?.arrayValue ?? [] {
 				let category = item["category"]?.stringValue ?? "text"
-				guard category == "text" else { continue }
+				guard category == "text" || category == "image" else { continue }
 				let modelId = (item["modelId"]?.stringValue).flatMap { $0.isEmpty ? nil : $0 } ?? (item["id"]?.stringValue ?? "")
 				guard !modelId.isEmpty, seen.insert(modelId).inserted else { continue }
 				results.append(
@@ -162,6 +295,62 @@ public final class URLSessionCloudAPI: CloudAPI, Sendable {
 			}
 		}
 		return results
+	}
+
+	public func fetchMarketSkills(serverUrl: String, accessToken: String) async throws -> [CloudMarketSkill] {
+		let data = try await sendJSON(url: "\(normalize(serverUrl))/api/v1/abilities/market?type=skill", method: "GET", bearer: accessToken)
+		let rows: [JSONValue] =
+			data.arrayValue
+			?? data["items"]?.arrayValue
+			?? data["list"]?.arrayValue
+			?? []
+		return rows.compactMap { obj in
+			let slug = obj["slug"]?.stringValue ?? ""
+			let name = (obj["name"]?.stringValue).flatMap { $0.isEmpty ? nil : $0 } ?? slug
+			guard !slug.isEmpty || !name.isEmpty else { return nil }
+			let desc = obj["description"]?.stringValue ?? ""
+			let prompt = (obj["detail"]?["prompt"]?.stringValue).flatMap { $0.isEmpty ? nil : $0 }
+				?? (obj["config"]?["system_prompt"]?.stringValue).flatMap { $0.isEmpty ? nil : $0 }
+				?? desc
+			return CloudMarketSkill(slug: slug.isEmpty ? name : slug, name: name, description: desc, prompt: prompt)
+		}
+	}
+
+	public func generateImage(serverUrl: String, accessToken: String, model: String, prompt: String) async throws -> CloudAttachment {
+		guard let url = URL(string: "\(normalize(serverUrl))/llm/v1/images/generations") else {
+			throw CloudAPIError(statusCode: 0, code: -1, message: "Invalid server URL")
+		}
+		var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 120)
+		request.httpMethod = "POST"
+		request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+		request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+		let payload: [String: Any] = [
+			"model": model,
+			"prompt": prompt,
+			"n": 1,
+			"response_format": "b64_json",
+		]
+		request.httpBody = try JSONSerialization.data(withJSONObject: payload)
+		let (data, response) = try await URLSession.shared.data(for: request)
+		guard let http = response as? HTTPURLResponse else {
+			throw CloudAPIError(statusCode: 0, code: -1, message: "Invalid HTTP response")
+		}
+		guard (200...299).contains(http.statusCode) else {
+			let raw = String(data: data, encoding: .utf8) ?? ""
+			let msg = extractErrorMessage(raw)
+			throw CloudAPIError(statusCode: http.statusCode, code: http.statusCode, message: msg.isEmpty ? "HTTP \(http.statusCode)" : msg)
+		}
+		let root = try? JSONValue.parse(data)
+		guard let first = root?["data"]?.arrayValue?.first else {
+			throw CloudAPIError(statusCode: http.statusCode, code: 50000, message: "Empty image generation response")
+		}
+		if let b64 = first["b64_json"]?.stringValue, !b64.isEmpty {
+			return CloudAttachment(kind: "image", name: "generated.png", mimeType: "image/png", dataUrl: "data:image/png;base64,\(b64)")
+		}
+		if let imgUrl = first["url"]?.stringValue, !imgUrl.isEmpty {
+			return CloudAttachment(kind: "image", name: "generated.png", mimeType: "image/png", dataUrl: imgUrl)
+		}
+		throw CloudAPIError(statusCode: http.statusCode, code: 50000, message: "No image payload returned")
 	}
 
 	public func listConversations(serverUrl: String, accessToken: String) async throws -> [CloudConversationSummary] {
@@ -186,10 +375,11 @@ public final class URLSessionCloudAPI: CloudAPI, Sendable {
 		return (parseConversation(convValue), messages)
 	}
 
-	public func updateConversation(serverUrl: String, accessToken: String, conversationId: String, title: String?, model: String?, pinned: Bool?) async throws -> CloudConversationSummary {
+	public func updateConversation(serverUrl: String, accessToken: String, conversationId: String, title: String?, model: String?, systemPrompt: String? = nil, pinned: Bool?) async throws -> CloudConversationSummary {
 		var body: [String: Any] = [:]
 		if let title { body["title"] = title }
 		if let model { body["model"] = model }
+		if let systemPrompt { body["system_prompt"] = systemPrompt }
 		if let pinned { body["pinned"] = pinned }
 		let data = try await sendJSON(url: "\(normalize(serverUrl))/api/v1/cloud-chats/\(conversationId)", method: "PATCH", bearer: accessToken, body: body)
 		return parseConversation(data)
@@ -205,6 +395,18 @@ public final class URLSessionCloudAPI: CloudAPI, Sendable {
 			if !msg.id.isEmpty { item["id"] = msg.id }
 			if !msg.reasoning.isEmpty { item["reasoning"] = msg.reasoning }
 			if !msg.model.isEmpty { item["model"] = msg.model }
+			if !msg.attachments.isEmpty {
+				item["attachments"] = msg.attachments.map { att -> [String: Any] in
+					var encodedAtt: [String: Any] = [
+						"kind": att.kind,
+						"name": att.name,
+						"mime_type": att.mimeType,
+					]
+					if !att.dataUrl.isEmpty { encodedAtt["data_url"] = att.dataUrl }
+					if !att.textContent.isEmpty { encodedAtt["text_content"] = att.textContent }
+					return encodedAtt
+				}
+			}
 			return item
 		}
 		let data = try await sendJSON(
@@ -218,6 +420,19 @@ public final class URLSessionCloudAPI: CloudAPI, Sendable {
 		}
 		let saved = (data["messages"]?.arrayValue ?? []).map(parseMessage)
 		return (parseConversation(convValue), saved)
+	}
+
+	public func truncateConversation(serverUrl: String, accessToken: String, conversationId: String, fromMessageId: String) async throws -> CloudConversationSummary {
+		let data = try await sendJSON(
+			url: "\(normalize(serverUrl))/api/v1/cloud-chats/\(conversationId)/truncate",
+			method: "POST",
+			bearer: accessToken,
+			body: ["from_message_id": fromMessageId]
+		)
+		guard let convValue = data["conversation"] else {
+			throw CloudAPIError(statusCode: 500, code: 50000, message: "Invalid truncate response")
+		}
+		return parseConversation(convValue)
 	}
 
 	public func listOnlineDesktops(serverUrl: String, accessToken: String) async throws -> [CloudOnlineDesktop] {
@@ -267,6 +482,8 @@ public final class URLSessionCloudAPI: CloudAPI, Sendable {
 		accessToken: String,
 		model: String,
 		messages: [CloudMessage],
+		systemPrompt: String = "",
+		reasoningEffort: CloudReasoningEffort = .auto,
 		onDelta: @MainActor (String) -> Void,
 		onReasoningDelta: @MainActor (String) -> Void
 	) async throws {
@@ -278,11 +495,38 @@ public final class URLSessionCloudAPI: CloudAPI, Sendable {
 		request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
 		request.setValue("application/json", forHTTPHeaderField: "Content-Type")
 		request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
-		let payload: [String: Any] = [
+		var encodedMessages: [[String: Any]] = []
+		if !systemPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+			encodedMessages.append(["role": "system", "content": systemPrompt.trimmingCharacters(in: .whitespacesAndNewlines)])
+		}
+		for msg in messages {
+			let textAttachments = msg.attachments.filter { !$0.textContent.isEmpty }
+			var text = msg.content
+			if !textAttachments.isEmpty {
+				let blocks = textAttachments.map { "[Attachment: \($0.name)]\n\($0.textContent)" }.joined(separator: "\n\n")
+				text = text.isEmpty ? blocks : "\(text)\n\n\(blocks)"
+			}
+			let images = msg.attachments.filter { $0.dataUrl.hasPrefix("data:image/") }
+			if msg.role == "user" && !images.isEmpty {
+				var parts: [[String: Any]] = [
+					["type": "text", "text": text.isEmpty ? "Please inspect the attached image." : text]
+				]
+				for img in images {
+					parts.append(["type": "image_url", "image_url": ["url": img.dataUrl]])
+				}
+				encodedMessages.append(["role": msg.role, "content": parts])
+			} else {
+				encodedMessages.append(["role": msg.role, "content": text])
+			}
+		}
+		var payload: [String: Any] = [
 			"model": model,
 			"stream": true,
-			"messages": messages.map { ["role": $0.role, "content": $0.content] },
+			"messages": encodedMessages,
 		]
+		if reasoningEffort != .auto {
+			payload["reasoning_effort"] = reasoningEffort.rawValue
+		}
 		request.httpBody = try JSONSerialization.data(withJSONObject: payload)
 
 		let (bytes, response) = try await URLSession.shared.bytes(for: request)
@@ -363,13 +607,25 @@ public final class URLSessionCloudAPI: CloudAPI, Sendable {
 	}
 
 	private func parseMessage(_ obj: JSONValue) -> CloudMessage {
-		CloudMessage(
+		let attachments: [CloudAttachment] = (obj["attachments"]?.arrayValue ?? []).compactMap { att in
+			let name = att["name"]?.stringValue ?? ""
+			guard !name.isEmpty else { return nil }
+			return CloudAttachment(
+				kind: (att["kind"]?.stringValue).flatMap { $0.isEmpty ? nil : $0 } ?? "file",
+				name: name,
+				mimeType: (att["mime_type"]?.stringValue).flatMap { $0.isEmpty ? nil : $0 } ?? "application/octet-stream",
+				dataUrl: att["data_url"]?.stringValue ?? "",
+				textContent: att["text_content"]?.stringValue ?? ""
+			)
+		}
+		return CloudMessage(
 			id: obj["id"]?.stringValue ?? "",
 			conversationId: obj["conversation_id"]?.stringValue ?? "",
 			role: obj["role"]?.stringValue ?? "assistant",
 			content: obj["content"]?.stringValue ?? "",
 			reasoning: obj["reasoning"]?.stringValue ?? "",
 			model: obj["model"]?.stringValue ?? "",
+			attachments: attachments,
 			createdAt: Int64(obj["created_at"]?.numberValue ?? 0)
 		)
 	}

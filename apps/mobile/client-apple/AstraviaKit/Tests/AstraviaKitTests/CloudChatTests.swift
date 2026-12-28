@@ -8,6 +8,9 @@ private final class FakeCloudAPI: CloudAPI {
 	var refreshCount = 0
 	var appended: [CloudMessage] = []
 	var created: [CloudConversationSummary] = []
+	var lastSystemPrompt = ""
+	var lastReasoningEffort: CloudReasoningEffort = .auto
+	var lastTruncatedFromId: String?
 
 	func setFailFirstFetchMe(_ value: Bool) { failFirstFetchMe = value }
 	func getRefreshCount() -> Int { refreshCount }
@@ -30,6 +33,14 @@ private final class FakeCloudAPI: CloudAPI {
 		return ("arefreshed", "r2")
 	}
 
+	func exchangeOAuthCode(serverUrl: String, code: String, codeVerifier: String) async throws -> (accessToken: String, refreshToken: String) {
+		("oauth-access", "oauth-refresh")
+	}
+
+	func createWebHandoffUrl(serverUrl: String, accessToken: String, next: String) async throws -> String {
+		"\(serverUrl)/auth/handoff?next=\(next)#token=test"
+	}
+
 	func logout(serverUrl: String, accessToken: String, refreshToken: String?) async {}
 
 	func fetchMe(serverUrl: String, accessToken: String) async throws -> CloudUser {
@@ -40,12 +51,41 @@ private final class FakeCloudAPI: CloudAPI {
 		return CloudUser(id: 1, username: "alice", nickname: "Alice")
 	}
 
+	func updateProfile(serverUrl: String, accessToken: String, nickname: String) async throws -> CloudUser {
+		CloudUser(id: 1, username: "alice", nickname: nickname)
+	}
+
+	func changePassword(serverUrl: String, accessToken: String, oldPassword: String, newPassword: String) async throws {}
+
+	func redeemCode(serverUrl: String, accessToken: String, code: String) async throws -> CloudRedeemResult {
+		CloudRedeemResult(quotaTokens: 5000, budgetCost: 0.01)
+	}
+
+	func fetchUsageSeries(serverUrl: String, accessToken: String, days: Int) async throws -> CloudUsageSeries {
+		CloudUsageSeries(points: [CloudUsagePoint(date: "2026-12-28", credits: 1.25, tokens: 1200, requests: 4)], totalCredits: 1.25, totalTokens: 1200, totalRequests: 4)
+	}
+
+	func fetchAnnouncements(serverUrl: String, accessToken: String) async throws -> [CloudAnnouncement] { [] }
+
+	func markAnnouncementRead(serverUrl: String, accessToken: String, announcementId: String) async throws {}
+
 	func fetchSubscription(serverUrl: String, accessToken: String) async throws -> CloudSubscription {
 		CloudSubscription(active: true, goEnabled: true, tierName: "Pro")
 	}
 
 	func fetchModels(serverUrl: String, accessToken: String) async throws -> [CloudModelOption] {
-		[CloudModelOption(id: "gpt-4o-mini", modelId: "gpt-4o-mini", name: "GPT-4o mini")]
+		[
+			CloudModelOption(id: "gpt-4o-mini", modelId: "gpt-4o-mini", name: "GPT-4o mini"),
+			CloudModelOption(id: "flux-1", modelId: "flux-1", name: "Flux", category: "image"),
+		]
+	}
+
+	func fetchMarketSkills(serverUrl: String, accessToken: String) async throws -> [CloudMarketSkill] {
+		[CloudMarketSkill(slug: "reviewer", name: "Reviewer", description: "Review code", prompt: "Review concisely.")]
+	}
+
+	func generateImage(serverUrl: String, accessToken: String, model: String, prompt: String) async throws -> CloudAttachment {
+		CloudAttachment(kind: "image", name: "generated.png", mimeType: "image/png", dataUrl: "data:image/png;base64,AA==")
 	}
 
 	func listConversations(serverUrl: String, accessToken: String) async throws -> [CloudConversationSummary] { created }
@@ -60,9 +100,11 @@ private final class FakeCloudAPI: CloudAPI {
 		(created.first!, appended)
 	}
 
-	func updateConversation(serverUrl: String, accessToken: String, conversationId: String, title: String?, model: String?, pinned: Bool?) async throws -> CloudConversationSummary {
+	func updateConversation(serverUrl: String, accessToken: String, conversationId: String, title: String?, model: String?, systemPrompt: String?, pinned: Bool?) async throws -> CloudConversationSummary {
 		var c = created.first!
 		if let title { c.title = title }
+		if let model { c.model = model }
+		if let systemPrompt { c.systemPrompt = systemPrompt }
 		if let pinned { c.pinned = pinned }
 		return c
 	}
@@ -76,6 +118,16 @@ private final class FakeCloudAPI: CloudAPI {
 		var c = created.first!
 		c.messageCount = appended.count
 		return (c, messages)
+	}
+
+	func truncateConversation(serverUrl: String, accessToken: String, conversationId: String, fromMessageId: String) async throws -> CloudConversationSummary {
+		lastTruncatedFromId = fromMessageId
+		if let idx = appended.firstIndex(where: { $0.id == fromMessageId }) {
+			appended.removeSubrange(idx...)
+		}
+		var c = created.first!
+		c.messageCount = appended.count
+		return c
 	}
 
 	func listOnlineDesktops(serverUrl: String, accessToken: String) async throws -> [CloudOnlineDesktop] { [] }
@@ -93,9 +145,13 @@ private final class FakeCloudAPI: CloudAPI {
 		accessToken: String,
 		model: String,
 		messages: [CloudMessage],
+		systemPrompt: String,
+		reasoningEffort: CloudReasoningEffort,
 		onDelta: @MainActor (String) -> Void,
 		onReasoningDelta: @MainActor (String) -> Void
 	) async throws {
+		lastSystemPrompt = systemPrompt
+		lastReasoningEffort = reasoningEffort
 		onReasoningDelta("think")
 		onDelta("Hello ")
 		onDelta("iOS")
@@ -156,5 +212,120 @@ struct CloudChatTests {
 		#expect(api.getRefreshCount() == 1)
 		#expect(model.authenticated)
 		#expect(secrets.get(CloudChatModel.accessTokenKey) == "arefreshed")
+	}
+
+	@Test func unpairedComputerModeDoesNotPersistAndFallsBackOnStartup() async throws {
+		let settings = MemoryKeyValueStore()
+		let api = FakeCloudAPI()
+		let model = CloudChatModel(settings: settings, secrets: MemoryKeyValueStore(), api: api)
+		_ = try await model.login(username: "alice", password: "secret")
+		await waitUntil { model.authenticated }
+
+		model.setMode(.computer, persist: false)
+		#expect(model.mode == .computer)
+		#expect(settings.get(CloudChatModel.appModeKey) == nil)
+
+		model.ensureValidStartupMode(paired: false)
+		#expect(model.mode == .cloud)
+
+		settings.set(CloudChatModel.appModeKey, AppMode.computer.rawValue)
+		let relaunched = CloudChatModel(settings: settings, secrets: MemoryKeyValueStore(), api: api)
+		_ = try await relaunched.login(username: "alice", password: "secret")
+		relaunched.ensureValidStartupMode(paired: false)
+		#expect(relaunched.mode == .cloud)
+	}
+
+	@Test func browserOAuthValidatesStateAndExchangesCode() async throws {
+		let api = FakeCloudAPI()
+		let secrets = MemoryKeyValueStore()
+		let model = CloudChatModel(settings: MemoryKeyValueStore(), secrets: secrets, api: api)
+		let authURL = model.startBrowserOAuth(serverUrl: "https://api.moulimouli.com")
+		let items = URLComponents(url: authURL, resolvingAgainstBaseURL: false)?.queryItems ?? []
+		#expect(items.first(where: { $0.name == "client" })?.value == "mobile")
+		#expect(items.first(where: { $0.name == "state" }) == nil)
+
+		let bad = try await model.completeBrowserOAuth(callbackURL: URL(string: "astravia://oauth/callback?code=c1&state=bad")!)
+		#expect(!bad)
+
+		let authURL2 = model.startBrowserOAuth(serverUrl: "https://api.moulimouli.com")
+		let redirectRaw = URLComponents(url: authURL2, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "client_redirect" })?.value ?? ""
+		let state = URLComponents(string: redirectRaw)?.queryItems?.first(where: { $0.name == "state" })?.value ?? ""
+		let ok = try await model.completeBrowserOAuth(callbackURL: URL(string: "astravia://oauth/callback?code=c2&state=\(state)")!)
+		await waitUntil { model.authenticated }
+		#expect(ok)
+		#expect(model.authenticated)
+		#expect(secrets.get(CloudChatModel.accessTokenKey) == "oauth-access")
+	}
+
+	@Test func accountActionsAndAgentPreferencesPersist() async throws {
+		let settings = MemoryKeyValueStore()
+		let api = FakeCloudAPI()
+		let model = CloudChatModel(settings: settings, secrets: MemoryKeyValueStore(), api: api)
+		_ = try await model.login(username: "alice", password: "secret")
+		await waitUntil { model.authenticated }
+
+		let updated = try await model.updateNickname("Alice iOS")
+		#expect(updated.displayName == "Alice iOS")
+		let redeemed = try await model.redeemCode("MM-IOS")
+		#expect(redeemed.quotaTokens == 5000)
+
+		model.refreshUsage(days: 7)
+		await waitUntil { model.usageSeries != nil }
+		#expect(model.usageSeries?.totalRequests == 4)
+
+		model.setDefaultSystemPrompt("Be crisp.")
+		model.setReasoningEffort(.high)
+		model.setAutoExpandThinking(true)
+
+		let reloaded = CloudChatModel(settings: settings, secrets: MemoryKeyValueStore(), api: api)
+		#expect(reloaded.defaultSystemPrompt == "Be crisp.")
+		#expect(reloaded.reasoningEffort == .high)
+		#expect(reloaded.autoExpandThinking)
+	}
+
+	@Test func multimodalSendRegenerateAndExportWork() async throws {
+		let api = FakeCloudAPI()
+		let model = CloudChatModel(settings: MemoryKeyValueStore(), secrets: MemoryKeyValueStore(), api: api)
+		_ = try await model.login(username: "alice", password: "secret")
+		await waitUntil { model.selectedModelId == "gpt-4o-mini" }
+
+		model.setDefaultSystemPrompt("Sys iOS")
+		model.setReasoningEffort(.medium)
+		let att = CloudAttachment(kind: "image", name: "pic.jpg", mimeType: "image/jpeg", dataUrl: "data:image/jpeg;base64,AA==")
+		model.sendMessage("Check", attachments: [att])
+		await waitUntil { !model.streaming && api.getAppendedCount() == 2 }
+
+		#expect(api.lastSystemPrompt == "Sys iOS")
+		#expect(api.lastReasoningEffort == .medium)
+		#expect(model.messages.first?.attachments.count == 1)
+
+		let userId = model.messages.first!.id
+		let assistantId = model.messages.last!.id
+		model.regenerateFrom(assistantId)
+		await waitUntil { api.lastTruncatedFromId == userId && !model.streaming }
+		#expect(api.lastTruncatedFromId == userId)
+
+		let md = model.exportConversationMarkdown()
+		#expect(md.contains("## User"))
+		#expect(md.contains("pic.jpg"))
+		#expect(md.contains("Hello iOS"))
+	}
+
+	@Test func cachesConversationsPersistsDraftAndGeneratesImages() async throws {
+		let settings = MemoryKeyValueStore()
+		let api = FakeCloudAPI()
+		let model = CloudChatModel(settings: settings, secrets: MemoryKeyValueStore(), api: api)
+		_ = try await model.login(username: "alice", password: "secret")
+		await waitUntil { model.selectedModelId == "gpt-4o-mini" && !model.marketSkills.isEmpty }
+
+		model.setDraftText("ios draft")
+		model.selectModel("flux-1")
+		model.sendMessage("a cute cat")
+		await waitUntil { !model.streaming && api.getAppendedCount() == 2 }
+		#expect(model.messages.last?.attachments.first?.kind == "image")
+
+		let reloaded = CloudChatModel(settings: settings, secrets: MemoryKeyValueStore(), api: api)
+		#expect(reloaded.draftText == "ios draft")
+		#expect(reloaded.conversations.count == 1)
 	}
 }

@@ -23,8 +23,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.DesktopWindows
 import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -56,6 +58,7 @@ import kotlin.math.sin
 import org.jetbrains.compose.resources.stringResource
 import org.astravia.android.app.APP_VERSION
 import org.astravia.android.app.ThemeMode
+import org.astravia.android.domain.cloud.CloudOnlineDesktop
 import org.astravia.android.domain.remote.link.LinkIndicator
 import org.astravia.android.domain.work.MirrorPreferences
 import org.astravia.android.domain.work.MirrorState
@@ -65,6 +68,14 @@ import org.astravia.android.resources.back
 import org.astravia.android.resources.cloud_account_section
 import org.astravia.android.resources.cloud_account_sign_in_cta
 import org.astravia.android.resources.cloud_auth_sign_out
+import org.astravia.android.resources.cloud_drawer_connect
+import org.astravia.android.resources.cloud_drawer_connecting
+import org.astravia.android.resources.cloud_settings_account_subtitle
+import org.astravia.android.resources.cloud_settings_account_title
+import org.astravia.android.resources.cloud_settings_agent_subtitle
+import org.astravia.android.resources.cloud_settings_agent_title
+import org.astravia.android.resources.cloud_settings_computers_header
+import org.astravia.android.resources.cloud_settings_general_header
 import org.astravia.android.resources.link_live
 import org.astravia.android.resources.remote_control
 import org.astravia.android.resources.settings_background_link
@@ -129,6 +140,11 @@ fun SettingsScreen(
     cloudUserName: String? = null,
     onCloudSignIn: (() -> Unit)? = null,
     onCloudSignOut: (() -> Unit)? = null,
+    onOpenAccount: (() -> Unit)? = null,
+    onOpenCloudAgent: (() -> Unit)? = null,
+    onlineDesktops: List<CloudOnlineDesktop> = emptyList(),
+    pairingDesktopId: String? = null,
+    onConnectOnlineDesktop: (String) -> Unit = {},
 ) {
     var confirmUnpair by remember { mutableStateOf(false) }
     val preferences = state.preferences
@@ -153,23 +169,60 @@ fun SettingsScreen(
             if (onCloudSignIn != null || onCloudSignOut != null) {
                 Section(header = stringResource(Res.string.cloud_account_section)) {
                     if (cloudUserName != null) {
-                        button(
-                            "${stringResource(Res.string.cloud_auth_sign_out)} ($cloudUserName)",
-                            onClick = { onCloudSignOut?.invoke() },
-                            role = ButtonRole.Destructive,
-                            tag = "settings.cloudSignOut",
-                        )
+                        if (onOpenAccount != null) {
+                            button(
+                                "$cloudUserName · ${stringResource(Res.string.cloud_settings_account_title)}",
+                                onClick = onOpenAccount,
+                                icon = Icons.Outlined.Person,
+                                role = ButtonRole.Disclosure,
+                                supporting = stringResource(Res.string.cloud_settings_account_subtitle),
+                                tag = "settings.account",
+                            )
+                        } else {
+                            button(
+                                "${stringResource(Res.string.cloud_auth_sign_out)} ($cloudUserName)",
+                                onClick = { onCloudSignOut?.invoke() },
+                                role = ButtonRole.Destructive,
+                                tag = "settings.cloudSignOut",
+                            )
+                        }
                     } else {
                         button(
                             stringResource(Res.string.cloud_account_sign_in_cta),
                             onClick = { onCloudSignIn?.invoke() },
+                            icon = Icons.Outlined.Person,
                             role = ButtonRole.Disclosure,
                             tag = "settings.cloudSignIn",
                         )
                     }
                 }
             }
+            if (onOpenCloudAgent != null) {
+                Section(header = stringResource(Res.string.cloud_settings_agent_title)) {
+                    button(
+                        stringResource(Res.string.cloud_settings_agent_title),
+                        onClick = onOpenCloudAgent,
+                        icon = Icons.Outlined.AutoAwesome,
+                        role = ButtonRole.Disclosure,
+                        supporting = stringResource(Res.string.cloud_settings_agent_subtitle),
+                        tag = "settings.cloudAgent",
+                    )
+                }
+            }
             LinkCard(state, onPair, onOpenRemote)
+            if (!state.paired && onlineDesktops.isNotEmpty()) {
+                Section(header = stringResource(Res.string.cloud_settings_computers_header)) {
+                    onlineDesktops.forEach { desktop ->
+                        val connecting = pairingDesktopId == desktop.deviceId
+                        button(
+                            if (connecting) "${desktop.deviceName} · ${stringResource(Res.string.cloud_drawer_connecting)}" else desktop.deviceName,
+                            onClick = { if (!connecting) onConnectOnlineDesktop(desktop.deviceId) },
+                            icon = Icons.Outlined.DesktopWindows,
+                            supporting = desktop.osLabel.takeIf { it.isNotBlank() } ?: stringResource(Res.string.cloud_drawer_connect),
+                        )
+                    }
+                }
+            }
 
             // Notifications need the permission first; turning it on asks for it.
             var denied by remember { mutableStateOf(false) }
@@ -178,7 +231,7 @@ fun SettingsScreen(
                     denied = !granted
                     if (granted) onBackgroundLink(true)
                 }
-            Section {
+            Section(header = stringResource(Res.string.cloud_settings_general_header)) {
                 toggle(
                     stringResource(Res.string.work_settings_live_thinking),
                     preferences.liveThinking,

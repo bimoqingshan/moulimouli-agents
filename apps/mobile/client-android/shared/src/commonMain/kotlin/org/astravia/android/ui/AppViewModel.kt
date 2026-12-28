@@ -49,6 +49,8 @@ data class PairingError(val title: UiText, val message: UiText)
 data class AppUiState(
     val mode: AppMode = AppMode.Cloud,
     val showCloudAuth: Boolean = false,
+    val showCloudSettings: Boolean = false,
+    val cloudSettingsPath: List<HomePage> = emptyList(),
     val slot: Slot = Slot.NewSession(),
     val drawerOpen: Boolean = false,
     val homePath: List<HomePage> = emptyList(),
@@ -71,11 +73,11 @@ data class AppUiState(
 ) {
     /** Whether Back has somewhere to go inside the app; otherwise it leaves. */
     val backEnabled: Boolean
-        get() = showRemote || drawerOpen || slot is Slot.Session
+        get() = showCloudSettings || showRemote || drawerOpen || slot is Slot.Session
 
     /** The same while Home stays beside the slot, where only its pages and the remote screen go back. */
     val backEnabledBeside: Boolean
-        get() = showRemote || homePath.isNotEmpty()
+        get() = showCloudSettings || showRemote || homePath.isNotEmpty()
 }
 
 class AppViewModel(
@@ -84,7 +86,7 @@ class AppViewModel(
 ) : ViewModel() {
     private val _state = MutableStateFlow(
         AppUiState(
-            mode = container.preferences.appMode.value ?: if (container.mirror.state.value.paired) AppMode.Computer else AppMode.Cloud,
+            mode = resolveInitialMode(container),
             themeMode = container.preferences.themeMode.value,
         ),
     )
@@ -110,13 +112,53 @@ class AppViewModel(
     }
 
     fun setMode(mode: AppMode) {
-        container.preferences.setAppMode(mode)
+        val mirrorState = container.mirror.state.value
+        val shouldPersist = mode == AppMode.Cloud || mirrorState.paired
+        if (shouldPersist) {
+            container.preferences.setAppMode(mode)
+        }
+        if (mode == AppMode.Computer && !mirrorState.paired && container.cloud.state.value.authenticated) {
+            container.cloud.refreshOnlineDesktops()
+        }
         _state.update { it.copy(mode = mode, drawerOpen = false) }
     }
 
     fun openCloudAuth() = _state.update { it.copy(showCloudAuth = true) }
 
     fun closeCloudAuth() = _state.update { it.copy(showCloudAuth = false) }
+
+    fun handleOAuthCallback(callbackUri: String, onFailed: (String?) -> Unit = {}) {
+        viewModelScope.launch {
+            try {
+                val ok = container.cloud.completeBrowserOAuth(callbackUri)
+                if (ok) {
+                    container.preferences.setAppMode(AppMode.Cloud)
+                    _state.update { it.copy(showCloudAuth = false, mode = AppMode.Cloud, drawerOpen = false) }
+                } else {
+                    onFailed(null)
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Throwable) {
+                onFailed(error.message)
+            }
+        }
+    }
+
+    fun openCloudSettings() = _state.update { it.copy(showCloudSettings = true, cloudSettingsPath = emptyList(), drawerOpen = false) }
+
+    fun closeCloudSettings() = _state.update { it.copy(showCloudSettings = false, cloudSettingsPath = emptyList()) }
+
+    fun pushCloudSettings(page: HomePage) = _state.update { it.copy(showCloudSettings = true, cloudSettingsPath = it.cloudSettingsPath + page) }
+
+    fun popCloudSettings() =
+        _state.update { current ->
+            if (current.cloudSettingsPath.isNotEmpty()) {
+                current.copy(cloudSettingsPath = current.cloudSettingsPath.dropLast(1))
+            } else {
+                current.copy(showCloudSettings = false)
+            }
+        }
 
     fun connectOnlineDesktop(desktopId: String) {
         viewModelScope.launch {
@@ -173,13 +215,27 @@ class AppViewModel(
 
     /**
      * Back walks Home's pages, then shuts the drawer; from a chat it opens Home, the
-     * chat's parent. From Home's first page and from New Session it leaves the app.
+     * chat's parent. From an unpaired Computer screen while signed in to Cloud it returns
+     * to Cloud chat instead of exiting the app.
      */
     fun handleBack(beside: Boolean = false) {
         val state = _state.value
+        val unpairedCloudReturn =
+            state.mode == AppMode.Computer &&
+                !container.mirror.state.value.paired &&
+                container.mirror.state.value.unlinked == null &&
+                container.cloud.state.value.authenticated
+        if (state.showCloudSettings) {
+            popCloudSettings()
+            return
+        }
         if (beside) {
             // Home is not a drawer then: Back only closes what is over it.
-            if (state.showRemote) closeRemote() else if (state.homePath.isNotEmpty()) pop()
+            when {
+                state.showRemote -> closeRemote()
+                state.homePath.isNotEmpty() -> pop()
+                unpairedCloudReturn -> setMode(AppMode.Cloud)
+            }
             return
         }
         when {
@@ -187,6 +243,7 @@ class AppViewModel(
             state.drawerOpen && state.homePath.isNotEmpty() -> pop()
             state.drawerOpen -> closeDrawer()
             state.slot is Slot.Session -> openDrawer()
+            unpairedCloudReturn -> setMode(AppMode.Cloud)
         }
     }
 
@@ -276,6 +333,18 @@ class AppViewModel(
     }
 
     companion object {
+        fun resolveInitialMode(container: AppContainer): AppMode {
+            val saved = container.preferences.appMode.value
+            val mirror = container.mirror.state.value
+            val hasComputer = mirror.paired || mirror.unlinked != null
+            return when {
+                saved == AppMode.Computer && !hasComputer -> AppMode.Cloud
+                saved != null -> saved
+                mirror.paired -> AppMode.Computer
+                else -> AppMode.Cloud
+            }
+        }
+
         fun inviteError(lookup: InviteLookup): PairingError =
             PairingError(
                 uiText(Res.string.remote_connect_failed),

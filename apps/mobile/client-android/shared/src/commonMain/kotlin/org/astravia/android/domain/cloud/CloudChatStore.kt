@@ -12,6 +12,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.Json
+import org.astravia.android.app.APP_VERSION
 import org.astravia.android.core.nowEpochMs
 import org.astravia.android.domain.remote.pairing.SecretStore
 
@@ -26,12 +29,25 @@ class CloudChatStore(
     private val scope: CoroutineScope,
     private val deviceName: String = "Android",
 ) {
-    private val _state = MutableStateFlow(CloudState(serverUrl = loadServerUrl(), selectedModelId = loadModelId()))
+    private val _state =
+        MutableStateFlow(
+            CloudState(
+                serverUrl = loadServerUrl(),
+                selectedModelId = loadModelId(),
+                conversations = loadCachedConversations(),
+                defaultSystemPrompt = settings.getStringOrNull(KEY_DEFAULT_SYSTEM_PROMPT).orEmpty(),
+                reasoningEffort = CloudReasoningEffort.fromStorage(settings.getStringOrNull(KEY_REASONING_EFFORT)),
+                autoExpandThinking = settings.getBooleanOrNull(KEY_AUTO_EXPAND_THINKING) ?: false,
+                draftText = settings.getStringOrNull(KEY_DRAFT_TEXT).orEmpty(),
+            ),
+        )
     val state: StateFlow<CloudState> = _state.asStateFlow()
 
     private var streamJob: Job? = null
     private var started = false
     private val deviceId: String = loadOrCreateDeviceId()
+    private val json = Json { ignoreUnknownKeys = true }
+    private var pendingOAuth: PendingOAuthSession? = loadPendingOAuth()
 
     private var accessToken: String?
         get() = secrets.get(KEY_ACCESS_TOKEN)?.takeIf { it.isNotBlank() }
@@ -99,6 +115,115 @@ class CloudChatStore(
         return result
     }
 
+    /** Creates and persists a PKCE S256 session, returning the browser authorization URL. */
+    fun startBrowserOAuth(serverUrl: String? = null): String {
+        val targetUrl = serverUrl?.trim()?.trimEnd('/')?.takeIf { it.isNotBlank() } ?: _state.value.serverUrl
+        saveServerUrl(targetUrl)
+        val (session, authorizeUrl) =
+            CloudOAuthPkce.createAuthorizeSession(
+                serverUrl = targetUrl,
+                clientVersion = APP_VERSION,
+                deviceId = deviceId,
+                deviceName = deviceName,
+                nowMs = nowEpochMs(),
+                platform = "android",
+            )
+        savePendingOAuth(session)
+        return authorizeUrl
+    }
+
+    /** Validates the OAuth callback state against the pending PKCE session and exchanges the code. */
+    suspend fun completeBrowserOAuth(callbackUri: String): Boolean {
+        val callback = CloudOAuthPkce.parseCallbackUri(callbackUri) ?: return false
+        val session = pendingOAuth ?: loadPendingOAuth()
+        clearPendingOAuth()
+        if (session == null) return false
+        if (nowEpochMs() - session.createdAtMs > CloudOAuthPkce.SESSION_TTL_MS) return false
+        if (callback.state != session.state) return false
+        saveServerUrl(session.serverUrl)
+        val auth = api.exchangeOAuthCode(session.serverUrl, callback.code, session.codeVerifier)
+        applyAuth(auth)
+        return true
+    }
+
+    /** Requests a single-use web-handoff URL that opens the portal signed in as the current user. */
+    suspend fun createWebHandoffUrl(next: String = "/wallet"): String =
+        withAuth { token -> api.createWebHandoffUrl(_state.value.serverUrl, token, next) }
+
+    suspend fun updateNickname(nickname: String): CloudUser {
+        val clean = nickname.trim()
+        val updated = withAuth { token -> api.updateProfile(_state.value.serverUrl, token, clean) }
+        _state.update { it.copy(user = updated) }
+        return updated
+    }
+
+    suspend fun changePassword(oldPassword: String, newPassword: String) {
+        withAuth { token -> api.changePassword(_state.value.serverUrl, token, oldPassword, newPassword) }
+    }
+
+    suspend fun redeemCode(code: String): CloudRedeemResult {
+        val result = withAuth { token -> api.redeemCode(_state.value.serverUrl, token, code.trim()) }
+        runCatching {
+            val sub = withAuth { token -> api.fetchSubscription(_state.value.serverUrl, token) }
+            _state.update { it.copy(subscription = sub) }
+        }
+        return result
+    }
+
+    fun refreshUsage(days: Int = _state.value.usageDays) {
+        if (!_state.value.authenticated) return
+        _state.update { it.copy(usageDays = days, loadingUsage = true) }
+        scope.launch {
+            try {
+                val series = withAuth { token -> api.fetchUsageSeries(_state.value.serverUrl, token, days) }
+                _state.update { it.copy(usageSeries = series, loadingUsage = false) }
+            } catch (error: Throwable) {
+                if (error is CancellationException) throw error
+                _state.update { it.copy(loadingUsage = false) }
+            }
+        }
+    }
+
+    fun refreshAnnouncements() {
+        if (!_state.value.authenticated) return
+        scope.launch {
+            runCatching {
+                val list = withAuth { token -> api.fetchAnnouncements(_state.value.serverUrl, token) }
+                _state.update { it.copy(announcements = list) }
+            }
+        }
+    }
+
+    fun markAnnouncementRead(id: String) {
+        _state.update { current ->
+            current.copy(announcements = current.announcements.map { if (it.id == id) it.copy(read = true) else it })
+        }
+        scope.launch {
+            runCatching {
+                withAuth { token -> api.markAnnouncementRead(_state.value.serverUrl, token, id) }
+            }
+        }
+    }
+
+    fun setDefaultSystemPrompt(prompt: String) {
+        settings[KEY_DEFAULT_SYSTEM_PROMPT] = prompt
+        _state.update { it.copy(defaultSystemPrompt = prompt) }
+    }
+
+    fun setReasoningEffort(effort: CloudReasoningEffort) {
+        settings[KEY_REASONING_EFFORT] = effort.name
+        _state.update { it.copy(reasoningEffort = effort) }
+    }
+
+    fun setAutoExpandThinking(enabled: Boolean) {
+        settings[KEY_AUTO_EXPAND_THINKING] = enabled
+        _state.update { it.copy(autoExpandThinking = enabled) }
+    }
+
+    fun updateServerUrl(url: String) {
+        saveServerUrl(url)
+    }
+
     private suspend fun applyAuth(auth: CloudAuthResult.Authenticated) {
         accessToken = auth.accessToken
         refreshToken = auth.refreshToken
@@ -137,20 +262,81 @@ class CloudChatStore(
         }
         refreshConversations()
         refreshOnlineDesktops()
+        scope.launch {
+            runCatching {
+                val skills = withAuth { token -> api.fetchMarketSkills(_state.value.serverUrl, token) }
+                _state.update { it.copy(marketSkills = skills) }
+            }
+        }
     }
 
-    fun refreshConversations() {
+    fun setDraftText(text: String) {
+        if (_state.value.draftText == text) return
+        if (text.isEmpty()) settings.remove(KEY_DRAFT_TEXT) else settings[KEY_DRAFT_TEXT] = text
+        _state.update { it.copy(draftText = text) }
+    }
+
+    fun refreshConversations(query: String = "") {
         if (!_state.value.authenticated) return
         scope.launch {
             _state.update { it.copy(loadingConversations = true) }
             try {
-                val rows = withAuth { token -> api.listConversations(_state.value.serverUrl, token) }
+                val rows = withAuth { token -> api.listConversations(_state.value.serverUrl, token, query) }
+                if (query.isBlank()) saveCachedConversations(rows)
                 _state.update { it.copy(conversations = rows, loadingConversations = false) }
             } catch (error: Throwable) {
                 if (error is CancellationException) throw error
                 _state.update { it.copy(loadingConversations = false) }
             }
         }
+    }
+
+    fun updateConversationSystemPrompt(conversationId: String, systemPrompt: String) {
+        scope.launch {
+            runCatching {
+                val updated =
+                    withAuth { token ->
+                        api.updateConversation(_state.value.serverUrl, token, conversationId, systemPrompt = systemPrompt)
+                    }
+                _state.update { current ->
+                    current.copy(conversations = current.conversations.map { if (it.id == updated.id) updated else it })
+                }
+            }
+        }
+    }
+
+    fun exportConversationMarkdown(): String {
+        val state = _state.value
+        val activeConv = state.conversations.firstOrNull { it.id == state.activeConversationId }
+        val title = activeConv?.title?.ifBlank { "MouliMouli Chat" } ?: "MouliMouli Chat"
+        return buildString {
+            appendLine("# $title")
+            for (msg in state.messages) {
+                if (msg.streaming) continue
+                appendLine()
+                appendLine(if (msg.role == "user") "## User" else "## MouliMouli")
+                if (msg.attachments.isNotEmpty()) {
+                    appendLine()
+                    appendLine("Attachments: ${msg.attachments.joinToString(", ") { it.name }}")
+                }
+                appendLine()
+                appendLine(msg.content)
+            }
+        }.trim()
+    }
+
+    private val _pendingShare = MutableStateFlow<Pair<String, List<CloudAttachment>>?>(null)
+    val pendingShare: StateFlow<Pair<String, List<CloudAttachment>>?> = _pendingShare.asStateFlow()
+
+    fun stageShareForCloud(text: String, attachments: List<CloudAttachment> = emptyList()) {
+        if (text.isBlank() && attachments.isEmpty()) return
+        _pendingShare.value = text to attachments
+    }
+
+    fun consumePendingShare(): Pair<String, List<CloudAttachment>>? {
+        val current = _pendingShare.value
+        _pendingShare.value = null
+        return current
     }
 
     fun refreshOnlineDesktops() {
@@ -200,27 +386,42 @@ class CloudChatStore(
         }
     }
 
-    fun sendMessage(rawText: String) {
+    fun sendMessage(rawText: String, attachments: List<CloudAttachment> = emptyList()) {
         val text = rawText.trim()
-        if (text.isEmpty() || _state.value.streaming) return
+        if ((text.isEmpty() && attachments.isEmpty()) || _state.value.streaming) return
         if (!_state.value.authenticated) return
-        val modelId = _state.value.activeModel?.modelId?.ifBlank { _state.value.selectedModelId }.orEmpty()
+        val activeModel = _state.value.activeModel
+        val modelId = activeModel?.modelId?.ifBlank { _state.value.selectedModelId }.orEmpty()
         if (modelId.isBlank()) {
-            _state.update { it.copy(error = "No model available") }
+            _state.update { it.copy(error = "No model available", lastErrorIsQuota = false) }
             return
         }
+        val isImageModel = activeModel?.category == "image"
 
         val now = nowEpochMs()
-        val userMsg = CloudMessage(id = localId("u"), role = "user", content = text, model = modelId, createdAt = now)
+        val userMsg =
+            CloudMessage(
+                id = localId("u"),
+                role = "user",
+                content = text,
+                model = modelId,
+                attachments = attachments,
+                createdAt = now,
+            )
         val assistantId = localId("a")
-        val assistantPlaceholder = CloudMessage(id = assistantId, role = "assistant", content = "", model = modelId, createdAt = now + 1, streaming = true)
-        val historySnapshot = _state.value.messages.filter { !it.streaming && it.content.isNotBlank() } + userMsg
+        val assistantPlaceholder =
+            CloudMessage(id = assistantId, role = "assistant", content = "", model = modelId, createdAt = now + 1, streaming = true)
+        val historySnapshot = _state.value.messages.filter { !it.streaming && (it.content.isNotBlank() || it.attachments.isNotEmpty()) } + userMsg
+        val activeConv = _state.value.conversations.firstOrNull { it.id == _state.value.activeConversationId }
+        val effectiveSystemPrompt = activeConv?.systemPrompt?.ifBlank { _state.value.defaultSystemPrompt } ?: _state.value.defaultSystemPrompt
+        val effort = _state.value.reasoningEffort
 
         _state.update {
             it.copy(
                 messages = it.messages + userMsg + assistantPlaceholder,
                 streaming = true,
                 error = null,
+                lastErrorIsQuota = false,
             )
         }
 
@@ -229,46 +430,87 @@ class CloudChatStore(
                 var convId = _state.value.activeConversationId
                 var contentAcc = ""
                 var reasoningAcc = ""
+                var generatedAttachments: List<CloudAttachment> = emptyList()
                 try {
                     if (convId == null) {
-                        val created = withAuth { token -> api.createConversation(_state.value.serverUrl, token, modelId) }
+                        val created =
+                            withAuth { token ->
+                                api.createConversation(
+                                    _state.value.serverUrl,
+                                    token,
+                                    modelId,
+                                    systemPrompt = _state.value.defaultSystemPrompt,
+                                )
+                            }
                         convId = created.id
                         _state.update { current ->
+                            val nextList = listOf(created) + current.conversations.filterNot { it.id == created.id }
+                            saveCachedConversations(nextList)
                             current.copy(
                                 activeConversationId = created.id,
-                                conversations = listOf(created) + current.conversations.filterNot { it.id == created.id },
+                                conversations = nextList,
                             )
                         }
                     }
-                    withAuth { token ->
-                        api.streamChatCompletion(
-                            serverUrl = _state.value.serverUrl,
-                            accessToken = token,
-                            model = modelId,
-                            messages = historySnapshot,
-                            onDelta = { delta ->
-                                contentAcc += delta
-                                updateStreamingMessage(assistantId, contentAcc, reasoningAcc, streaming = true)
-                            },
-                            onReasoningDelta = { delta ->
-                                reasoningAcc += delta
-                                updateStreamingMessage(assistantId, contentAcc, reasoningAcc, streaming = true)
-                            },
-                        )
+                    if (isImageModel) {
+                        val imageAtt =
+                            withAuth { token ->
+                                api.generateImage(
+                                    serverUrl = _state.value.serverUrl,
+                                    accessToken = token,
+                                    model = modelId,
+                                    prompt = text.ifBlank { "Generate an image" },
+                                )
+                            }
+                        generatedAttachments = listOf(imageAtt)
+                        contentAcc = ""
+                        _state.update { current ->
+                            current.copy(
+                                messages =
+                                    current.messages.map { msg ->
+                                        if (msg.id == assistantId) {
+                                            msg.copy(content = contentAcc, attachments = generatedAttachments, streaming = false)
+                                        } else {
+                                            msg
+                                        }
+                                    },
+                            )
+                        }
+                    } else {
+                        withAuth { token ->
+                            api.streamChatCompletion(
+                                serverUrl = _state.value.serverUrl,
+                                accessToken = token,
+                                model = modelId,
+                                messages = historySnapshot,
+                                systemPrompt = effectiveSystemPrompt,
+                                reasoningEffort = effort,
+                                onDelta = { delta ->
+                                    contentAcc += delta
+                                    updateStreamingMessage(assistantId, contentAcc, reasoningAcc, streaming = true)
+                                },
+                                onReasoningDelta = { delta ->
+                                    reasoningAcc += delta
+                                    updateStreamingMessage(assistantId, contentAcc, reasoningAcc, streaming = true)
+                                },
+                            )
+                        }
+                        updateStreamingMessage(assistantId, contentAcc, reasoningAcc, streaming = false)
                     }
-                    updateStreamingMessage(assistantId, contentAcc, reasoningAcc, streaming = false)
-                    persistTurn(convId, userMsg, assistantId, contentAcc, reasoningAcc, modelId)
+                    persistTurn(convId, userMsg, assistantId, contentAcc, reasoningAcc, modelId, generatedAttachments)
                 } catch (_: CancellationException) {
                     updateStreamingMessage(assistantId, contentAcc, reasoningAcc, streaming = false)
                     if (convId != null && contentAcc.isNotBlank()) {
-                        runCatching { persistTurn(convId, userMsg, assistantId, contentAcc, reasoningAcc, modelId) }
+                        runCatching { persistTurn(convId, userMsg, assistantId, contentAcc, reasoningAcc, modelId, generatedAttachments) }
                     }
                 } catch (error: Throwable) {
                     val errMsg = error.message ?: "Request failed"
+                    val isQuota = isQuotaError(error)
                     _state.update { current ->
                         current.copy(
                             streaming = false,
                             error = errMsg,
+                            lastErrorIsQuota = isQuota,
                             messages =
                                 current.messages.map { msg ->
                                     if (msg.id == assistantId) {
@@ -286,6 +528,34 @@ class CloudChatStore(
             }
     }
 
+    fun regenerateFrom(assistantMessageId: String) {
+        if (_state.value.streaming) return
+        val msgs = _state.value.messages
+        val assistantIdx = msgs.indexOfFirst { it.id == assistantMessageId }
+        if (assistantIdx <= 0) return
+        val userMsg = msgs.subList(0, assistantIdx).lastOrNull { it.role == "user" } ?: return
+        editAndResend(userMsg.id, userMsg.content)
+    }
+
+    fun editAndResend(userMessageId: String, newText: String) {
+        if (_state.value.streaming) return
+        val msgs = _state.value.messages
+        val idx = msgs.indexOfFirst { it.id == userMessageId }
+        if (idx < 0) return
+        val original = msgs[idx]
+        val kept = msgs.subList(0, idx)
+        val convId = _state.value.activeConversationId
+        _state.update { it.copy(messages = kept, error = null) }
+        scope.launch {
+            if (convId != null) {
+                runCatching {
+                    withAuth { token -> api.truncateConversation(_state.value.serverUrl, token, convId, userMessageId) }
+                }
+            }
+            sendMessage(newText, original.attachments)
+        }
+    }
+
     private suspend fun persistTurn(
         conversationId: String,
         userMsg: CloudMessage,
@@ -293,6 +563,7 @@ class CloudChatStore(
         content: String,
         reasoning: String,
         modelId: String,
+        attachments: List<CloudAttachment> = emptyList(),
     ) {
         val assistantFinal =
             CloudMessage(
@@ -302,6 +573,7 @@ class CloudChatStore(
                 content = content,
                 reasoning = reasoning,
                 model = modelId,
+                attachments = attachments,
                 createdAt = nowEpochMs(),
             )
         val (updatedConv, _) =
@@ -317,6 +589,7 @@ class CloudChatStore(
             val nextList =
                 (listOf(updatedConv) + current.conversations.filterNot { it.id == updatedConv.id })
                     .sortedWith(compareByDescending<CloudConversationSummary> { it.pinned }.thenByDescending { it.updatedAt })
+            saveCachedConversations(nextList)
             current.copy(conversations = nextList)
         }
     }
@@ -416,7 +689,7 @@ class CloudChatStore(
     }
 
     fun clearError() {
-        _state.update { it.copy(error = null) }
+        _state.update { it.copy(error = null, lastErrorIsQuota = false) }
     }
 
     fun signOut() {
@@ -433,12 +706,17 @@ class CloudChatStore(
     private fun clearSession() {
         accessToken = null
         refreshToken = null
+        settings.remove(KEY_CACHED_CONVERSATIONS)
+        settings.remove(KEY_DRAFT_TEXT)
         _state.update {
             CloudState(
                 ready = true,
                 serverUrl = it.serverUrl,
                 authenticated = false,
                 selectedModelId = it.selectedModelId,
+                defaultSystemPrompt = it.defaultSystemPrompt,
+                reasoningEffort = it.reasoningEffort,
+                autoExpandThinking = it.autoExpandThinking,
             )
         }
     }
@@ -491,6 +769,40 @@ class CloudChatStore(
         return created
     }
 
+    private fun savePendingOAuth(session: PendingOAuthSession) {
+        pendingOAuth = session
+        settings[KEY_PENDING_OAUTH] = json.encodeToString(PendingOAuthSession.serializer(), session)
+    }
+
+    private fun loadPendingOAuth(): PendingOAuthSession? =
+        settings.getStringOrNull(KEY_PENDING_OAUTH)?.let { raw ->
+            runCatching { json.decodeFromString(PendingOAuthSession.serializer(), raw) }.getOrNull()
+        }
+
+    private fun clearPendingOAuth() {
+        pendingOAuth = null
+        settings.remove(KEY_PENDING_OAUTH)
+    }
+
+    private fun loadCachedConversations(): List<CloudConversationSummary> =
+        settings.getStringOrNull(KEY_CACHED_CONVERSATIONS)?.let { raw ->
+            runCatching { json.decodeFromString(ListSerializer(CloudConversationSummary.serializer()), raw) }.getOrNull()
+        } ?: emptyList()
+
+    private fun saveCachedConversations(rows: List<CloudConversationSummary>) {
+        val trimmed = rows.take(50)
+        runCatching {
+            settings[KEY_CACHED_CONVERSATIONS] = json.encodeToString(ListSerializer(CloudConversationSummary.serializer()), trimmed)
+        }
+    }
+
+    private fun isQuotaError(error: Throwable): Boolean {
+        if (error is CloudApiException && (error.statusCode == 402 || error.statusCode == 429)) return true
+        val msg = error.message.orEmpty().lowercase()
+        return msg.contains("quota") || msg.contains("balance") || msg.contains("credit") ||
+            msg.contains("insufficient") || msg.contains("余额") || msg.contains("配额") || msg.contains("额度")
+    }
+
     private fun localId(prefix: String): String =
         "${prefix}_${nowEpochMs()}_${Random.nextInt(1000, 9999)}"
 
@@ -500,5 +812,11 @@ class CloudChatStore(
         private const val KEY_SERVER_URL = "moulimouli.cloud.server_url"
         private const val KEY_MODEL_ID = "moulimouli.cloud.model_id"
         private const val KEY_DEVICE_ID = "moulimouli.cloud.device_id"
+        private const val KEY_PENDING_OAUTH = "moulimouli.cloud.pending_oauth"
+        private const val KEY_DEFAULT_SYSTEM_PROMPT = "moulimouli.cloud.default_system_prompt"
+        private const val KEY_REASONING_EFFORT = "moulimouli.cloud.reasoning_effort"
+        private const val KEY_AUTO_EXPAND_THINKING = "moulimouli.cloud.auto_expand_thinking"
+        private const val KEY_CACHED_CONVERSATIONS = "moulimouli.cloud.cached_conversations"
+        private const val KEY_DRAFT_TEXT = "moulimouli.cloud.draft_text"
     }
 }

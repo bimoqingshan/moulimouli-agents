@@ -164,9 +164,10 @@ struct RootView: View {
 	@State private var router = Router()
 
 	private var showCloudChat: Bool { cloud.mode == .cloud && cloud.authenticated }
+	private var useCloudDrawer: Bool { showCloudChat || (!model.paired && cloud.authenticated) }
 
 	var body: some View {
-		HomeDrawer(enabled: showCloudChat || model.paired) {
+		HomeDrawer(enabled: showCloudChat || cloud.authenticated || model.paired) {
 			NavigationStack {
 				if showCloudChat {
 					CloudChatView()
@@ -180,7 +181,7 @@ struct RootView: View {
 				}
 			}
 		} drawer: {
-			if showCloudChat {
+			if useCloudDrawer {
 				CloudDrawerView()
 			} else {
 				NavigationStack(path: $router.path) {
@@ -250,6 +251,7 @@ struct RootView: View {
 		}
 		.onChange(of: model.ready) { _, ready in
 			guard ready else { return }
+			cloud.ensureValidStartupMode(paired: model.paired)
 			QuickActions.update(paired: model.paired)
 			if QuickActions.shared.remoteRequested {
 				QuickActions.shared.remoteRequested = false
@@ -281,6 +283,15 @@ struct RootView: View {
 			if model.paired { router.show(sessionId) }
 		}
 		.onOpenURL { url in
+			if url.scheme?.lowercased() == "astravia", url.host?.lowercased() == "oauth" {
+				Task {
+					if (try? await cloud.completeBrowserOAuth(callbackURL: url)) == true {
+						router.showCloudAuth = false
+						cloud.setMode(.cloud)
+					}
+				}
+				return
+			}
 			if let sessionId = SessionLink.sessionId(url) {
 				if model.paired { router.show(sessionId) }
 				return

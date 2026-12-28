@@ -17,6 +17,7 @@ struct CloudAuthView: View {
 	@State private var twoFactorCode = ""
 	@State private var busy = false
 	@State private var errorMessage: String?
+	@State private var webAuth = WebAuthSession()
 
 	var onAuthenticated: () -> Void
 
@@ -24,6 +25,23 @@ struct CloudAuthView: View {
 		NavigationStack {
 			Form {
 				if twoFactorChallenge == nil {
+					if tab == .login {
+						Section {
+							Button {
+								startQuickAuth()
+							} label: {
+								Label(L10n.Cloud.authQuickBrowser, systemImage: "safari")
+									.font(.headline)
+									.frame(maxWidth: .infinity, alignment: .center)
+							}
+							.disabled(busy)
+							.accessibilityIdentifier("cloud.auth.quickBrowser")
+						} footer: {
+							Text(L10n.Cloud.authOrPassword)
+								.frame(maxWidth: .infinity, alignment: .center)
+						}
+					}
+
 					Section {
 						Picker("", selection: $tab) {
 							Text(L10n.Cloud.authTabLogin).tag(AuthTab.login)
@@ -115,6 +133,29 @@ struct CloudAuthView: View {
 	private var submitTitle: String {
 		if twoFactorChallenge != nil { return L10n.Cloud.authSubmitVerify }
 		return tab == .register ? L10n.Cloud.authSubmitRegister : L10n.Cloud.authSubmitLogin
+	}
+
+	private func startQuickAuth() {
+		guard !busy else { return }
+		busy = true
+		errorMessage = nil
+		let targetServer = showServer ? serverUrl : nil
+		let version = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.0.0"
+		let authorizeURL = cloud.startBrowserOAuth(serverUrl: targetServer, clientVersion: version)
+		Task {
+			defer { busy = false }
+			do {
+				guard let callbackURL = try await webAuth.start(url: authorizeURL) else { return }
+				let ok = try await cloud.completeBrowserOAuth(callbackURL: callbackURL)
+				if ok {
+					onAuthenticated()
+				} else {
+					errorMessage = L10n.Cloud.authQuickStateMismatch
+				}
+			} catch {
+				errorMessage = error.localizedDescription
+			}
+		}
 	}
 
 	private func submit() {

@@ -7,6 +7,7 @@ import io.ktor.client.request.header
 import io.ktor.client.request.patch
 import io.ktor.client.request.post
 import io.ktor.client.request.preparePost
+import io.ktor.client.request.put
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsChannel
@@ -14,6 +15,7 @@ import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.contentType
+import io.ktor.http.encodeURLQueryComponent
 import io.ktor.utils.io.readUTF8Line
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -23,6 +25,7 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
@@ -62,15 +65,48 @@ interface CloudApi {
 
     suspend fun refresh(serverUrl: String, refreshToken: String): CloudAuthResult.Authenticated
 
+    suspend fun exchangeOAuthCode(
+        serverUrl: String,
+        code: String,
+        codeVerifier: String,
+    ): CloudAuthResult.Authenticated
+
+    suspend fun createWebHandoffUrl(
+        serverUrl: String,
+        accessToken: String,
+        next: String = "/wallet",
+    ): String
+
     suspend fun logout(serverUrl: String, accessToken: String, refreshToken: String?)
 
     suspend fun fetchMe(serverUrl: String, accessToken: String): CloudUser
 
+    suspend fun updateProfile(serverUrl: String, accessToken: String, nickname: String): CloudUser
+
+    suspend fun changePassword(serverUrl: String, accessToken: String, oldPassword: String, newPassword: String)
+
     suspend fun fetchSubscription(serverUrl: String, accessToken: String): CloudSubscription
+
+    suspend fun redeemCode(serverUrl: String, accessToken: String, code: String): CloudRedeemResult
+
+    suspend fun fetchUsageSeries(serverUrl: String, accessToken: String, days: Int = 30): CloudUsageSeries
+
+    suspend fun fetchAnnouncements(serverUrl: String, accessToken: String): List<CloudAnnouncement>
+
+    suspend fun markAnnouncementRead(serverUrl: String, accessToken: String, announcementId: String)
 
     suspend fun fetchModels(serverUrl: String, accessToken: String): List<CloudModelOption>
 
-    suspend fun listConversations(serverUrl: String, accessToken: String): List<CloudConversationSummary>
+    suspend fun fetchMarketSkills(serverUrl: String, accessToken: String): List<CloudMarketSkill>
+
+    suspend fun generateImage(
+        serverUrl: String,
+        accessToken: String,
+        model: String,
+        prompt: String,
+    ): CloudAttachment
+
+    suspend fun listConversations(serverUrl: String, accessToken: String, query: String = ""): List<CloudConversationSummary>
 
     suspend fun createConversation(
         serverUrl: String,
@@ -92,6 +128,7 @@ interface CloudApi {
         conversationId: String,
         title: String? = null,
         model: String? = null,
+        systemPrompt: String? = null,
         pinned: Boolean? = null,
     ): CloudConversationSummary
 
@@ -103,6 +140,13 @@ interface CloudApi {
         conversationId: String,
         messages: List<CloudMessage>,
     ): Pair<CloudConversationSummary, List<CloudMessage>>
+
+    suspend fun truncateConversation(
+        serverUrl: String,
+        accessToken: String,
+        conversationId: String,
+        fromMessageId: String,
+    ): CloudConversationSummary
 
     suspend fun listOnlineDesktops(serverUrl: String, accessToken: String): List<CloudOnlineDesktop>
 
@@ -126,6 +170,8 @@ interface CloudApi {
         accessToken: String,
         model: String,
         messages: List<CloudMessage>,
+        systemPrompt: String = "",
+        reasoningEffort: CloudReasoningEffort = CloudReasoningEffort.Auto,
         onDelta: (String) -> Unit,
         onReasoningDelta: (String) -> Unit,
     )
@@ -223,6 +269,46 @@ class CloudApiClient : CloudApi {
         return CloudAuthResult.Authenticated(accessToken = access, refreshToken = nextRefresh)
     }
 
+    override suspend fun exchangeOAuthCode(
+        serverUrl: String,
+        code: String,
+        codeVerifier: String,
+    ): CloudAuthResult.Authenticated {
+        val body =
+            buildJsonObject {
+                put("code", code)
+                put("code_verifier", codeVerifier)
+            }
+        val response =
+            client.post("${normalize(serverUrl)}/api/v1/auth/token") {
+                contentType(ContentType.Application.Json)
+                setBody(body.toString())
+            }
+        val data = readEnvelopeData(response)
+        val access = data.str("access_token")
+        val refresh = data.str("refresh_token")
+        if (access.isBlank()) throw CloudApiException(response.status.value, 40100, "Invalid OAuth token response")
+        return CloudAuthResult.Authenticated(accessToken = access, refreshToken = refresh)
+    }
+
+    override suspend fun createWebHandoffUrl(
+        serverUrl: String,
+        accessToken: String,
+        next: String,
+    ): String {
+        val body = buildJsonObject { put("next", next) }
+        val response =
+            client.post("${normalize(serverUrl)}/api/v1/auth/web-handoff") {
+                header(HttpHeaders.Authorization, "Bearer $accessToken")
+                contentType(ContentType.Application.Json)
+                setBody(body.toString())
+            }
+        val data = readEnvelopeData(response)
+        val url = data.str("url")
+        if (url.isBlank()) throw CloudApiException(response.status.value, 50000, "Missing web handoff URL")
+        return url
+    }
+
     override suspend fun logout(serverUrl: String, accessToken: String, refreshToken: String?) {
         runCatching {
             val body =
@@ -252,6 +338,111 @@ class CloudApiClient : CloudApi {
             isActive = data.bool("is_active", true),
             createdAt = data.str("created_at"),
         )
+    }
+
+    override suspend fun updateProfile(serverUrl: String, accessToken: String, nickname: String): CloudUser {
+        val body = buildJsonObject { put("nickname", nickname) }
+        val response =
+            client.put("${normalize(serverUrl)}/api/v1/users/me") {
+                header(HttpHeaders.Authorization, "Bearer $accessToken")
+                contentType(ContentType.Application.Json)
+                setBody(body.toString())
+            }
+        val data = readEnvelopeData(response)
+        return CloudUser(
+            id = data.int("id"),
+            username = data.str("username"),
+            nickname = data.str("nickname"),
+            email = data.str("email"),
+            avatar = data.str("avatar"),
+            isActive = data.bool("is_active", true),
+            createdAt = data.str("created_at"),
+        )
+    }
+
+    override suspend fun changePassword(serverUrl: String, accessToken: String, oldPassword: String, newPassword: String) {
+        val body =
+            buildJsonObject {
+                put("old_password", oldPassword)
+                put("new_password", newPassword)
+            }
+        val response =
+            client.post("${normalize(serverUrl)}/api/v1/auth/password/change") {
+                header(HttpHeaders.Authorization, "Bearer $accessToken")
+                contentType(ContentType.Application.Json)
+                setBody(body.toString())
+            }
+        readEnvelopeData(response)
+    }
+
+    override suspend fun redeemCode(serverUrl: String, accessToken: String, code: String): CloudRedeemResult {
+        val body = buildJsonObject { put("code", code) }
+        val response =
+            client.post("${normalize(serverUrl)}/api/v1/redeem") {
+                header(HttpHeaders.Authorization, "Bearer $accessToken")
+                contentType(ContentType.Application.Json)
+                setBody(body.toString())
+            }
+        val data = readEnvelopeData(response)
+        val granted = data["granted"] as? JsonObject
+        return CloudRedeemResult(
+            quotaTokens = granted?.long("quotaTokens") ?: 0L,
+            budgetCost = granted?.double("budgetCost") ?: 0.0,
+        )
+    }
+
+    override suspend fun fetchUsageSeries(serverUrl: String, accessToken: String, days: Int): CloudUsageSeries {
+        val response =
+            client.get("${normalize(serverUrl)}/api/v1/usage/me/series?days=$days") {
+                header(HttpHeaders.Authorization, "Bearer $accessToken")
+            }
+        val data = readEnvelopeData(response)
+        val points =
+            (data["points"] as? JsonArray).orEmpty().mapNotNull { el ->
+                val obj = el as? JsonObject ?: return@mapNotNull null
+                CloudUsagePoint(
+                    date = obj.str("date"),
+                    credits = obj.double("credits"),
+                    tokens = obj.long("tokens"),
+                    requests = obj.long("requests"),
+                )
+            }
+        return CloudUsageSeries(
+            points = points,
+            totalCredits = points.sumOf { it.credits },
+            totalTokens = points.sumOf { it.tokens },
+            totalRequests = points.sumOf { it.requests },
+        )
+    }
+
+    override suspend fun fetchAnnouncements(serverUrl: String, accessToken: String): List<CloudAnnouncement> {
+        val response =
+            client.get("${normalize(serverUrl)}/api/v1/announcements") {
+                header(HttpHeaders.Authorization, "Bearer $accessToken")
+            }
+        val data = readEnvelopeData(response)
+        val rows = data["list"] as? JsonArray ?: return emptyList()
+        return rows.mapNotNull { el ->
+            val obj = el as? JsonObject ?: return@mapNotNull null
+            val id = obj.str("id")
+            if (id.isBlank()) return@mapNotNull null
+            CloudAnnouncement(
+                id = id,
+                title = obj.str("title"),
+                content = obj.str("content"),
+                level = obj.str("level").ifBlank { "info" },
+                createdAt = obj.str("created_at"),
+                read = obj.bool("read", false),
+            )
+        }
+    }
+
+    override suspend fun markAnnouncementRead(serverUrl: String, accessToken: String, announcementId: String) {
+        val response =
+            client.post("${normalize(serverUrl)}/api/v1/announcements/$announcementId/read") {
+                header(HttpHeaders.Authorization, "Bearer $accessToken")
+            }
+        readEnvelopeData(response)
     }
 
     override suspend fun fetchSubscription(serverUrl: String, accessToken: String): CloudSubscription {
@@ -297,7 +488,7 @@ class CloudApiClient : CloudApi {
             for (item in models) {
                 val obj = item as? JsonObject ?: continue
                 val category = obj.str("category").ifBlank { "text" }
-                if (category != "text") continue
+                if (category != "text" && category != "image") continue
                 val modelId = obj.str("modelId").ifBlank { obj.str("id") }
                 if (modelId.isBlank() || !seen.add(modelId)) continue
                 result +=
@@ -315,9 +506,88 @@ class CloudApiClient : CloudApi {
         return result
     }
 
-    override suspend fun listConversations(serverUrl: String, accessToken: String): List<CloudConversationSummary> {
+    override suspend fun fetchMarketSkills(serverUrl: String, accessToken: String): List<CloudMarketSkill> {
         val response =
-            client.get("${normalize(serverUrl)}/api/v1/cloud-chats") {
+            client.get("${normalize(serverUrl)}/api/v1/abilities/market?type=skill") {
+                header(HttpHeaders.Authorization, "Bearer $accessToken")
+            }
+        val raw = runCatching { response.bodyAsText() }.getOrDefault("")
+        val root = runCatching { json.parseToJsonElement(raw) as? JsonObject }.getOrNull() ?: return emptyList()
+        val dataEl = root["data"]
+        val rows =
+            when (dataEl) {
+                is JsonArray -> dataEl
+                is JsonObject -> (dataEl["items"] as? JsonArray) ?: (dataEl["list"] as? JsonArray) ?: JsonArray(emptyList())
+                else -> JsonArray(emptyList())
+            }
+        return rows.mapNotNull { el ->
+            val obj = el as? JsonObject ?: return@mapNotNull null
+            val slug = obj.str("slug")
+            val name = obj.str("name").ifBlank { slug }
+            if (slug.isBlank() && name.isBlank()) return@mapNotNull null
+            val description = obj.str("description")
+            val detail = obj["detail"] as? JsonObject
+            val config = obj["config"] as? JsonObject
+            val prompt =
+                detail?.str("prompt").orEmpty()
+                    .ifBlank { config?.str("system_prompt").orEmpty() }
+                    .ifBlank { description }
+            CloudMarketSkill(slug = slug.ifBlank { name }, name = name, description = description, prompt = prompt)
+        }
+    }
+
+    override suspend fun generateImage(
+        serverUrl: String,
+        accessToken: String,
+        model: String,
+        prompt: String,
+    ): CloudAttachment {
+        val body =
+            buildJsonObject {
+                put("model", model)
+                put("prompt", prompt)
+                put("n", 1)
+                put("response_format", "b64_json")
+            }
+        val response =
+            client.post("${normalize(serverUrl)}/llm/v1/images/generations") {
+                header(HttpHeaders.Authorization, "Bearer $accessToken")
+                contentType(ContentType.Application.Json)
+                setBody(body.toString())
+            }
+        val raw = response.bodyAsText()
+        if (response.status.value !in 200..299) {
+            val msg = extractErrorMessage(raw).ifBlank { "HTTP ${response.status.value}" }
+            throw CloudApiException(response.status.value, response.status.value, msg)
+        }
+        val root = runCatching { json.parseToJsonElement(raw) as? JsonObject }.getOrNull()
+        val first = (root?.get("data") as? JsonArray)?.firstOrNull() as? JsonObject
+            ?: throw CloudApiException(response.status.value, 50000, "Empty image generation response")
+        val b64 = first.str("b64_json")
+        val url = first.str("url")
+        return when {
+            b64.isNotBlank() ->
+                CloudAttachment(
+                    kind = "image",
+                    name = "generated.png",
+                    mimeType = "image/png",
+                    dataUrl = "data:image/png;base64,$b64",
+                )
+            url.isNotBlank() ->
+                CloudAttachment(
+                    kind = "image",
+                    name = "generated.png",
+                    mimeType = "image/png",
+                    dataUrl = url,
+                )
+            else -> throw CloudApiException(response.status.value, 50000, "No image payload returned")
+        }
+    }
+
+    override suspend fun listConversations(serverUrl: String, accessToken: String, query: String): List<CloudConversationSummary> {
+        val qs = if (query.isNotBlank()) "?q=${query.trim().encodeURLQueryComponent()}" else ""
+        val response =
+            client.get("${normalize(serverUrl)}/api/v1/cloud-chats$qs") {
                 header(HttpHeaders.Authorization, "Bearer $accessToken")
             }
         val data = readEnvelopeData(response)
@@ -370,12 +640,14 @@ class CloudApiClient : CloudApi {
         conversationId: String,
         title: String?,
         model: String?,
+        systemPrompt: String?,
         pinned: Boolean?,
     ): CloudConversationSummary {
         val body =
             buildJsonObject {
                 if (title != null) put("title", title)
                 if (model != null) put("model", model)
+                if (systemPrompt != null) put("system_prompt", systemPrompt)
                 if (pinned != null) put("pinned", pinned)
             }
         val response =
@@ -414,6 +686,24 @@ class CloudApiClient : CloudApi {
                                     put("content", msg.content)
                                     if (msg.reasoning.isNotBlank()) put("reasoning", msg.reasoning)
                                     if (msg.model.isNotBlank()) put("model", msg.model)
+                                    if (msg.attachments.isNotEmpty()) {
+                                        put(
+                                            "attachments",
+                                            buildJsonArray {
+                                                for (att in msg.attachments) {
+                                                    add(
+                                                        buildJsonObject {
+                                                            put("kind", att.kind)
+                                                            put("name", att.name)
+                                                            put("mime_type", att.mimeType)
+                                                            if (att.dataUrl.isNotBlank()) put("data_url", att.dataUrl)
+                                                            if (att.textContent.isNotBlank()) put("text_content", att.textContent)
+                                                        },
+                                                    )
+                                                }
+                                            },
+                                        )
+                                    }
                                 },
                             )
                         }
@@ -432,6 +722,24 @@ class CloudApiClient : CloudApi {
         val saved =
             (data["messages"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonObject)?.toCloudMessage() }
         return conv to saved
+    }
+
+    override suspend fun truncateConversation(
+        serverUrl: String,
+        accessToken: String,
+        conversationId: String,
+        fromMessageId: String,
+    ): CloudConversationSummary {
+        val body = buildJsonObject { put("from_message_id", fromMessageId) }
+        val response =
+            client.post("${normalize(serverUrl)}/api/v1/cloud-chats/$conversationId/truncate") {
+                header(HttpHeaders.Authorization, "Bearer $accessToken")
+                contentType(ContentType.Application.Json)
+                setBody(body.toString())
+            }
+        val data = readEnvelopeData(response)
+        return (data["conversation"] as? JsonObject)?.toConversationSummary()
+            ?: throw CloudApiException(response.status.value, 50000, "Invalid truncate response")
     }
 
     override suspend fun listOnlineDesktops(serverUrl: String, accessToken: String): List<CloudOnlineDesktop> {
@@ -502,6 +810,8 @@ class CloudApiClient : CloudApi {
         accessToken: String,
         model: String,
         messages: List<CloudMessage>,
+        systemPrompt: String,
+        reasoningEffort: CloudReasoningEffort,
         onDelta: (String) -> Unit,
         onReasoningDelta: (String) -> Unit,
     ) {
@@ -509,14 +819,67 @@ class CloudApiClient : CloudApi {
             buildJsonObject {
                 put("model", model)
                 put("stream", true)
+                if (reasoningEffort != CloudReasoningEffort.Auto) {
+                    put("reasoning_effort", reasoningEffort.wire)
+                }
                 put(
                     "messages",
                     buildJsonArray {
+                        if (systemPrompt.isNotBlank()) {
+                            add(
+                                buildJsonObject {
+                                    put("role", "system")
+                                    put("content", systemPrompt.trim())
+                                },
+                            )
+                        }
                         for (msg in messages) {
+                            val imageAttachments = msg.attachments.filter { it.dataUrl.startsWith("data:image/") }
+                            val textAttachments = msg.attachments.filter { it.textContent.isNotBlank() }
+                            val enrichedText =
+                                if (textAttachments.isEmpty()) {
+                                    msg.content
+                                } else {
+                                    buildString {
+                                        if (msg.content.isNotBlank()) appendLine(msg.content)
+                                        for (att in textAttachments) {
+                                            appendLine()
+                                            appendLine("[Attachment: ${att.name}]")
+                                            appendLine(att.textContent)
+                                        }
+                                    }.trim()
+                                }
                             add(
                                 buildJsonObject {
                                     put("role", msg.role)
-                                    put("content", msg.content)
+                                    if (msg.role == "user" && imageAttachments.isNotEmpty()) {
+                                        put(
+                                            "content",
+                                            buildJsonArray {
+                                                add(
+                                                    buildJsonObject {
+                                                        put("type", "text")
+                                                        put("text", enrichedText.ifBlank { "Please inspect the attached image." })
+                                                    },
+                                                )
+                                                for (img in imageAttachments) {
+                                                    add(
+                                                        buildJsonObject {
+                                                            put("type", "image_url")
+                                                            put(
+                                                                "image_url",
+                                                                buildJsonObject {
+                                                                    put("url", img.dataUrl)
+                                                                },
+                                                            )
+                                                        },
+                                                    )
+                                                }
+                                            },
+                                        )
+                                    } else {
+                                        put("content", enrichedText)
+                                    }
                                 },
                             )
                         }
@@ -586,16 +949,31 @@ class CloudApiClient : CloudApi {
             updatedAt = long("updated_at"),
         )
 
-    private fun JsonObject.toCloudMessage(): CloudMessage =
-        CloudMessage(
+    private fun JsonObject.toCloudMessage(): CloudMessage {
+        val attachments =
+            (this["attachments"] as? JsonArray).orEmpty().mapNotNull { el ->
+                val obj = el as? JsonObject ?: return@mapNotNull null
+                val name = obj.str("name")
+                if (name.isBlank()) return@mapNotNull null
+                CloudAttachment(
+                    kind = obj.str("kind").ifBlank { "file" },
+                    name = name,
+                    mimeType = obj.str("mime_type").ifBlank { "application/octet-stream" },
+                    dataUrl = obj.str("data_url"),
+                    textContent = obj.str("text_content"),
+                )
+            }
+        return CloudMessage(
             id = str("id"),
             conversationId = str("conversation_id"),
             role = str("role"),
             content = str("content"),
             reasoning = str("reasoning"),
             model = str("model"),
+            attachments = attachments,
             createdAt = long("created_at"),
         )
+    }
 
     private fun JsonObject.toPairRequestState(): CloudPairRequestState =
         CloudPairRequestState(
@@ -618,6 +996,9 @@ class CloudApiClient : CloudApi {
 
     private fun JsonObject.long(key: String): Long =
         (this[key] as? JsonPrimitive)?.longOrNull ?: 0L
+
+    private fun JsonObject.double(key: String): Double =
+        (this[key] as? JsonPrimitive)?.doubleOrNull ?: 0.0
 
     private fun JsonObject.bool(key: String, default: Boolean): Boolean =
         (this[key] as? JsonPrimitive)?.booleanOrNull ?: default

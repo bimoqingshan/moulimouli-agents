@@ -419,6 +419,9 @@ public enum L10n {
 		public static var authSubmitLogin: String { tr("cloud.auth.submitLogin") }
 		public static var authSubmitRegister: String { tr("cloud.auth.submitRegister") }
 		public static var authSubmitVerify: String { tr("cloud.auth.submitVerify") }
+		public static var authQuickBrowser: String { tr("cloud.auth.quickBrowser") }
+		public static var authQuickStateMismatch: String { tr("cloud.auth.quickStateMismatch") }
+		public static var authOrPassword: String { tr("cloud.auth.orPassword") }
 		public static var authRequired: String { tr("cloud.auth.required") }
 		public static var authPasswordShort: String { tr("cloud.auth.passwordShort") }
 		public static var authCodeRequired: String { tr("cloud.auth.codeRequired") }
@@ -457,11 +460,97 @@ public enum L10n {
 		public static var drawerConnecting: String { tr("cloud.drawer.connecting") }
 		public static func drawerSessionsRunning(_ n: Int) -> String { tr("cloud.drawer.sessionsRunning \(n)") }
 		public static var drawerPairQR: String { tr("cloud.drawer.pairQR") }
+		public static var drawerRefresh: String { tr("cloud.drawer.refresh") }
+		public static var drawerSettings: String { tr("cloud.drawer.settings") }
+		public static var backToChat: String { tr("cloud.chat.backToChat") }
+		public static var unpairedOnlineHint: String { tr("cloud.unpaired.onlineHint") }
 		public static func drawerQuotaRemaining(_ value: String) -> String { tr("cloud.drawer.quotaRemaining \(value)") }
 		public static var welcomeTitle: String { tr("cloud.welcome.title") }
 		public static var welcomeDescription: String { tr("cloud.welcome.description") }
 		public static var welcomeSignIn: String { tr("cloud.welcome.signIn") }
 		public static var welcomePair: String { tr("cloud.welcome.pair") }
+		public static var settingsAccountTitle: String { tr("cloud.settings.accountTitle") }
+		public static var settingsAccountSubtitle: String { tr("cloud.settings.accountSubtitle") }
+		public static var settingsAgentTitle: String { tr("cloud.settings.agentTitle") }
+		public static var settingsAgentSubtitle: String { tr("cloud.settings.agentSubtitle") }
+		public static var settingsComputersHeader: String { tr("cloud.settings.computersHeader") }
+		public static var settingsGeneralHeader: String { tr("cloud.settings.generalHeader") }
+		public static var accountProfileHeader: String { tr("cloud.account.profileHeader") }
+		public static var accountUsername: String { tr("cloud.account.username") }
+		public static var accountEmail: String { tr("cloud.account.email") }
+		public static var accountNickname: String { tr("cloud.account.nickname") }
+		public static var accountEditNickname: String { tr("cloud.account.editNickname") }
+		public static var accountNicknameSaved: String { tr("cloud.account.nicknameSaved") }
+		public static var accountSubscriptionHeader: String { tr("cloud.account.subscriptionHeader") }
+		public static var accountNoSubscription: String { tr("cloud.account.noSubscription") }
+		public static func accountQuotaUsed(_ used: String, _ limit: String) -> String { tr("cloud.account.quotaUsed \(used) \(limit)") }
+		public static func accountResetAt(_ value: String) -> String { tr("cloud.account.resetAt \(value)") }
+		public static func accountExpiresAt(_ value: String) -> String { tr("cloud.account.expiresAt \(value)") }
+		public static var accountOpenWallet: String { tr("cloud.account.openWallet") }
+		public static var accountRedeemHeader: String { tr("cloud.account.redeemHeader") }
+		public static var accountRedeemHint: String { tr("cloud.account.redeemHint") }
+		public static var accountRedeemAction: String { tr("cloud.account.redeemAction") }
+		public static func accountRedeemSuccess(_ tokens: String) -> String { tr("cloud.account.redeemSuccess \(tokens)") }
+		public static var accountUsageHeader: String { tr("cloud.account.usageHeader") }
+		public static var accountUsage7d: String { tr("cloud.account.usage7d") }
+		public static var accountUsage30d: String { tr("cloud.account.usage30d") }
+		public static var accountUsageRequests: String { tr("cloud.account.usageRequests") }
+		public static var accountUsageTokens: String { tr("cloud.account.usageTokens") }
+		public static var accountUsageCredits: String { tr("cloud.account.usageCredits") }
+		public static var accountUsageEmpty: String { tr("cloud.account.usageEmpty") }
+		public static var accountSecurityHeader: String { tr("cloud.account.securityHeader") }
+		public static var accountChangePassword: String { tr("cloud.account.changePassword") }
+		public static var accountOldPassword: String { tr("cloud.account.oldPassword") }
+		public static var accountNewPassword: String { tr("cloud.account.newPassword") }
+		public static var accountConfirmPassword: String { tr("cloud.account.confirmPassword") }
+		public static var accountPasswordMismatch: String { tr("cloud.account.passwordMismatch") }
+		public static var accountPasswordUpdated: String { tr("cloud.account.passwordUpdated") }
+		public static var accountAnnouncementsHeader: String { tr("cloud.account.announcementsHeader") }
+		public static var accountNoAnnouncements: String { tr("cloud.account.noAnnouncements") }
+		public static var agentDefaultModel: String { tr("cloud.agent.defaultModel") }
+		public static var agentReasoningHeader: String { tr("cloud.agent.reasoningHeader") }
+		public static var agentEffortAuto: String { tr("cloud.agent.effortAuto") }
+		public static var agentEffortLow: String { tr("cloud.agent.effortLow") }
+		public static var agentEffortMedium: String { tr("cloud.agent.effortMedium") }
+		public static var agentEffortHigh: String { tr("cloud.agent.effortHigh") }
+		public static var agentAutoExpandThinking: String { tr("cloud.agent.autoExpandThinking") }
+		public static var agentSystemPromptHeader: String { tr("cloud.agent.systemPromptHeader") }
+		public static var agentSystemPromptHint: String { tr("cloud.agent.systemPromptHint") }
+		public static var agentPresetGeneral: String { tr("cloud.agent.presetGeneral") }
+		public static var agentPresetGeneralPrompt: String { tr("cloud.agent.presetGeneralPrompt") }
+		public static var agentPresetCoding: String { tr("cloud.agent.presetCoding") }
+		public static var agentPresetCodingPrompt: String { tr("cloud.agent.presetCodingPrompt") }
+		public static var agentPresetWriting: String { tr("cloud.agent.presetWriting") }
+		public static var agentPresetWritingPrompt: String { tr("cloud.agent.presetWritingPrompt") }
+		public static var agentPresetTranslate: String { tr("cloud.agent.presetTranslate") }
+		public static var agentPresetTranslatePrompt: String { tr("cloud.agent.presetTranslatePrompt") }
+		public static var agentServerHeader: String { tr("cloud.agent.serverHeader") }
+		public static var agentServerReset: String { tr("cloud.agent.serverReset") }
+		public static var agentSaved: String { tr("cloud.agent.saved") }
+		public static var save: String { tr("cloud.common.save") }
+		public static var searchHint: String { tr("cloud.chat.searchHint") }
+		public static var settingsTitle: String { tr("cloud.chat.settingsTitle") }
+		public static var titleLabel: String { tr("cloud.chat.titleLabel") }
+		public static var systemPromptLabel: String { tr("cloud.chat.systemPromptLabel") }
+		public static var exportMarkdown: String { tr("cloud.chat.exportMarkdown") }
+		public static var regenerate: String { tr("cloud.chat.regenerate") }
+		public static var editResend: String { tr("cloud.chat.editResend") }
+		public static var editTitle: String { tr("cloud.chat.editTitle") }
+		public static var attach: String { tr("cloud.chat.attach") }
+		public static var attachPhotos: String { tr("cloud.chat.attachPhotos") }
+		public static var attachFiles: String { tr("cloud.chat.attachFiles") }
+		public static var voice: String { tr("cloud.chat.voice") }
+		public static var voiceStop: String { tr("cloud.chat.voiceStop") }
+		public static var readAloud: String { tr("cloud.chat.readAloud") }
+		public static var renameTitle: String { tr("cloud.chat.renameTitle") }
+		public static var rename: String { tr("cloud.chat.rename") }
+		public static var noSearchResults: String { tr("cloud.chat.noSearchResults") }
+		public static var quotaCta: String { tr("cloud.chat.quotaCta") }
+		public static var imageTag: String { tr("cloud.chat.imageTag") }
+		public static var imageGenerated: String { tr("cloud.chat.imageGenerated") }
+		public static var generatingImage: String { tr("cloud.chat.generatingImage") }
+		public static var marketSkills: String { tr("cloud.chat.marketSkills") }
+		public static var scrollBottom: String { tr("cloud.chat.scrollBottom") }
 	}
 }
 

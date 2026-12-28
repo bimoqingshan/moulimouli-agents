@@ -31,34 +31,139 @@ struct Pill: View {
 /// Shown on launch before the user signs in to MouliMouli Cloud or pairs a desktop.
 struct UnpairedView: View {
 	@Environment(Router.self) private var router
+	@Environment(AppModel.self) private var model
 	@Environment(CloudChatModel.self) private var cloud
 
 	var body: some View {
-		ContentUnavailableView {
-			Label(
-				cloud.authenticated ? L10n.Home.unpairedTitle : L10n.Cloud.welcomeTitle,
-				systemImage: UIDevice.current.userInterfaceIdiom == .pad ? "laptopcomputer.and.ipad" : "laptopcomputer.and.iphone"
-			)
-		} description: {
-			Text(cloud.authenticated ? L10n.Home.unpairedDescription : L10n.Cloud.welcomeDescription)
-		} actions: {
-			if !cloud.authenticated {
-				VStack(spacing: 12) {
-					Button(L10n.Cloud.welcomeSignIn) { router.showCloudAuth = true }
-						.buttonStyle(.glassProminent)
-						.tint(Theme.pill)
-						.foregroundStyle(Theme.pillInk)
-						.accessibilityIdentifier("welcome.signIn")
-					Button(L10n.Cloud.welcomePair) { router.showPairing = true }
-						.buttonStyle(.glass)
-						.accessibilityIdentifier("home.pair")
+		ScrollView {
+			VStack(spacing: 16) {
+				Spacer(minLength: 36)
+				Image(systemName: UIDevice.current.userInterfaceIdiom == .pad ? "laptopcomputer.and.ipad" : "laptopcomputer.and.iphone")
+					.font(.system(size: 46, weight: .light))
+					.foregroundStyle(Theme.dim)
+				Text(cloud.authenticated ? L10n.Home.unpairedTitle : L10n.Cloud.welcomeTitle)
+					.font(.title2.weight(.semibold))
+					.foregroundStyle(Theme.ink)
+				Text(
+					!cloud.authenticated
+						? L10n.Cloud.welcomeDescription
+						: (cloud.onlineDesktops.isEmpty ? L10n.Home.unpairedDescription : L10n.Cloud.unpairedOnlineHint)
+				)
+				.font(.subheadline)
+				.foregroundStyle(.secondary)
+				.multilineTextAlignment(.center)
+				.padding(.horizontal, 12)
+
+				if cloud.authenticated && !cloud.onlineDesktops.isEmpty {
+					VStack(alignment: .leading, spacing: 8) {
+						Text(L10n.Cloud.drawerComputers)
+							.font(.caption.weight(.medium))
+							.foregroundStyle(.secondary)
+							.padding(.horizontal, 4)
+						ForEach(cloud.onlineDesktops) { desktop in
+							HStack(spacing: 10) {
+								Image(systemName: "laptopcomputer")
+									.foregroundStyle(Theme.ink)
+								VStack(alignment: .leading, spacing: 2) {
+									Text(desktop.deviceName)
+										.font(.subheadline.weight(.medium))
+										.foregroundStyle(Theme.ink)
+										.lineLimit(1)
+									let details = [
+										desktop.osLabel.isEmpty ? nil : desktop.osLabel,
+										desktop.runningSessions > 0 ? L10n.Cloud.drawerSessionsRunning(desktop.runningSessions) : nil,
+									].compactMap { $0 }.joined(separator: " · ")
+									if !details.isEmpty {
+										Text(details).font(.caption).foregroundStyle(.secondary)
+									}
+								}
+								Spacer()
+								if cloud.pairingDesktopId == desktop.deviceId {
+									ProgressView().controlSize(.small)
+								} else {
+									Button(L10n.Cloud.drawerConnect) {
+										Task {
+											if let uri = await cloud.pairWithOnlineDesktop(desktop.deviceId) {
+												cloud.setMode(.computer, persist: true)
+												_ = await model.pairWithCode(uri)
+											}
+										}
+									}
+									.buttonStyle(.borderedProminent)
+									.tint(Theme.pill)
+									.foregroundStyle(Theme.pillInk)
+									.controlSize(.small)
+								}
+							}
+							.padding(.horizontal, 14)
+							.padding(.vertical, 12)
+							.background(Theme.card2, in: .rect(cornerRadius: 16))
+						}
+					}
+					.padding(.top, 8)
 				}
-			} else {
-				Button(L10n.Home.unpairedScan) { router.showPairing = true }
-					.buttonStyle(.glassProminent)
-					.tint(Theme.pill)
-					.foregroundStyle(Theme.pillInk)
-					.accessibilityIdentifier("home.pair")
+
+				if !cloud.authenticated {
+					VStack(spacing: 12) {
+						Button(L10n.Cloud.welcomeSignIn) { router.showCloudAuth = true }
+							.buttonStyle(.glassProminent)
+							.tint(Theme.pill)
+							.foregroundStyle(Theme.pillInk)
+							.accessibilityIdentifier("welcome.signIn")
+						Button(L10n.Cloud.welcomePair) { router.showPairing = true }
+							.buttonStyle(.glass)
+							.accessibilityIdentifier("home.pair")
+					}
+					.padding(.top, 12)
+				} else {
+					VStack(spacing: 12) {
+						Button(L10n.Home.unpairedScan) { router.showPairing = true }
+							.buttonStyle(.glassProminent)
+							.tint(Theme.pill)
+							.foregroundStyle(Theme.pillInk)
+							.accessibilityIdentifier("home.pair")
+						Button {
+							cloud.setMode(.cloud)
+						} label: {
+							Label(L10n.Cloud.backToChat, systemImage: "chevron.left")
+						}
+						.buttonStyle(.glass)
+						.accessibilityIdentifier("unpaired.backToCloud")
+					}
+					.padding(.top, 12)
+				}
+				Spacer(minLength: 24)
+			}
+			.padding(.horizontal, 28)
+			.frame(maxWidth: .infinity)
+		}
+		.toolbar {
+			if cloud.authenticated {
+				ToolbarItem(placement: .topBarLeading) {
+					Button {
+						cloud.setMode(.cloud)
+					} label: {
+						Image(systemName: "chevron.left")
+					}
+					.accessibilityLabel(L10n.Cloud.backToChat)
+					.accessibilityIdentifier("unpaired.navBackToCloud")
+				}
+				ToolbarItem(placement: .topBarLeading) {
+					DrawerButton()
+				}
+				ToolbarItem(placement: .topBarTrailing) {
+					Button {
+						cloud.refreshOnlineDesktops()
+					} label: {
+						Image(systemName: "arrow.clockwise")
+					}
+					.accessibilityLabel(L10n.Cloud.drawerRefresh)
+				}
+			}
+		}
+		.task(id: cloud.authenticated) {
+			if cloud.authenticated {
+				cloud.refreshOnlineDesktops()
 			}
 		}
 	}

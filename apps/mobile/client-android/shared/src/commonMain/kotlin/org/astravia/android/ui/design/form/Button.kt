@@ -1,6 +1,7 @@
 package org.astravia.android.ui.design.form
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -41,6 +42,7 @@ fun Button(
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
     role: ButtonRole = ButtonRole.Default,
+    supporting: String? = null,
     tag: String? = null,
 ) {
     val red = MaterialTheme.workColors.red
@@ -58,14 +60,21 @@ fun Button(
         }
     } else {
         Row(
-            modifier.rowChrome(onClick).optionalTag(tag),
+            modifier.rowChrome(onClick, verticalPadding = supporting != null).optionalTag(tag),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(FormMetrics.IconGap),
         ) {
             if (icon != null) {
                 Icon(icon, contentDescription = null, tint = MaterialTheme.workColors.ink2, modifier = Modifier.size(FormMetrics.IconSize))
             }
-            Text(label, style = labelStyle, modifier = Modifier.weight(1f))
+            if (supporting != null) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(label, style = labelStyle)
+                    Text(supporting, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            } else {
+                Text(label, style = labelStyle, modifier = Modifier.weight(1f))
+            }
             if (role == ButtonRole.Disclosure) {
                 Icon(
                     Icons.AutoMirrored.Filled.KeyboardArrowRight,
@@ -85,16 +94,17 @@ fun SectionScope.button(
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
     role: ButtonRole = ButtonRole.Default,
+    supporting: String? = null,
     tag: String? = null,
 ) {
-    Button(label, onClick, modifier.layoutId(FormMetrics.RowPadding), icon, role, tag)
+    Button(label, onClick, modifier.layoutId(FormMetrics.RowPadding), icon, role, supporting, tag)
 }
 
 /** 44dp row whose padding sits inside the touch target. */
 @Composable
-private fun Modifier.rowChrome(onClick: () -> Unit): Modifier =
+private fun Modifier.rowChrome(onClick: () -> Unit, verticalPadding: Boolean = false): Modifier =
     this
         .fillMaxWidth()
         .heightIn(min = FormMetrics.MinRowHeight)
         .springClickable(pressedScale = 0.98f, highlight = RectangleShape, onClick = onClick)
-        .padding(horizontal = FormMetrics.RowPadding)
+        .padding(horizontal = FormMetrics.RowPadding, vertical = if (verticalPadding) 10.dp else 0.dp)

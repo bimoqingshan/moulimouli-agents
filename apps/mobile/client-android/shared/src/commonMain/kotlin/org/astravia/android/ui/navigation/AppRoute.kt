@@ -17,6 +17,12 @@ sealed interface HomePage {
 
     data object Settings : HomePage
 
+    /** MouliMouli Cloud account, subscription, redeem code, usage, and announcements. */
+    data object Account : HomePage
+
+    /** Cloud model, reasoning effort, system prompt presets, and server endpoint. */
+    data object CloudAgent : HomePage
+
     /** Which session news becomes a notification; opened from Settings. */
     data object Notifications : HomePage
 }

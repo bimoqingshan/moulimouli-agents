@@ -69,6 +69,9 @@ struct AstraviaApp: App {
 					case .active:
 						grace.end()
 						KeyboardWarmup.schedule()
+						if cloud.authenticated {
+							cloud.refreshWorkspace()
+						}
 					case .background where model.paired && !ephemeral:
 						grace.begin()
 						BackgroundRefresh.schedule()

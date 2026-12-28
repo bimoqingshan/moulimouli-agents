@@ -34,6 +34,7 @@
         <activity
             android:exported="true"
             android:name=".MainActivity"
+            android:launchMode="singleTop"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
@@ -56,6 +57,15 @@
                 <!-- Android matches schemes case by case; a code-only QR code is upper case (ADR-0138). -->
                 <data
                     android:host="PAIR"
+                    android:scheme="ASTRAVIA" />
+                <!-- Browser PKCE OAuth callback for MouliMouli Cloud quick sign-in. -->
+                <data
+                    android:host="oauth"
+                    android:pathPrefix="/callback"
+                    android:scheme="astravia" />
+                <data
+                    android:host="OAUTH"
+                    android:pathPrefix="/callback"
                     android:scheme="ASTRAVIA" />
             </intent-filter>
             <!-- Text, pictures and files shared from other apps start a session. -->

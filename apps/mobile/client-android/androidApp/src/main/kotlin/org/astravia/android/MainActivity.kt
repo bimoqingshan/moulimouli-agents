@@ -21,6 +21,7 @@ import org.astravia.android.ui.work.readShare
 
 class MainActivity : ComponentActivity() {
     private var pendingPairingInvite by mutableStateOf<String?>(null)
+    private var pendingOAuthCallback by mutableStateOf<String?>(null)
     private var pendingShare by mutableStateOf<IncomingShare?>(null)
     private var pendingSession by mutableStateOf<String?>(null)
     private var pendingLaunch by mutableStateOf<LaunchTarget?>(null)
@@ -29,6 +30,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         pendingPairingInvite = pairingInviteFrom(intent)
+        pendingOAuthCallback = oauthCallbackFrom(intent)
         // A share is read once; a recreated activity must not add it to the draft again.
         if (savedInstanceState == null) takeShare(intent)
         pendingSession = intent.getStringExtra(SessionNotifier.EXTRA_SESSION_ID)
@@ -41,6 +43,8 @@ class MainActivity : ComponentActivity() {
                 container = container,
                 pairingInvite = pendingPairingInvite,
                 onPairingInviteHandled = ::clearHandledPairingInvite,
+                oauthCallback = pendingOAuthCallback,
+                onOAuthCallbackHandled = ::clearHandledOAuthCallback,
                 incomingShare = pendingShare,
                 onShareHandled = { pendingShare = null },
                 openSession = pendingSession,
@@ -58,6 +62,7 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         pendingPairingInvite = pairingInviteFrom(intent)
+        oauthCallbackFrom(intent)?.let { pendingOAuthCallback = it }
         takeShare(intent)
         intent.getStringExtra(SessionNotifier.EXTRA_SESSION_ID)?.let { pendingSession = it }
         LaunchTarget.fromAction(intent.action)?.let { pendingLaunch = it }
@@ -78,11 +83,28 @@ class MainActivity : ComponentActivity() {
             setIntent(Intent(intent).setData(null))
         }
     }
+
+    private fun clearHandledOAuthCallback() {
+        pendingOAuthCallback = null
+        if (oauthCallbackFrom(intent) != null) {
+            setIntent(Intent(intent).setData(null))
+        }
+    }
 }
 
 internal fun pairingInviteFrom(intent: Intent): String? {
     val data = intent.data ?: return null
     return data.toString().takeIf { data.scheme.equals("astravia", ignoreCase = true) && data.host.equals("pair", ignoreCase = true) }
+}
+
+internal fun oauthCallbackFrom(intent: Intent): String? {
+    val data = intent.data ?: return null
+    val path = data.path?.trimEnd('/').orEmpty()
+    return data.toString().takeIf {
+        data.scheme.equals("astravia", ignoreCase = true) &&
+            data.host.equals("oauth", ignoreCase = true) &&
+            path.equals("/callback", ignoreCase = true)
+    }
 }
 
 @Preview

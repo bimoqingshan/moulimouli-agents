@@ -118,7 +118,7 @@ public struct CloudModelOption: Equatable, Sendable, Identifiable {
 	}
 }
 
-public struct CloudConversationSummary: Equatable, Sendable, Identifiable {
+public struct CloudConversationSummary: Codable, Equatable, Sendable, Identifiable {
 	public var id: String
 	public var title: String
 	public var model: String
@@ -152,6 +152,23 @@ public struct CloudConversationSummary: Equatable, Sendable, Identifiable {
 	}
 }
 
+public struct CloudAttachment: Equatable, Sendable, Identifiable {
+	public var id: String { "\(kind)-\(name)-\(mimeType)" }
+	public var kind: String
+	public var name: String
+	public var mimeType: String
+	public var dataUrl: String
+	public var textContent: String
+
+	public init(kind: String, name: String, mimeType: String = "application/octet-stream", dataUrl: String = "", textContent: String = "") {
+		self.kind = kind
+		self.name = name
+		self.mimeType = mimeType
+		self.dataUrl = dataUrl
+		self.textContent = textContent
+	}
+}
+
 public struct CloudMessage: Equatable, Sendable, Identifiable {
 	public var id: String
 	public var conversationId: String
@@ -159,6 +176,7 @@ public struct CloudMessage: Equatable, Sendable, Identifiable {
 	public var content: String
 	public var reasoning: String
 	public var model: String
+	public var attachments: [CloudAttachment]
 	public var createdAt: Int64
 	public var streaming: Bool
 	public var error: String?
@@ -170,6 +188,7 @@ public struct CloudMessage: Equatable, Sendable, Identifiable {
 		content: String,
 		reasoning: String = "",
 		model: String = "",
+		attachments: [CloudAttachment] = [],
 		createdAt: Int64 = 0,
 		streaming: Bool = false,
 		error: String? = nil
@@ -180,6 +199,7 @@ public struct CloudMessage: Equatable, Sendable, Identifiable {
 		self.content = content
 		self.reasoning = reasoning
 		self.model = model
+		self.attachments = attachments
 		self.createdAt = createdAt
 		self.streaming = streaming
 		self.error = error
@@ -248,5 +268,86 @@ public struct CloudAPIError: Error, Equatable, Sendable, LocalizedError {
 		self.statusCode = statusCode
 		self.code = code
 		self.message = message
+	}
+}
+
+public enum CloudReasoningEffort: String, CaseIterable, Codable, Sendable, Equatable, Identifiable {
+	case auto
+	case low
+	case medium
+	case high
+
+	public var id: String { rawValue }
+}
+
+public struct CloudUsagePoint: Equatable, Sendable, Identifiable {
+	public var id: String { date }
+	public var date: String
+	public var credits: Double
+	public var tokens: Int64
+	public var requests: Int64
+
+	public init(date: String, credits: Double = 0, tokens: Int64 = 0, requests: Int64 = 0) {
+		self.date = date
+		self.credits = credits
+		self.tokens = tokens
+		self.requests = requests
+	}
+}
+
+public struct CloudUsageSeries: Equatable, Sendable {
+	public var points: [CloudUsagePoint]
+	public var totalCredits: Double
+	public var totalTokens: Int64
+	public var totalRequests: Int64
+
+	public init(points: [CloudUsagePoint] = [], totalCredits: Double = 0, totalTokens: Int64 = 0, totalRequests: Int64 = 0) {
+		self.points = points
+		self.totalCredits = totalCredits
+		self.totalTokens = totalTokens
+		self.totalRequests = totalRequests
+	}
+}
+
+public struct CloudAnnouncement: Equatable, Sendable, Identifiable {
+	public var id: String
+	public var title: String
+	public var content: String
+	public var level: String
+	public var createdAt: String
+	public var read: Bool
+
+	public init(id: String, title: String = "", content: String = "", level: String = "info", createdAt: String = "", read: Bool = false) {
+		self.id = id
+		self.title = title
+		self.content = content
+		self.level = level
+		self.createdAt = createdAt
+		self.read = read
+	}
+}
+
+public struct CloudRedeemResult: Equatable, Sendable {
+	public var quotaTokens: Int64
+	public var budgetCost: Double
+
+	public init(quotaTokens: Int64 = 0, budgetCost: Double = 0) {
+		self.quotaTokens = quotaTokens
+		self.budgetCost = budgetCost
+	}
+}
+
+public struct CloudMarketSkill: Codable, Equatable, Sendable, Identifiable {
+	public var id: String { slug }
+	public var slug: String
+	public var name: String
+	public var description: String
+	public var prompt: String
+
+	public init(slug: String, name: String, description: String = "", prompt: String = "") {
+		self.slug = slug
+		self.name = name
+		self.description = description
+		self.prompt = prompt
 	}
 }

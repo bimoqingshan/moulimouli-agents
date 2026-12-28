@@ -95,6 +95,25 @@ import org.astravia.android.ui.design.GlassSurface
 import org.astravia.android.ui.design.AstraviaMotion
 import org.astravia.android.ui.design.AstraviaSheet
 import org.astravia.android.ui.design.springClickable
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.outlined.DesktopWindows
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Surface
+import org.astravia.android.domain.cloud.CloudOnlineDesktop
+import org.astravia.android.resources.back
+import org.astravia.android.resources.cloud_back_to_chat
+import org.astravia.android.resources.cloud_drawer_computers
+import org.astravia.android.resources.cloud_drawer_connect
+import org.astravia.android.resources.cloud_drawer_connecting
+import org.astravia.android.resources.cloud_drawer_refresh
+import org.astravia.android.resources.cloud_drawer_sessions_running
+import org.astravia.android.resources.cloud_unpaired_online_hint
+import org.astravia.android.ui.design.GlassCircleButton
+import org.astravia.android.ui.shell.DrawerButton
+import org.astravia.android.ui.shell.LocalHomeBeside
+import org.astravia.android.ui.theme.astraviaExtra
 import org.astravia.android.ui.design.springContentSize
 import org.astravia.android.ui.i18n.resolve
 import org.astravia.android.ui.remote.PairingCameraPreview
@@ -320,50 +339,162 @@ fun UnpairedView(
     onPair: () -> Unit,
     modifier: Modifier = Modifier,
     onSignIn: (() -> Unit)? = null,
+    onBackToCloud: (() -> Unit)? = null,
+    onOpenHome: (() -> Unit)? = null,
+    onlineDesktops: List<CloudOnlineDesktop> = emptyList(),
+    pairingDesktopId: String? = null,
+    onConnectOnlineDesktop: (String) -> Unit = {},
+    onRefreshDesktops: () -> Unit = {},
 ) {
+    val showTopBar = onBackToCloud != null || onOpenHome != null
     Column(
-        modifier.fillMaxSize().padding(horizontal = 32.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
+        modifier
+            .fillMaxSize()
+            .then(if (showTopBar) Modifier.statusBarsPadding().navigationBarsPadding() else Modifier),
     ) {
-        BotAvatar(size = 56.dp, asleep = onSignIn == null)
-        Text(
-            stringResource(if (onSignIn != null) Res.string.cloud_welcome_title else Res.string.work_unpaired_title),
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.padding(top = 24.dp),
-        )
-        Text(
-            stringResource(if (onSignIn != null) Res.string.cloud_welcome_description else Res.string.work_unpaired_description),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(top = 8.dp),
-        )
-        if (onSignIn != null) {
-            GlassCapsuleButton(
-                text = stringResource(Res.string.cloud_welcome_sign_in),
-                prominent = true,
-                onClick = onSignIn,
-                modifier = Modifier.fillMaxWidth().padding(top = 28.dp),
-                tag = "welcome.signIn",
+        if (showTopBar) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (onBackToCloud != null) {
+                    GlassCircleButton(
+                        Icons.AutoMirrored.Filled.ArrowBack,
+                        stringResource(Res.string.cloud_back_to_chat),
+                        onClick = onBackToCloud,
+                        size = 44.dp,
+                        tag = "unpaired.backToCloud",
+                    )
+                }
+                if (onOpenHome != null && !LocalHomeBeside.current) {
+                    DrawerButton(onClick = onOpenHome)
+                }
+                Spacer(Modifier.weight(1f))
+                if (onBackToCloud != null) {
+                    IconButton(onClick = onRefreshDesktops, modifier = Modifier.testTag("unpaired.refreshDesktops")) {
+                        Icon(
+                            Icons.Filled.Refresh,
+                            contentDescription = stringResource(Res.string.cloud_drawer_refresh),
+                        )
+                    }
+                }
+            }
+        }
+        Column(
+            Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 28.dp, vertical = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            BotAvatar(size = 56.dp, asleep = onSignIn == null)
+            Text(
+                stringResource(if (onSignIn != null) Res.string.cloud_welcome_title else Res.string.work_unpaired_title),
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(top = 24.dp),
             )
-            GlassCapsuleButton(
-                text = stringResource(Res.string.cloud_welcome_pair),
-                icon = Icons.Filled.QrCodeScanner,
-                onClick = onPair,
-                modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
-                tag = "home.pair",
+            Text(
+                stringResource(
+                    when {
+                        onSignIn != null -> Res.string.cloud_welcome_description
+                        onlineDesktops.isNotEmpty() -> Res.string.cloud_unpaired_online_hint
+                        else -> Res.string.work_unpaired_description
+                    },
+                ),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(top = 8.dp),
             )
-        } else {
-            GlassCapsuleButton(
-                text = stringResource(Res.string.work_unpaired_scan),
-                icon = Icons.Filled.QrCodeScanner,
-                prominent = true,
-                onClick = onPair,
-                modifier = Modifier.padding(top = 28.dp),
-                tag = "home.pair",
-            )
+            if (onBackToCloud != null && onlineDesktops.isNotEmpty()) {
+                Column(
+                    Modifier.fillMaxWidth().padding(top = 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        stringResource(Res.string.cloud_drawer_computers),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 4.dp),
+                    )
+                    onlineDesktops.forEach { desktop ->
+                        val connecting = pairingDesktopId == desktop.deviceId
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.workColors.card2,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Icon(Icons.Outlined.DesktopWindows, contentDescription = null, modifier = Modifier.size(20.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(desktop.deviceName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                                    val sub =
+                                        if (connecting) {
+                                            stringResource(Res.string.cloud_drawer_connecting)
+                                        } else {
+                                            listOfNotNull(
+                                                desktop.osLabel.takeIf { it.isNotBlank() },
+                                                desktop.runningSessions.takeIf { it > 0 }?.let { stringResource(Res.string.cloud_drawer_sessions_running, it) },
+                                            ).joinToString(" · ")
+                                        }
+                                    if (sub.isNotBlank()) {
+                                        Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                                if (connecting) {
+                                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                                } else {
+                                    TextButton(onClick = { onConnectOnlineDesktop(desktop.deviceId) }) {
+                                        Text(stringResource(Res.string.cloud_drawer_connect))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if (onSignIn != null) {
+                GlassCapsuleButton(
+                    text = stringResource(Res.string.cloud_welcome_sign_in),
+                    prominent = true,
+                    onClick = onSignIn,
+                    modifier = Modifier.fillMaxWidth().padding(top = 28.dp),
+                    tag = "welcome.signIn",
+                )
+                GlassCapsuleButton(
+                    text = stringResource(Res.string.cloud_welcome_pair),
+                    icon = Icons.Filled.QrCodeScanner,
+                    onClick = onPair,
+                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                    tag = "home.pair",
+                )
+            } else {
+                GlassCapsuleButton(
+                    text = stringResource(Res.string.work_unpaired_scan),
+                    icon = Icons.Filled.QrCodeScanner,
+                    prominent = true,
+                    onClick = onPair,
+                    modifier = Modifier.fillMaxWidth().padding(top = 24.dp),
+                    tag = "home.pair",
+                )
+                if (onBackToCloud != null) {
+                    GlassCapsuleButton(
+                        text = stringResource(Res.string.cloud_back_to_chat),
+                        icon = Icons.AutoMirrored.Filled.ArrowBack,
+                        onClick = onBackToCloud,
+                        modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                        tag = "unpaired.returnCloud",
+                    )
+                }
+            }
         }
     }
 }

@@ -49,6 +49,7 @@ import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 import org.astravia.android.app.AppContainer
 import org.astravia.android.domain.cloud.AppMode
+import org.astravia.android.domain.cloud.CloudOnlineDesktop
 import org.astravia.android.domain.cloud.CloudState
 import org.astravia.android.domain.work.IncomingShare
 import org.astravia.android.domain.work.LaunchTarget
@@ -56,6 +57,7 @@ import org.astravia.android.domain.work.MirrorState
 import org.astravia.android.domain.work.ProjectScope
 import org.astravia.android.domain.work.PromptDraft
 import org.astravia.android.resources.Res
+import org.astravia.android.resources.cloud_auth_quick_state_mismatch
 import org.astravia.android.resources.new_session_title
 import org.astravia.android.resources.share_skipped
 import org.astravia.android.resources.share_title
@@ -76,6 +78,8 @@ import org.astravia.android.ui.pairing.PairingSheet
 import org.astravia.android.ui.pairing.UnlinkedView
 import org.astravia.android.ui.pairing.UnpairedView
 import org.astravia.android.ui.remote.RemoteDesktopScreen
+import org.astravia.android.ui.settings.AccountSettingsScreen
+import org.astravia.android.ui.settings.CloudAgentSettingsScreen
 import org.astravia.android.ui.settings.NotificationSettingsScreen
 import org.astravia.android.ui.settings.SettingsScreen
 import org.astravia.android.ui.shell.HomeBesideMinWidth
@@ -119,6 +123,8 @@ fun RootApp(
     container: AppContainer = LocalAppContainer.current,
     pairingInvite: String? = null,
     onPairingInviteHandled: () -> Unit = {},
+    oauthCallback: String? = null,
+    onOAuthCallbackHandled: () -> Unit = {},
     incomingShare: IncomingShare? = null,
     onShareHandled: () -> Unit = {},
     /** A session a notification was tapped for. */
@@ -133,6 +139,7 @@ fun RootApp(
     val work: WorkViewModel = viewModel(factory = remember(container) { WorkViewModelFactory(container) })
     val workState by work.state.collectAsState()
     val cloudState by container.cloud.state.collectAsState()
+    val cloudPendingShare by container.cloud.pendingShare.collectAsState()
     // The desktop's screen, where the pairing has a relay to reach it through.
     // Only while paired: after an unpairing the computer's screen is out of reach.
     val viewerUrl = remember(workState.desktop, workState.paired) { container.mirror.viewerUrl() }
@@ -141,9 +148,14 @@ fun RootApp(
     var beside by remember { mutableStateOf(false) }
     // A back swipe drags the drawer only where Back moves it: open from a chat, shut from Home's first page.
     var backProgress by remember { mutableStateOf<Float?>(null) }
-    val backMovesDrawer = !beside && !state.showRemote && ((state.drawerOpen && state.homePath.isEmpty()) || (!state.drawerOpen && state.slot is Slot.Session))
+    val backMovesDrawer = !beside && !state.showRemote && !state.showCloudSettings && ((state.drawerOpen && state.homePath.isEmpty()) || (!state.drawerOpen && state.slot is Slot.Session))
+    val unpairedCloudReturn =
+        state.mode == AppMode.Computer &&
+            !workState.paired &&
+            workState.unlinked == null &&
+            cloudState.authenticated
     PlatformBackHandler(
-        enabled = if (beside) state.backEnabledBeside else state.backEnabled,
+        enabled = (if (beside) state.backEnabledBeside else state.backEnabled) || unpairedCloudReturn,
         onProgress = { if (backMovesDrawer) backProgress = it },
         onCancel = { backProgress = null },
         onBack = {
@@ -158,7 +170,12 @@ fun RootApp(
         val observer =
             LifecycleEventObserver { _, event ->
                 when (event) {
-                    Lifecycle.Event.ON_START -> container.screenStarted()
+                    Lifecycle.Event.ON_START -> {
+                        container.screenStarted()
+                        if (container.cloud.state.value.authenticated) {
+                            container.cloud.refreshWorkspace()
+                        }
+                    }
                     Lifecycle.Event.ON_STOP -> container.screenStopped()
                     else -> Unit
                 }
@@ -171,6 +188,18 @@ fun RootApp(
         if (pairingInvite != null) {
             vm.handlePairingInvite(pairingInvite)
             onPairingInviteHandled()
+        }
+    }
+
+    var oauthError by remember { mutableStateOf<String?>(null) }
+    val oauthMismatchText = stringResource(Res.string.cloud_auth_quick_state_mismatch)
+    LaunchedEffect(oauthCallback) {
+        if (oauthCallback != null) {
+            vm.handleOAuthCallback(oauthCallback) { reason ->
+                oauthError = reason?.takeIf { it.isNotBlank() } ?: oauthMismatchText
+                vm.openCloudAuth()
+            }
+            onOAuthCallbackHandled()
         }
     }
 
@@ -196,13 +225,18 @@ fun RootApp(
         onLaunchTargetHandled()
     }
 
-    // Something shared from another app starts a session: New Session opens with it in the composer.
+    // Something shared from another app starts a session: route to Cloud Chat when in Cloud mode, else New Session.
     var shareSkipped by remember { mutableStateOf(0) }
     LaunchedEffect(incomingShare) {
         val share = incomingShare ?: return@LaunchedEffect
         val (draft, skipped) = share.into(work.drafts.value[WorkViewModel.NEW_SESSION_DRAFT] ?: PromptDraft())
-        work.setDraft(WorkViewModel.NEW_SESSION_DRAFT, draft)
-        vm.startNewSession()
+        if (state.mode == AppMode.Cloud && cloudState.authenticated) {
+            val cloudAtts = draft.attachments.map(::promptAttachmentToCloud)
+            container.cloud.stageShareForCloud(draft.text, cloudAtts)
+        } else {
+            work.setDraft(WorkViewModel.NEW_SESSION_DRAFT, draft)
+            vm.startNewSession()
+        }
         shareSkipped = skipped
         onShareHandled()
     }
@@ -220,8 +254,9 @@ fun RootApp(
         BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.astraviaExtra.pageBackground)) {
             val isCloudMode = state.mode == AppMode.Cloud
             val showCloudChat = isCloudMode && cloudState.authenticated
+            val useCloudDrawer = showCloudChat || (!workState.paired && workState.unlinked == null && cloudState.authenticated)
             // After an unpairing the sessions stay readable, so Home keeps its place.
-            val hasSessions = if (showCloudChat) true else (workState.paired || workState.unlinked != null)
+            val hasSessions = showCloudChat || cloudState.authenticated || workState.paired || workState.unlinked != null
             val wide = maxWidth >= HomeBesideMinWidth && hasSessions
             LaunchedEffect(wide) { beside = wide }
             CompositionLocalProvider(LocalHomeBeside provides wide) {
@@ -229,7 +264,7 @@ fun RootApp(
                     // Wide enough for both: Home keeps its place on the left, the slot fills the rest.
                     Row(Modifier.fillMaxSize()) {
                         Box(Modifier.width(HomeBesideWidth).fillMaxHeight()) {
-                            if (showCloudChat) {
+                            if (useCloudDrawer) {
                                 CloudDrawer(cloudState, state.mode, container, vm)
                             } else {
                                 HomeStack(state, workState, cloudState, container, vm, work, viewerUrl)
@@ -245,11 +280,21 @@ fun RootApp(
                                     onSelectModel = container.cloud::selectModel,
                                     onSend = container.cloud::sendMessage,
                                     onStop = container.cloud::stopStreaming,
+                                    onRegenerate = container.cloud::regenerateFrom,
+                                    onEditAndResend = container.cloud::editAndResend,
+                                    onReasoningEffort = container.cloud::setReasoningEffort,
+                                    onRenameConversation = container.cloud::renameConversation,
+                                    onUpdateConversationSystemPrompt = container.cloud::updateConversationSystemPrompt,
+                                    onExportMarkdown = container.cloud::exportConversationMarkdown,
+                                    onDraftTextChange = container.cloud::setDraftText,
+                                    onOpenAccount = { vm.pushCloudSettings(HomePage.Account) },
+                                    pendingShare = cloudPendingShare,
+                                    onConsumePendingShare = { container.cloud.consumePendingShare() },
                                     onSwitchToComputer = { vm.setMode(AppMode.Computer) },
                                     onClearError = container.cloud::clearError,
                                 )
                             } else {
-                                SlotContent(state.slot, workState, cloudState.authenticated, vm, work)
+                                SlotContent(state.slot, workState, cloudState, container, vm, work)
                             }
                         }
                     }
@@ -258,7 +303,7 @@ fun RootApp(
                         open = state.drawerOpen,
                         enabled = hasSessions,
                         onOpenChange = { if (it) vm.openDrawer() else vm.closeDrawer() },
-                        closableByDrag = if (showCloudChat) true else state.homePath.isEmpty(),
+                        closableByDrag = if (useCloudDrawer) true else state.homePath.isEmpty(),
                         backProgress = backProgress,
                         content = {
                             if (showCloudChat) {
@@ -269,15 +314,25 @@ fun RootApp(
                                     onSelectModel = container.cloud::selectModel,
                                     onSend = container.cloud::sendMessage,
                                     onStop = container.cloud::stopStreaming,
+                                    onRegenerate = container.cloud::regenerateFrom,
+                                    onEditAndResend = container.cloud::editAndResend,
+                                    onReasoningEffort = container.cloud::setReasoningEffort,
+                                    onRenameConversation = container.cloud::renameConversation,
+                                    onUpdateConversationSystemPrompt = container.cloud::updateConversationSystemPrompt,
+                                    onExportMarkdown = container.cloud::exportConversationMarkdown,
+                                    onDraftTextChange = container.cloud::setDraftText,
+                                    onOpenAccount = { vm.pushCloudSettings(HomePage.Account) },
+                                    pendingShare = cloudPendingShare,
+                                    onConsumePendingShare = { container.cloud.consumePendingShare() },
                                     onSwitchToComputer = { vm.setMode(AppMode.Computer) },
                                     onClearError = container.cloud::clearError,
                                 )
                             } else {
-                                SlotContent(state.slot, workState, cloudState.authenticated, vm, work)
+                                SlotContent(state.slot, workState, cloudState, container, vm, work)
                             }
                         },
                         drawer = {
-                            if (showCloudChat) {
+                            if (useCloudDrawer) {
                                 CloudDrawer(cloudState, state.mode, container, vm)
                             } else {
                                 HomeStack(state, workState, cloudState, container, vm, work, viewerUrl)
@@ -285,17 +340,30 @@ fun RootApp(
                         },
                     )
                 }
+                AnimatedVisibility(
+                    state.showCloudSettings,
+                    enter = slideInHorizontally(AstraviaMotion.snappy(IntOffset.VisibilityThreshold)) { it / 3 } + fadeIn(AstraviaMotion.snappy()),
+                    exit = slideOutHorizontally(AstraviaMotion.snappy(IntOffset.VisibilityThreshold)) { it / 3 } + fadeOut(AstraviaMotion.snappy()),
+                ) {
+                    CloudSettingsOverlay(state, workState, cloudState, container, vm, work, viewerUrl)
+                }
                 if (state.showCloudAuth) {
                     CloudAuthSheet(
                         initialServerUrl = cloudState.serverUrl,
+                        initialError = oauthError,
                         onLogin = container.cloud::login,
                         onRegister = container.cloud::register,
                         onVerify2FA = container.cloud::login2FA,
+                        onStartBrowserOAuth = container.cloud::startBrowserOAuth,
                         onAuthenticated = {
+                            oauthError = null
                             vm.closeCloudAuth()
                             vm.setMode(AppMode.Cloud)
                         },
-                        onDismiss = vm::closeCloudAuth,
+                        onDismiss = {
+                            oauthError = null
+                            vm.closeCloudAuth()
+                        },
                     )
                 }
                 AnimatedVisibility(
@@ -341,9 +409,34 @@ fun RootApp(
     }
 }
 
+@OptIn(kotlin.io.encoding.ExperimentalEncodingApi::class)
+private fun promptAttachmentToCloud(att: org.astravia.android.domain.work.PromptAttachment): org.astravia.android.domain.cloud.CloudAttachment =
+    if (att.kind == org.astravia.android.domain.remote.AttachmentKind.Image) {
+        org.astravia.android.domain.cloud.CloudAttachment(
+            kind = "image",
+            name = att.name,
+            mimeType = att.mimeType.ifBlank { "image/jpeg" },
+            dataUrl = "data:${att.mimeType.ifBlank { "image/jpeg" }};base64,${kotlin.io.encoding.Base64.encode(att.data)}",
+        )
+    } else {
+        org.astravia.android.domain.cloud.CloudAttachment(
+            kind = "file",
+            name = att.name,
+            mimeType = att.mimeType.ifBlank { "text/plain" },
+            textContent = att.data.take(48_000).toByteArray().decodeToString(),
+        )
+    }
+
 /** The root slot: one session, or New Session; until a desktop is paired, how to pair. */
 @Composable
-private fun SlotContent(slot: Slot, workState: MirrorState, cloudAuthenticated: Boolean, vm: AppViewModel, work: WorkViewModel) {
+private fun SlotContent(
+    slot: Slot,
+    workState: MirrorState,
+    cloudState: CloudState,
+    container: AppContainer,
+    vm: AppViewModel,
+    work: WorkViewModel,
+) {
     val drafts by work.drafts.collectAsState()
     // A new slot starts fresh; the change happens at once, under the drawer as it slides away.
     key(slot) {
@@ -353,7 +446,17 @@ private fun SlotContent(slot: Slot, workState: MirrorState, cloudAuthenticated: 
                     val unlinked = workState.unlinked
                     when {
                         unlinked != null -> UnlinkedView(workState.desktop?.desktopName.orEmpty(), unlinked, onPair = vm::openPairing, onOpenHome = vm::openDrawer)
-                        workState.ready -> UnpairedView(onPair = vm::openPairing, onSignIn = if (!cloudAuthenticated) vm::openCloudAuth else null)
+                        workState.ready ->
+                            UnpairedView(
+                                onPair = vm::openPairing,
+                                onSignIn = if (!cloudState.authenticated) vm::openCloudAuth else null,
+                                onBackToCloud = if (cloudState.authenticated) ({ vm.setMode(AppMode.Cloud) }) else null,
+                                onOpenHome = if (cloudState.authenticated) vm::openDrawer else null,
+                                onlineDesktops = if (cloudState.authenticated) cloudState.onlineDesktops else emptyList(),
+                                pairingDesktopId = cloudState.pairingDesktopId,
+                                onConnectOnlineDesktop = vm::connectOnlineDesktop,
+                                onRefreshDesktops = container.cloud::refreshOnlineDesktops,
+                            )
                     }
                 } else {
                     val restored = remember { work.takeFailedStart() }
@@ -427,6 +530,7 @@ private fun CloudDrawer(
             container.cloud.selectConversation(id)
             vm.closeDrawer()
         },
+        onRenameConversation = container.cloud::renameConversation,
         onPinConversation = container.cloud::pinConversation,
         onDeleteConversation = container.cloud::deleteConversation,
         onConnectOnlineDesktop = vm::connectOnlineDesktop,
@@ -434,12 +538,97 @@ private fun CloudDrawer(
             vm.closeDrawer()
             vm.openPairing()
         },
+        onRefreshDesktops = container.cloud::refreshOnlineDesktops,
+        onOpenSettings = vm::openCloudSettings,
         onSignOut = {
             container.cloud.signOut()
             vm.closeDrawer()
         },
         onClose = vm::closeDrawer,
     )
+}
+
+@Composable
+private fun CloudSettingsOverlay(
+    state: AppUiState,
+    workState: MirrorState,
+    cloudState: CloudState,
+    container: AppContainer,
+    vm: AppViewModel,
+    work: WorkViewModel,
+    viewerUrl: String?,
+) {
+    AnimatedContent(
+        targetState = state.cloudSettingsPath,
+        contentKey = { path -> path.size to path.lastOrNull() },
+        transitionSpec = {
+            val spring = AstraviaMotion.snappy(IntOffset.VisibilityThreshold)
+            if (targetState.size >= initialState.size) {
+                (slideInHorizontally(spring) { it } + fadeIn(AstraviaMotion.snappy())) togetherWith
+                    (slideOutHorizontally(spring) { -it / 4 } + fadeOut(AstraviaMotion.snappy()))
+            } else {
+                (slideInHorizontally(spring) { -it / 4 } + fadeIn(AstraviaMotion.snappy())) togetherWith
+                    (slideOutHorizontally(spring) { it } + fadeOut(AstraviaMotion.snappy()))
+            }
+        },
+        label = "cloud settings stack",
+    ) { path ->
+        when (path.lastOrNull()) {
+            HomePage.Account ->
+                AccountSettingsScreen(
+                    state = cloudState,
+                    onBack = vm::popCloudSettings,
+                    onUpdateNickname = { container.cloud.updateNickname(it) },
+                    onChangePassword = container.cloud::changePassword,
+                    onRedeemCode = { container.cloud.redeemCode(it).quotaTokens },
+                    onCreateWebHandoffUrl = container.cloud::createWebHandoffUrl,
+                    onRefreshUsage = container.cloud::refreshUsage,
+                    onRefreshAnnouncements = container.cloud::refreshAnnouncements,
+                    onMarkAnnouncementRead = container.cloud::markAnnouncementRead,
+                    onSignOut = container.cloud::signOut,
+                )
+            HomePage.CloudAgent ->
+                CloudAgentSettingsScreen(
+                    state = cloudState,
+                    onBack = vm::popCloudSettings,
+                    onSelectModel = container.cloud::selectModel,
+                    onReasoningEffort = container.cloud::setReasoningEffort,
+                    onAutoExpandThinking = container.cloud::setAutoExpandThinking,
+                    onDefaultSystemPrompt = container.cloud::setDefaultSystemPrompt,
+                    onServerUrl = container.cloud::updateServerUrl,
+                )
+            HomePage.Notifications ->
+                NotificationSettingsScreen(
+                    prefs = state.notifications,
+                    projects = workState.projects,
+                    backgroundLink = state.backgroundLink,
+                    onChange = vm::setNotifications,
+                    onBack = vm::popCloudSettings,
+                )
+            else ->
+                SettingsScreen(
+                    state = workState,
+                    themeMode = state.themeMode,
+                    onThemeMode = vm::setThemeMode,
+                    onPreferences = work::setPreferences,
+                    onUnpair = work::unpair,
+                    onPair = vm::openPairing,
+                    onBack = vm::popCloudSettings,
+                    backgroundLink = state.backgroundLink,
+                    onBackgroundLink = vm::setBackgroundLink,
+                    onOpenRemote = viewerUrl?.let { vm::openRemote },
+                    onOpenNotifications = { vm.pushCloudSettings(HomePage.Notifications) },
+                    cloudUserName = if (cloudState.authenticated) cloudState.user?.displayName else null,
+                    onCloudSignIn = vm::openCloudAuth,
+                    onCloudSignOut = container.cloud::signOut,
+                    onOpenAccount = { vm.pushCloudSettings(HomePage.Account) },
+                    onOpenCloudAgent = { vm.pushCloudSettings(HomePage.CloudAgent) },
+                    onlineDesktops = if (cloudState.authenticated) cloudState.onlineDesktops else emptyList(),
+                    pairingDesktopId = cloudState.pairingDesktopId,
+                    onConnectOnlineDesktop = vm::connectOnlineDesktop,
+                )
+        }
+    }
 }
 
 /** Home and the pages pushed over it, sliding in from the right as a navigation stack does. */
@@ -527,6 +716,34 @@ private fun HomeStack(
                     cloudUserName = if (cloudState.authenticated) cloudState.user?.displayName else null,
                     onCloudSignIn = vm::openCloudAuth,
                     onCloudSignOut = container.cloud::signOut,
+                    onOpenAccount = { vm.push(HomePage.Account) },
+                    onOpenCloudAgent = { vm.push(HomePage.CloudAgent) },
+                    onlineDesktops = if (cloudState.authenticated) cloudState.onlineDesktops else emptyList(),
+                    pairingDesktopId = cloudState.pairingDesktopId,
+                    onConnectOnlineDesktop = vm::connectOnlineDesktop,
+                )
+            HomePage.Account ->
+                AccountSettingsScreen(
+                    state = cloudState,
+                    onBack = vm::pop,
+                    onUpdateNickname = { container.cloud.updateNickname(it) },
+                    onChangePassword = container.cloud::changePassword,
+                    onRedeemCode = { container.cloud.redeemCode(it).quotaTokens },
+                    onCreateWebHandoffUrl = container.cloud::createWebHandoffUrl,
+                    onRefreshUsage = container.cloud::refreshUsage,
+                    onRefreshAnnouncements = container.cloud::refreshAnnouncements,
+                    onMarkAnnouncementRead = container.cloud::markAnnouncementRead,
+                    onSignOut = container.cloud::signOut,
+                )
+            HomePage.CloudAgent ->
+                CloudAgentSettingsScreen(
+                    state = cloudState,
+                    onBack = vm::pop,
+                    onSelectModel = container.cloud::selectModel,
+                    onReasoningEffort = container.cloud::setReasoningEffort,
+                    onAutoExpandThinking = container.cloud::setAutoExpandThinking,
+                    onDefaultSystemPrompt = container.cloud::setDefaultSystemPrompt,
+                    onServerUrl = container.cloud::updateServerUrl,
                 )
             HomePage.Notifications ->
                 NotificationSettingsScreen(

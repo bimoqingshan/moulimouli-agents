@@ -7,7 +7,18 @@ struct CloudDrawerView: View {
 	@Environment(Router.self) private var router
 	@Environment(\.homeBeside) private var homeBeside
 	@State private var deleting: CloudConversationSummary?
+	@State private var renaming: CloudConversationSummary?
+	@State private var renameDraft = ""
+	@State private var searchQuery = ""
 	@State private var confirmSignOut = false
+
+	private var filteredConversations: [CloudConversationSummary] {
+		let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+		guard !q.isEmpty else { return cloud.conversations }
+		return cloud.conversations.filter {
+			$0.title.lowercased().contains(q) || $0.lastMessagePreview.lowercased().contains(q)
+		}
+	}
 
 	var body: some View {
 		VStack(spacing: 0) {
@@ -33,7 +44,7 @@ struct CloudDrawerView: View {
 			Picker("", selection: Binding(
 				get: { cloud.mode },
 				set: { next in
-					cloud.setMode(next)
+					cloud.setMode(next, persist: next == .cloud || model.paired)
 					router.closeDrawer()
 				}
 			)) {
@@ -56,12 +67,14 @@ struct CloudDrawerView: View {
 				}
 
 				Section(L10n.Cloud.drawerHistory) {
-					if cloud.conversations.isEmpty {
-						Text(L10n.Cloud.emptyHistory)
+					TextField(L10n.Cloud.searchHint, text: $searchQuery)
+						.textFieldStyle(.plain)
+					if filteredConversations.isEmpty {
+						Text(searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? L10n.Cloud.emptyHistory : L10n.Cloud.noSearchResults)
 							.font(.subheadline)
 							.foregroundStyle(.secondary)
 					} else {
-						ForEach(cloud.conversations) { conv in
+						ForEach(filteredConversations) { conv in
 							Button {
 								cloud.selectConversation(conv.id)
 								router.closeDrawer()
@@ -90,6 +103,11 @@ struct CloudDrawerView: View {
 								Button(L10n.Cloud.delete, role: .destructive) {
 									deleting = conv
 								}
+								Button(L10n.Cloud.rename) {
+									renaming = conv
+									renameDraft = conv.title
+								}
+								.tint(.orange)
 								Button(conv.pinned ? L10n.Cloud.unpin : L10n.Cloud.pin) {
 									cloud.pinConversation(conv.id, pinned: !conv.pinned)
 								}
@@ -146,7 +164,17 @@ struct CloudDrawerView: View {
 							.foregroundStyle(Theme.ink)
 					}
 				} header: {
-					Text(L10n.Cloud.drawerComputers)
+					HStack {
+						Text(L10n.Cloud.drawerComputers)
+						Spacer()
+						Button {
+							cloud.refreshOnlineDesktops()
+						} label: {
+							Image(systemName: "arrow.clockwise")
+								.font(.caption)
+						}
+						.accessibilityLabel(L10n.Cloud.drawerRefresh)
+					}
 				}
 			}
 			.listStyle(.insetGrouped)
@@ -154,27 +182,42 @@ struct CloudDrawerView: View {
 			.refreshable { cloud.refreshWorkspace() }
 
 			Divider()
-			HStack {
-				VStack(alignment: .leading, spacing: 2) {
-					Text(cloud.user?.displayName ?? "")
-						.font(.subheadline.weight(.semibold))
-						.lineLimit(1)
-					if let sub = cloud.subscription {
-						let quota: String = {
-							if let win = sub.windows.first, win.limit > 0 {
-								return "\(sub.tierName) · \(L10n.Cloud.drawerQuotaRemaining("\(win.remaining)"))"
+			HStack(spacing: 12) {
+				Button {
+					router.closeDrawer()
+					router.showSettings = true
+				} label: {
+					VStack(alignment: .leading, spacing: 2) {
+						Text(cloud.user?.displayName ?? "")
+							.font(.subheadline.weight(.semibold))
+							.foregroundStyle(Theme.ink)
+							.lineLimit(1)
+						if let sub = cloud.subscription {
+							let quota: String = {
+								if let win = sub.windows.first, win.limit > 0 {
+									return "\(sub.tierName) · \(L10n.Cloud.drawerQuotaRemaining("\(win.remaining)"))"
+								}
+								return sub.tierName
+							}()
+							if !quota.isEmpty {
+								Text(quota)
+									.font(.caption)
+									.foregroundStyle(.secondary)
+									.lineLimit(1)
 							}
-							return sub.tierName
-						}()
-						if !quota.isEmpty {
-							Text(quota)
-								.font(.caption)
-								.foregroundStyle(.secondary)
-								.lineLimit(1)
 						}
 					}
+					.frame(maxWidth: .infinity, alignment: .leading)
 				}
-				Spacer()
+				.buttonStyle(.plain)
+				Button {
+					router.closeDrawer()
+					router.showSettings = true
+				} label: {
+					Image(systemName: "gearshape")
+						.foregroundStyle(Theme.ink)
+				}
+				.accessibilityLabel(L10n.Cloud.drawerSettings)
 				Button {
 					confirmSignOut = true
 				} label: {
@@ -187,6 +230,16 @@ struct CloudDrawerView: View {
 			.padding(.vertical, 12)
 		}
 		.background((homeBeside ? Theme.sidebar : Theme.page).ignoresSafeArea())
+		.alert(L10n.Cloud.renameTitle, isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+			TextField(L10n.Cloud.titleLabel, text: $renameDraft)
+			Button(L10n.Common.cancel, role: .cancel) { renaming = nil }
+			Button(L10n.Cloud.save) {
+				if let id = renaming?.id {
+					cloud.renameConversation(id, title: renameDraft)
+				}
+				renaming = nil
+			}
+		}
 		.alert(L10n.Cloud.delete, isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })) {
 			Button(L10n.Common.cancel, role: .cancel) { deleting = nil }
 			Button(L10n.Cloud.delete, role: .destructive) {

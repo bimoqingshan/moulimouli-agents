@@ -29,9 +29,59 @@ struct SettingsView: View {
 	var body: some View {
 		List {
 			accountSection
+			Section(L10n.Cloud.settingsAgentTitle) {
+				NavigationLink {
+					CloudAgentSettingsView()
+				} label: {
+					Label {
+						VStack(alignment: .leading, spacing: 2) {
+							Text(L10n.Cloud.settingsAgentTitle)
+							Text(L10n.Cloud.settingsAgentSubtitle)
+								.font(.caption)
+								.foregroundStyle(.secondary)
+						}
+					} icon: {
+						Image(systemName: "sparkles")
+					}
+				}
+				.accessibilityIdentifier("settings.cloudAgent")
+			}
 			computerSection
+			if !model.paired && cloud.authenticated && !cloud.onlineDesktops.isEmpty {
+				Section(L10n.Cloud.settingsComputersHeader) {
+					ForEach(cloud.onlineDesktops) { desktop in
+						HStack {
+							Label {
+								VStack(alignment: .leading, spacing: 2) {
+									Text(desktop.deviceName)
+									if !desktop.osLabel.isEmpty {
+										Text(desktop.osLabel).font(.caption).foregroundStyle(.secondary)
+									}
+								}
+							} icon: {
+								Image(systemName: "laptopcomputer")
+							}
+							Spacer()
+							if cloud.pairingDesktopId == desktop.deviceId {
+								ProgressView().controlSize(.small)
+							} else {
+								Button(L10n.Cloud.drawerConnect) {
+									Task {
+										if let uri = await cloud.pairWithOnlineDesktop(desktop.deviceId) {
+											cloud.setMode(.computer, persist: true)
+											_ = await model.pairWithCode(uri)
+										}
+									}
+								}
+								.buttonStyle(.bordered)
+								.controlSize(.small)
+							}
+						}
+					}
+				}
+			}
 
-			Section {
+			Section(L10n.Cloud.settingsGeneralHeader) {
 				Toggle(L10n.Settings.liveThinking, isOn: Binding(
 					get: { model.preferences.liveThinking },
 					set: { value in model.setPreferences { $0.liveThinking = value } }
@@ -67,9 +117,21 @@ struct SettingsView: View {
 	private var accountSection: some View {
 		Section(L10n.Cloud.accountSection) {
 			if cloud.authenticated, let user = cloud.user {
-				LabeledContent(user.displayName, value: cloud.subscription?.tierName ?? "")
-				Button(L10n.Cloud.authSignOut, role: .destructive) { cloud.signOut() }
-					.accessibilityIdentifier("settings.cloudSignOut")
+				NavigationLink {
+					AccountSettingsView()
+				} label: {
+					Label {
+						VStack(alignment: .leading, spacing: 2) {
+							Text("\(user.displayName) · \(L10n.Cloud.settingsAccountTitle)")
+							Text(cloud.subscription?.tierName.isEmpty == false ? (cloud.subscription?.tierName ?? "") : L10n.Cloud.settingsAccountSubtitle)
+								.font(.caption)
+								.foregroundStyle(.secondary)
+						}
+					} icon: {
+						Image(systemName: "person.crop.circle")
+					}
+				}
+				.accessibilityIdentifier("settings.account")
 			} else {
 				Button {
 					router.showCloudAuth = true

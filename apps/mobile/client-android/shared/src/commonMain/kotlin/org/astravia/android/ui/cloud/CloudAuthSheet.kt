@@ -14,7 +14,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.OpenInBrowser
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -41,8 +44,13 @@ import org.astravia.android.resources.cloud_auth_2fa_code
 import org.astravia.android.resources.cloud_auth_2fa_hint
 import org.astravia.android.resources.cloud_auth_code_required
 import org.astravia.android.resources.cloud_auth_nickname
+import org.astravia.android.resources.cloud_auth_or_password
 import org.astravia.android.resources.cloud_auth_password
 import org.astravia.android.resources.cloud_auth_password_short
+import org.astravia.android.resources.cloud_auth_quick_browser
+import org.astravia.android.resources.cloud_auth_quick_failed
+import org.astravia.android.resources.cloud_auth_quick_reopen
+import org.astravia.android.resources.cloud_auth_quick_waiting
 import org.astravia.android.resources.cloud_auth_required
 import org.astravia.android.resources.cloud_auth_server
 import org.astravia.android.resources.cloud_auth_server_toggle
@@ -66,13 +74,16 @@ private enum class AuthTab { Login, Register }
 @Composable
 fun CloudAuthSheet(
     initialServerUrl: String,
+    initialError: String? = null,
     onLogin: suspend (username: String, password: String, serverUrl: String?) -> CloudAuthResult,
     onRegister: suspend (username: String, password: String, nickname: String, serverUrl: String?) -> CloudAuthResult,
     onVerify2FA: suspend (challenge: String, code: String) -> CloudAuthResult,
+    onStartBrowserOAuth: ((serverUrl: String?) -> String)? = null,
     onAuthenticated: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    val openBrowser = rememberExternalBrowserLauncher()
     var tab by remember { mutableStateOf(AuthTab.Login) }
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -82,11 +93,27 @@ fun CloudAuthSheet(
     var twoFactorChallenge by remember { mutableStateOf<String?>(null) }
     var twoFactorCode by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var pendingBrowserUrl by remember { mutableStateOf<String?>(null) }
+    var errorMessage by remember(initialError) { mutableStateOf(initialError) }
 
     val requiredErr = stringResource(Res.string.cloud_auth_required)
     val shortPwdErr = stringResource(Res.string.cloud_auth_password_short)
     val codeErr = stringResource(Res.string.cloud_auth_code_required)
+    val browserOpenFailedErr = stringResource(Res.string.cloud_auth_quick_failed)
+
+    fun startQuickAuth() {
+        val starter = onStartBrowserOAuth ?: return
+        errorMessage = null
+        val targetServer = serverUrl.trim().takeIf { showServer && it.isNotEmpty() }
+        val authorizeUrl = starter(targetServer)
+        val launched = openBrowser(authorizeUrl)
+        if (launched) {
+            pendingBrowserUrl = authorizeUrl
+        } else {
+            pendingBrowserUrl = null
+            errorMessage = browserOpenFailedErr
+        }
+    }
 
     val title =
         when {
@@ -169,6 +196,46 @@ fun CloudAuthSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (twoFactorChallenge == null) {
+                if (onStartBrowserOAuth != null && tab == AuthTab.Login) {
+                    GlassCapsuleButton(
+                        text = stringResource(Res.string.cloud_auth_quick_browser),
+                        icon = Icons.Outlined.OpenInBrowser,
+                        prominent = true,
+                        enabled = !busy,
+                        onClick = ::startQuickAuth,
+                        modifier = Modifier.fillMaxWidth(),
+                        tag = "cloud.auth.quickBrowser",
+                    )
+                    AnimatedVisibility(pendingBrowserUrl != null) {
+                        Column(
+                            Modifier.fillMaxWidth().padding(top = 4.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                stringResource(Res.string.cloud_auth_quick_waiting),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            TextButton(onClick = { pendingBrowserUrl?.let { openBrowser(it) } }) {
+                                Text(stringResource(Res.string.cloud_auth_quick_reopen))
+                            }
+                        }
+                    }
+                    Row(
+                        Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        HorizontalDivider(Modifier.weight(1f))
+                        Text(
+                            stringResource(Res.string.cloud_auth_or_password),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        HorizontalDivider(Modifier.weight(1f))
+                    }
+                }
                 Picker(
                     listOf(
                         Segment(

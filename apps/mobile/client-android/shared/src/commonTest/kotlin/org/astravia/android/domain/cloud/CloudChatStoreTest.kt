@@ -11,7 +11,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.astravia.android.domain.remote.pairing.SettingsSecretStore
 
-private class FakeCloudApi : CloudApi {
+internal class FakeCloudApi : CloudApi {
     var failFirstFetchMeWith401 = false
     var refreshCalls = 0
     val createdConversations = mutableListOf<CloudConversationSummary>()
@@ -31,6 +31,12 @@ private class FakeCloudApi : CloudApi {
         return CloudAuthResult.Authenticated("access-refreshed", "refresh-2")
     }
 
+    override suspend fun exchangeOAuthCode(serverUrl: String, code: String, codeVerifier: String): CloudAuthResult.Authenticated =
+        CloudAuthResult.Authenticated("oauth-access", "oauth-refresh")
+
+    override suspend fun createWebHandoffUrl(serverUrl: String, accessToken: String, next: String): String =
+        "$serverUrl/auth/handoff?next=$next#token=test"
+
     override suspend fun logout(serverUrl: String, accessToken: String, refreshToken: String?) = Unit
 
     override suspend fun fetchMe(serverUrl: String, accessToken: String): CloudUser {
@@ -41,14 +47,51 @@ private class FakeCloudApi : CloudApi {
         return CloudUser(id = 1, username = "alice", nickname = "Alice")
     }
 
+    override suspend fun updateProfile(serverUrl: String, accessToken: String, nickname: String): CloudUser =
+        CloudUser(id = 1, username = "alice", nickname = nickname)
+
+    override suspend fun changePassword(serverUrl: String, accessToken: String, oldPassword: String, newPassword: String) = Unit
+
+    override suspend fun redeemCode(serverUrl: String, accessToken: String, code: String): CloudRedeemResult =
+        CloudRedeemResult(quotaTokens = 5000L, budgetCost = 0.01)
+
+    override suspend fun fetchUsageSeries(serverUrl: String, accessToken: String, days: Int): CloudUsageSeries =
+        CloudUsageSeries(
+            points = listOf(CloudUsagePoint("2026-12-28", credits = 1.25, tokens = 1200, requests = 4)),
+            totalCredits = 1.25,
+            totalTokens = 1200,
+            totalRequests = 4,
+        )
+
+    override suspend fun fetchAnnouncements(serverUrl: String, accessToken: String): List<CloudAnnouncement> = emptyList()
+
+    override suspend fun markAnnouncementRead(serverUrl: String, accessToken: String, announcementId: String) = Unit
+
     override suspend fun fetchSubscription(serverUrl: String, accessToken: String): CloudSubscription =
         CloudSubscription(active = true, goEnabled = true, tierName = "Pro")
 
     override suspend fun fetchModels(serverUrl: String, accessToken: String): List<CloudModelOption> =
-        listOf(CloudModelOption(id = "gpt-4o-mini", modelId = "gpt-4o-mini", name = "GPT-4o mini"))
+        listOf(
+            CloudModelOption(id = "gpt-4o-mini", modelId = "gpt-4o-mini", name = "GPT-4o mini"),
+            CloudModelOption(id = "flux-1", modelId = "flux-1", name = "Flux", category = "image"),
+        )
 
-    override suspend fun listConversations(serverUrl: String, accessToken: String): List<CloudConversationSummary> =
-        createdConversations.toList()
+    override suspend fun fetchMarketSkills(serverUrl: String, accessToken: String): List<CloudMarketSkill> =
+        listOf(CloudMarketSkill(slug = "reviewer", name = "Reviewer", description = "Review code", prompt = "Review concisely."))
+
+    override suspend fun generateImage(serverUrl: String, accessToken: String, model: String, prompt: String): CloudAttachment =
+        CloudAttachment(kind = "image", name = "generated.png", mimeType = "image/png", dataUrl = "data:image/png;base64,AA==")
+
+    var lastSystemPrompt: String = ""
+    var lastReasoningEffort: CloudReasoningEffort = CloudReasoningEffort.Auto
+    var lastTruncatedFromId: String? = null
+
+    override suspend fun listConversations(serverUrl: String, accessToken: String, query: String): List<CloudConversationSummary> =
+        if (query.isBlank()) {
+            createdConversations.toList()
+        } else {
+            createdConversations.filter { it.title.contains(query, ignoreCase = true) }
+        }
 
     override suspend fun createConversation(serverUrl: String, accessToken: String, model: String, title: String, systemPrompt: String): CloudConversationSummary =
         CloudConversationSummary(id = "conv-1", title = title, model = model).also { createdConversations += it }
@@ -56,8 +99,15 @@ private class FakeCloudApi : CloudApi {
     override suspend fun getConversation(serverUrl: String, accessToken: String, conversationId: String): Pair<CloudConversationSummary, List<CloudMessage>> =
         createdConversations.first { it.id == conversationId } to appendedMessages.toList()
 
-    override suspend fun updateConversation(serverUrl: String, accessToken: String, conversationId: String, title: String?, model: String?, pinned: Boolean?): CloudConversationSummary =
-        createdConversations.first { it.id == conversationId }.copy(title = title ?: "", pinned = pinned ?: false)
+    override suspend fun updateConversation(serverUrl: String, accessToken: String, conversationId: String, title: String?, model: String?, systemPrompt: String?, pinned: Boolean?): CloudConversationSummary =
+        createdConversations.first { it.id == conversationId }.let { existing ->
+            existing.copy(
+                title = title ?: existing.title,
+                model = model ?: existing.model,
+                systemPrompt = systemPrompt ?: existing.systemPrompt,
+                pinned = pinned ?: existing.pinned,
+            )
+        }
 
     override suspend fun deleteConversation(serverUrl: String, accessToken: String, conversationId: String) {
         createdConversations.removeAll { it.id == conversationId }
@@ -73,6 +123,15 @@ private class FakeCloudApi : CloudApi {
         return conv to messages
     }
 
+    override suspend fun truncateConversation(serverUrl: String, accessToken: String, conversationId: String, fromMessageId: String): CloudConversationSummary {
+        lastTruncatedFromId = fromMessageId
+        val idx = appendedMessages.indexOfFirst { it.id == fromMessageId }
+        if (idx >= 0) {
+            appendedMessages.subList(idx, appendedMessages.size).clear()
+        }
+        return createdConversations.first { it.id == conversationId }.copy(messageCount = appendedMessages.size)
+    }
+
     override suspend fun listOnlineDesktops(serverUrl: String, accessToken: String): List<CloudOnlineDesktop> = emptyList()
 
     override suspend fun requestDesktopPair(serverUrl: String, accessToken: String, targetDeviceId: String, mobileDeviceId: String, mobileDeviceName: String, mobileIdentityKey: String): CloudPairRequestState =
@@ -81,7 +140,18 @@ private class FakeCloudApi : CloudApi {
     override suspend fun pollDesktopPairRequest(serverUrl: String, accessToken: String, requestId: String): CloudPairRequestState =
         CloudPairRequestState(requestId, "mac-1", "approved", "astravia://pair?v=2")
 
-    override suspend fun streamChatCompletion(serverUrl: String, accessToken: String, model: String, messages: List<CloudMessage>, onDelta: (String) -> Unit, onReasoningDelta: (String) -> Unit) {
+    override suspend fun streamChatCompletion(
+        serverUrl: String,
+        accessToken: String,
+        model: String,
+        messages: List<CloudMessage>,
+        systemPrompt: String,
+        reasoningEffort: CloudReasoningEffort,
+        onDelta: (String) -> Unit,
+        onReasoningDelta: (String) -> Unit,
+    ) {
+        lastSystemPrompt = systemPrompt
+        lastReasoningEffort = reasoningEffort
         onReasoningDelta("thinking...")
         onDelta("Hello ")
         onDelta("world")
@@ -130,5 +200,113 @@ class CloudChatStoreTest {
         assertEquals(1, api.refreshCalls, "expected token refresh once on 401")
         assertTrue(store.state.value.authenticated, "expected authenticated after token refresh")
         assertEquals("access-refreshed", secrets.get("moulimouli.cloud.access_token"), "expected refreshed access token saved")
+    }
+
+    @Test
+    fun unpairedComputerModeFallsBackToCloudOnRelaunch() = runTest {
+        val settings = MapSettings()
+        val preferences = org.astravia.android.app.AppPreferences(settings)
+        preferences.setAppMode(AppMode.Computer)
+        val container = org.astravia.android.app.AppContainer(
+            preferences = preferences,
+            scope = this,
+        )
+        assertEquals(
+            AppMode.Cloud,
+            org.astravia.android.ui.AppViewModel.resolveInitialMode(container),
+            "unpaired app must not boot trapped in Computer mode",
+        )
+    }
+
+    @Test
+    fun accountActionsAndAgentPreferencesPersist() = runTest {
+        val settings = MapSettings()
+        val secrets = SettingsSecretStore(MapSettings())
+        val api = FakeCloudApi()
+        val store = CloudChatStore(secrets = secrets, settings = settings, api = api, scope = this)
+        store.login("alice", "Pass123456!")
+        runCurrent()
+        advanceUntilIdle()
+
+        val updated = store.updateNickname("Alice Pro")
+        assertEquals("Alice Pro", updated.displayName)
+        assertEquals("Alice Pro", store.state.value.user?.displayName)
+
+        val redeemed = store.redeemCode("MM-TEST-1")
+        assertEquals(5000L, redeemed.quotaTokens)
+
+        store.refreshUsage(7)
+        runCurrent()
+        advanceUntilIdle()
+        assertEquals(7, store.state.value.usageDays)
+        assertEquals(4L, store.state.value.usageSeries?.totalRequests)
+
+        store.setDefaultSystemPrompt("Be brief.")
+        store.setReasoningEffort(CloudReasoningEffort.High)
+        store.setAutoExpandThinking(true)
+
+        val reloaded = CloudChatStore(secrets = secrets, settings = settings, api = api, scope = this)
+        assertEquals("Be brief.", reloaded.state.value.defaultSystemPrompt)
+        assertEquals(CloudReasoningEffort.High, reloaded.state.value.reasoningEffort)
+        assertTrue(reloaded.state.value.autoExpandThinking)
+    }
+
+    @Test
+    fun multimodalSendRegenerateEditAndExportWork() = runTest {
+        val settings = MapSettings()
+        val secrets = SettingsSecretStore(MapSettings())
+        val api = FakeCloudApi()
+        val store = CloudChatStore(secrets = secrets, settings = settings, api = api, scope = this)
+        store.login("alice", "Pass123456!")
+        runCurrent()
+        advanceUntilIdle()
+
+        store.setDefaultSystemPrompt("System rule")
+        store.setReasoningEffort(CloudReasoningEffort.Medium)
+        val att = CloudAttachment(kind = "image", name = "pic.png", mimeType = "image/png", dataUrl = "data:image/png;base64,AA==")
+        store.sendMessage("Describe", listOf(att))
+        runCurrent()
+        advanceUntilIdle()
+
+        assertEquals("System rule", api.lastSystemPrompt)
+        assertEquals(CloudReasoningEffort.Medium, api.lastReasoningEffort)
+        assertEquals(1, store.state.value.messages.first().attachments.size)
+
+        val assistantId = store.state.value.messages.last().id
+        val firstUserId = store.state.value.messages.first().id
+        store.regenerateFrom(assistantId)
+        runCurrent()
+        advanceUntilIdle()
+        assertEquals(firstUserId, api.lastTruncatedFromId)
+
+        val md = store.exportConversationMarkdown()
+        assertTrue(md.contains("## User"))
+        assertTrue(md.contains("pic.png"))
+        assertTrue(md.contains("Hello world"))
+    }
+
+    @Test
+    fun cachesConversationsPersistsDraftAndGeneratesImages() = runTest {
+        val settings = MapSettings()
+        val secrets = SettingsSecretStore(MapSettings())
+        val api = FakeCloudApi()
+        val store = CloudChatStore(secrets = secrets, settings = settings, api = api, scope = this)
+        store.login("alice", "Pass123456!")
+        runCurrent()
+        advanceUntilIdle()
+
+        store.setDraftText("half-written prompt")
+        assertEquals(1, store.state.value.marketSkills.size)
+
+        store.selectModel("flux-1")
+        store.sendMessage("a cute cat")
+        runCurrent()
+        advanceUntilIdle()
+        assertEquals(1, store.state.value.messages.last().attachments.size)
+        assertEquals("image", store.state.value.messages.last().attachments.first().kind)
+
+        val reloaded = CloudChatStore(secrets = secrets, settings = settings, api = api, scope = this)
+        assertEquals("half-written prompt", reloaded.state.value.draftText)
+        assertEquals(1, reloaded.state.value.conversations.size)
     }
 }

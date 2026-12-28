@@ -79,6 +79,15 @@ data class CloudConversationSummary(
 )
 
 @Serializable
+data class CloudAttachment(
+    val kind: String,
+    val name: String,
+    val mimeType: String = "application/octet-stream",
+    val dataUrl: String = "",
+    val textContent: String = "",
+)
+
+@Serializable
 data class CloudMessage(
     val id: String,
     val conversationId: String = "",
@@ -86,6 +95,7 @@ data class CloudMessage(
     val content: String,
     val reasoning: String = "",
     val model: String = "",
+    val attachments: List<CloudAttachment> = emptyList(),
     val createdAt: Long = 0,
     val streaming: Boolean = false,
     val error: String? = null,
@@ -137,10 +147,73 @@ data class CloudState(
     val loadingMessages: Boolean = false,
     val onlineDesktops: List<CloudOnlineDesktop> = emptyList(),
     val pairingDesktopId: String? = null,
+    val defaultSystemPrompt: String = "",
+    val reasoningEffort: CloudReasoningEffort = CloudReasoningEffort.Auto,
+    val autoExpandThinking: Boolean = false,
+    val usageSeries: CloudUsageSeries? = null,
+    val usageDays: Int = 30,
+    val loadingUsage: Boolean = false,
+    val announcements: List<CloudAnnouncement> = emptyList(),
+    val marketSkills: List<CloudMarketSkill> = emptyList(),
+    val draftText: String = "",
+    val lastErrorIsQuota: Boolean = false,
     val error: String? = null,
 ) {
     val activeModel: CloudModelOption?
         get() = models.firstOrNull { it.modelId == selectedModelId || it.id == selectedModelId } ?: models.firstOrNull()
 }
+
+@Serializable
+data class CloudMarketSkill(
+    val slug: String,
+    val name: String,
+    val description: String = "",
+    val prompt: String = "",
+)
+
+@Serializable
+enum class CloudReasoningEffort(val wire: String) {
+    Auto("auto"),
+    Low("low"),
+    Medium("medium"),
+    High("high"),
+    ;
+
+    companion object {
+        fun fromStorage(value: String?): CloudReasoningEffort =
+            entries.firstOrNull { it.name == value || it.wire == value } ?: Auto
+    }
+}
+
+@Serializable
+data class CloudUsagePoint(
+    val date: String,
+    val credits: Double = 0.0,
+    val tokens: Long = 0,
+    val requests: Long = 0,
+)
+
+@Serializable
+data class CloudUsageSeries(
+    val points: List<CloudUsagePoint> = emptyList(),
+    val totalCredits: Double = 0.0,
+    val totalTokens: Long = 0,
+    val totalRequests: Long = 0,
+)
+
+@Serializable
+data class CloudAnnouncement(
+    val id: String,
+    val title: String = "",
+    val content: String = "",
+    val level: String = "info",
+    val createdAt: String = "",
+    val read: Boolean = false,
+)
+
+data class CloudRedeemResult(
+    val quotaTokens: Long = 0,
+    val budgetCost: Double = 0.0,
+)
 
 const val DEFAULT_CLOUD_SERVER_URL = "https://api.moulimouli.com"
