@@ -166,35 +166,6 @@ final class Router {
 		transaction.disablesAnimations = true
 		withTransaction(transaction, change)
 	}
-
-	private var preferredScheme: ColorScheme? {
-		switch cloud.themeMode {
-		case .system: nil
-		case .light: .light
-		case .dark: .dark
-		}
-	}
-
-	@ViewBuilder
-	private func featureDestination(for route: Route) -> some View {
-		switch route {
-		case .account: AccountSettingsView()
-		case .automations: AutomationsView()
-		case .abilities: AbilitiesView()
-		case .memory: MemoryView()
-		case .globalSearch: GlobalSearchView()
-		case .appearance: AppearanceSettingsView()
-		case .voiceSettings: VoiceSettingsView()
-		case .computerSettings: ComputerSettingsView()
-		case let .project(cwd): ProjectView(cwd: cwd)
-		case .settings: SettingsView()
-		}
-	}
-}
-
-private struct FeatureSheetID: Identifiable {
-	let route: Route
-	var id: String { String(describing: route) }
 }
 
 struct RootView: View {

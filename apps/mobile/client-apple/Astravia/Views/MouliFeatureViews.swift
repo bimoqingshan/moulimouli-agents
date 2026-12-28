@@ -201,7 +201,7 @@ struct AbilitiesView: View {
 
 	private var computerSkills: [RemoteSkillOption] {
 		let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-		let all = model.skillCatalog(cwd: nil).skills
+		let all = model.skillCatalog(cwd: nil).options ?? []
 		guard !q.isEmpty else { return all }
 		return all.filter { $0.displayName.lowercased().contains(q) || $0.description.lowercased().contains(q) }
 	}
