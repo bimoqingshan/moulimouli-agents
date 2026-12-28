@@ -80,7 +80,19 @@ import org.astravia.android.resources.pair_waiting_approval
 import org.astravia.android.resources.cloud_welcome_description
 import org.astravia.android.resources.cloud_welcome_pair
 import org.astravia.android.resources.cloud_welcome_sign_in
-import org.astravia.android.resources.cloud_welcome_title
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.outlined.OpenInBrowser
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.ui.draw.clip
+import org.astravia.android.resources.auth_hero_badge
+import org.astravia.android.resources.auth_hero_greeting
+import org.astravia.android.resources.auth_pair_computer_cta
+import org.astravia.android.resources.auth_quick_login_cta
+import org.astravia.android.ui.design.MouliBrandAvatar
 import org.astravia.android.resources.unlinked_description
 import org.astravia.android.resources.unlinked_this_computer
 import org.astravia.android.resources.unlinked_title_computer
@@ -385,18 +397,48 @@ fun UnpairedView(
             Modifier
                 .weight(1f)
                 .fillMaxWidth()
+                .background(MaterialTheme.astraviaExtra.canvasBackground)
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 28.dp, vertical = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
-            BotAvatar(size = 56.dp, asleep = onSignIn == null)
-            Text(
-                stringResource(if (onSignIn != null) Res.string.cloud_welcome_title else Res.string.work_unpaired_title),
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(top = 24.dp),
-            )
+            val extra = MaterialTheme.astraviaExtra
+            val primaryInk = MaterialTheme.colorScheme.onBackground
+            val buttonBg = if (extra.isDark) Color(0xFFF4F5F6) else Color(0xFF0B0C0E)
+            val buttonInk = if (extra.isDark) Color(0xFF0B0C0E) else Color.White
+
+            if (onSignIn != null) {
+                Text(
+                    stringResource(Res.string.auth_hero_badge),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = primaryInk.copy(alpha = 0.65f),
+                    modifier = Modifier.padding(bottom = 24.dp),
+                )
+            }
+            MouliBrandAvatar(size = if (onSignIn != null) 172.dp else 112.dp, showBackdrop = true)
+            if (onSignIn != null) {
+                Row(
+                    Modifier.padding(top = 28.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        stringResource(Res.string.auth_hero_greeting),
+                        fontSize = 27.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = primaryInk,
+                    )
+                    Box(Modifier.size(16.dp).clip(CircleShape).background(primaryInk))
+                }
+            } else {
+                Text(
+                    stringResource(Res.string.work_unpaired_title),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(top = 24.dp),
+                )
+            }
             Text(
                 stringResource(
                     when {
@@ -408,7 +450,7 @@ fun UnpairedView(
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
-                modifier = Modifier.padding(top = 8.dp),
+                modifier = Modifier.padding(top = 10.dp),
             )
             if (onBackToCloud != null && onlineDesktops.isNotEmpty()) {
                 Column(
@@ -462,37 +504,65 @@ fun UnpairedView(
                 }
             }
             if (onSignIn != null) {
-                GlassCapsuleButton(
-                    text = stringResource(Res.string.cloud_welcome_sign_in),
-                    prominent = true,
+                Button(
                     onClick = onSignIn,
-                    modifier = Modifier.fillMaxWidth().padding(top = 28.dp),
-                    tag = "welcome.signIn",
-                )
-                GlassCapsuleButton(
-                    text = stringResource(Res.string.cloud_welcome_pair),
-                    icon = Icons.Filled.QrCodeScanner,
+                    shape = RoundedCornerShape(28.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = buttonBg, contentColor = buttonInk),
+                    modifier = Modifier.fillMaxWidth().height(54.dp).padding(top = 0.dp).let {
+                        Modifier.padding(top = 34.dp).fillMaxWidth().height(54.dp)
+                    }.testTag("welcome.signIn"),
+                ) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Outlined.OpenInBrowser, contentDescription = null, modifier = Modifier.size(20.dp))
+                        Text(
+                            stringResource(Res.string.auth_quick_login_cta),
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.weight(1f).padding(end = 20.dp),
+                        )
+                    }
+                }
+                OutlinedButton(
                     onClick = onPair,
-                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
-                    tag = "home.pair",
-                )
+                    shape = RoundedCornerShape(28.dp),
+                    border = BorderStroke(1.dp, extra.border),
+                    colors = ButtonDefaults.outlinedButtonColors(containerColor = extra.canvasBackground, contentColor = primaryInk),
+                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp).height(54.dp).testTag("home.pair"),
+                ) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.QrCodeScanner, contentDescription = null, modifier = Modifier.size(20.dp))
+                        Text(
+                            stringResource(Res.string.auth_pair_computer_cta),
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Medium,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.weight(1f).padding(end = 20.dp),
+                        )
+                    }
+                }
             } else {
-                GlassCapsuleButton(
-                    text = stringResource(Res.string.work_unpaired_scan),
-                    icon = Icons.Filled.QrCodeScanner,
-                    prominent = true,
+                Button(
                     onClick = onPair,
-                    modifier = Modifier.fillMaxWidth().padding(top = 24.dp),
-                    tag = "home.pair",
-                )
+                    shape = RoundedCornerShape(28.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = buttonBg, contentColor = buttonInk),
+                    modifier = Modifier.fillMaxWidth().padding(top = 28.dp).height(52.dp).testTag("home.pair"),
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Text(stringResource(Res.string.work_unpaired_scan), fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
                 if (onBackToCloud != null) {
-                    GlassCapsuleButton(
-                        text = stringResource(Res.string.cloud_back_to_chat),
-                        icon = Icons.AutoMirrored.Filled.ArrowBack,
+                    OutlinedButton(
                         onClick = onBackToCloud,
-                        modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
-                        tag = "unpaired.returnCloud",
-                    )
+                        shape = RoundedCornerShape(28.dp),
+                        border = BorderStroke(1.dp, extra.border),
+                        colors = ButtonDefaults.outlinedButtonColors(containerColor = extra.canvasBackground, contentColor = primaryInk),
+                        modifier = Modifier.fillMaxWidth().padding(top = 12.dp).height(52.dp).testTag("unpaired.returnCloud"),
+                    ) {
+                        Text(stringResource(Res.string.cloud_back_to_chat), fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                    }
                 }
             }
         }

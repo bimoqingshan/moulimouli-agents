@@ -6,13 +6,16 @@ struct CloudAuthView: View {
 	@Environment(\.dismiss) private var dismiss
 
 	private enum AuthTab: Hashable { case login, register }
+	private enum AuthStage: Hashable { case hero, credentials }
 
+	@State private var stage: AuthStage = .hero
 	@State private var tab: AuthTab = .login
 	@State private var username = ""
 	@State private var password = ""
 	@State private var nickname = ""
 	@State private var serverUrl = ""
 	@State private var showServer = false
+	@State private var agreedTerms = true
 	@State private var twoFactorChallenge: String?
 	@State private var twoFactorCode = ""
 	@State private var busy = false
@@ -22,112 +25,265 @@ struct CloudAuthView: View {
 	var onAuthenticated: () -> Void
 
 	var body: some View {
-		NavigationStack {
-			Form {
-				if twoFactorChallenge == nil {
-					if tab == .login {
-						Section {
-							Button {
-								startQuickAuth()
-							} label: {
-								Label(L10n.Cloud.authQuickBrowser, systemImage: "safari")
-									.font(.headline)
-									.frame(maxWidth: .infinity, alignment: .center)
+		VStack(spacing: 0) {
+			// Minimal top bar
+			ZStack {
+				if stage == .credentials || twoFactorChallenge != nil {
+					HStack {
+						Button {
+							if twoFactorChallenge != nil {
+								twoFactorChallenge = nil
+							} else {
+								stage = .hero
 							}
-							.disabled(busy)
-							.accessibilityIdentifier("cloud.auth.quickBrowser")
-						} footer: {
-							Text(L10n.Cloud.authOrPassword)
-								.frame(maxWidth: .infinity, alignment: .center)
+							errorMessage = nil
+						} label: {
+							Image(systemName: "chevron.left")
+								.font(.system(size: 16, weight: .semibold))
+								.foregroundStyle(Theme.ink)
+								.frame(width: 36, height: 36)
+								.background(Theme.card2, in: .circle)
 						}
-					}
-
-					Section {
-						Picker("", selection: $tab) {
-							Text(L10n.Cloud.authTabLogin).tag(AuthTab.login)
-							Text(L10n.Cloud.authTabRegister).tag(AuthTab.register)
-						}
-						.pickerStyle(.segmented)
-						.listRowBackground(Color.clear)
-						.listRowInsets(EdgeInsets())
-					}
-
-					Section {
-						TextField(L10n.Cloud.authUsername, text: $username)
-							.textContentType(.username)
-							.autocorrectionDisabled()
-							.textInputAutocapitalization(.never)
-							.accessibilityIdentifier("cloud.auth.username")
-						SecureField(L10n.Cloud.authPassword, text: $password)
-							.textContentType(tab == .register ? .newPassword : .password)
-							.accessibilityIdentifier("cloud.auth.password")
-						if tab == .register {
-							TextField(L10n.Cloud.authNickname, text: $nickname)
-								.accessibilityIdentifier("cloud.auth.nickname")
-						}
-					}
-
-					Section {
-						DisclosureGroup(L10n.Cloud.authServerToggle, isExpanded: $showServer) {
-							TextField(L10n.Cloud.authServer, text: $serverUrl)
-								.keyboardType(.URL)
-								.autocorrectionDisabled()
-								.textInputAutocapitalization(.never)
-						}
-					}
-				} else {
-					Section {
-						Text(L10n.Cloud.auth2FAHint)
-							.font(.subheadline)
-							.foregroundStyle(.secondary)
-						TextField(L10n.Cloud.auth2FACode, text: $twoFactorCode)
-							.keyboardType(.numberPad)
-							.accessibilityIdentifier("cloud.auth.2fa")
+						Spacer()
 					}
 				}
-
-				if let errorMessage, !errorMessage.isEmpty {
-					Section {
-						Text(errorMessage)
-							.font(.footnote)
-							.foregroundStyle(Theme.red)
-							.accessibilityIdentifier("cloud.auth.error")
-					}
-				}
-
-				Section {
+				Text(headerTitle)
+					.font(.subheadline)
+					.foregroundStyle(Theme.ink.opacity(0.72))
+				HStack {
+					Spacer()
 					Button {
-						submit()
+						dismiss()
+					} label: {
+						Image(systemName: "xmark")
+							.font(.system(size: 15, weight: .semibold))
+							.foregroundStyle(Theme.ink)
+							.frame(width: 36, height: 36)
+							.background(Theme.card2, in: .circle)
+					}
+					.accessibilityIdentifier("cloud.auth.close")
+				}
+			}
+			.padding(.horizontal, 16)
+			.padding(.top, 14)
+			.padding(.bottom, 8)
+
+			if stage == .hero && twoFactorChallenge == nil {
+				heroContent
+			} else {
+				credentialsForm
+			}
+
+			// Bottom terms & server help footer
+			VStack(spacing: 6) {
+				Button {
+					agreedTerms.toggle()
+					if agreedTerms && errorMessage == L10n.MouliUI.authTermsRequired {
+						errorMessage = nil
+					}
+				} label: {
+					HStack(spacing: 8) {
+						ZStack {
+							Circle()
+								.fill(agreedTerms ? Theme.ink : Theme.card2)
+								.frame(width: 18, height: 18)
+							if agreedTerms {
+								Image(systemName: "checkmark")
+									.font(.system(size: 10, weight: .bold))
+									.foregroundStyle(Theme.page)
+							}
+						}
+						HStack(spacing: 0) {
+							Text(L10n.MouliUI.authTermsPrefix)
+								.foregroundStyle(Theme.dim)
+							Text(L10n.MouliUI.authTermsLinks)
+								.foregroundStyle(Theme.ink)
+								.fontWeight(.medium)
+						}
+						.font(.caption)
+					}
+				}
+				.buttonStyle(.plain)
+
+				Button {
+					showServer.toggle()
+					if showServer { stage = .credentials }
+				} label: {
+					Text(L10n.MouliUI.authHelpServer)
+						.font(.caption)
+						.foregroundStyle(Theme.blue)
+				}
+			}
+			.padding(.horizontal, 24)
+			.padding(.vertical, 14)
+		}
+		.background(Theme.page.ignoresSafeArea())
+		.onAppear { serverUrl = cloud.serverUrl }
+	}
+
+	private var heroContent: some View {
+		ScrollView {
+			VStack(spacing: 0) {
+				Spacer(minLength: 48)
+				MouliBrandAvatar(size: 184, showBackdrop: true)
+				HStack(spacing: 10) {
+					Text(L10n.MouliUI.authHeroGreeting)
+						.font(.system(size: 28, weight: .bold))
+						.foregroundStyle(Theme.ink)
+					Circle()
+						.fill(Theme.ink)
+						.frame(width: 18, height: 18)
+				}
+				.padding(.top, 30)
+
+				VStack(spacing: 14) {
+					Button {
+						startQuickAuth()
 					} label: {
 						HStack {
-							Spacer()
-							if busy {
-								ProgressView()
-							} else {
-								Text(submitTitle)
-									.font(.headline)
-							}
-							Spacer()
+							Image(systemName: "safari")
+								.font(.system(size: 18, weight: .medium))
+							Text(L10n.MouliUI.authQuickLoginCta)
+								.font(.system(size: 16, weight: .semibold))
+								.frame(maxWidth: .infinity)
+								.padding(.trailing, 18)
 						}
+						.foregroundStyle(Theme.pillInk)
+						.padding(.horizontal, 22)
+						.frame(height: 54)
+						.background(Theme.pill, in: .capsule)
 					}
 					.disabled(busy)
-					.accessibilityIdentifier("cloud.auth.submit")
+					.accessibilityIdentifier("cloud.auth.quickBrowser")
+
+					Button {
+						stage = .credentials
+						tab = .login
+						errorMessage = nil
+					} label: {
+						HStack {
+							Image(systemName: "person")
+								.font(.system(size: 18, weight: .medium))
+							Text(L10n.MouliUI.authPasswordLoginCta)
+								.font(.system(size: 16, weight: .medium))
+								.frame(maxWidth: .infinity)
+								.padding(.trailing, 18)
+						}
+						.foregroundStyle(Theme.ink)
+						.padding(.horizontal, 22)
+						.frame(height: 54)
+						.background(Theme.page, in: .capsule)
+						.overlay(Capsule().stroke(Theme.line, lineWidth: 1))
+					}
+					.disabled(busy)
+					.accessibilityIdentifier("cloud.auth.openCredentials")
 				}
-			}
-			.navigationTitle(navigationTitle)
-			.navigationBarTitleDisplayMode(.inline)
-			.toolbar {
-				ToolbarItem(placement: .topBarLeading) {
-					Button(L10n.Common.cancel) { dismiss() }
+				.padding(.top, 42)
+				.padding(.horizontal, 28)
+
+				if let errorMessage, !errorMessage.isEmpty {
+					Text(errorMessage)
+						.font(.footnote)
+						.foregroundStyle(Theme.red)
+						.multilineTextAlignment(.center)
+						.padding(.top, 14)
+						.padding(.horizontal, 28)
+						.accessibilityIdentifier("cloud.auth.error")
 				}
+				Spacer(minLength: 32)
 			}
-			.onAppear { serverUrl = cloud.serverUrl }
+			.frame(maxWidth: .infinity)
 		}
 	}
 
-	private var navigationTitle: String {
+	private var credentialsForm: some View {
+		Form {
+			if twoFactorChallenge == nil {
+				Section {
+					Picker("", selection: $tab) {
+						Text(L10n.Cloud.authTabLogin).tag(AuthTab.login)
+						Text(L10n.Cloud.authTabRegister).tag(AuthTab.register)
+					}
+					.pickerStyle(.segmented)
+					.listRowBackground(Color.clear)
+					.listRowInsets(EdgeInsets())
+				}
+
+				Section {
+					TextField(L10n.Cloud.authUsername, text: $username)
+						.textContentType(.username)
+						.autocorrectionDisabled()
+						.textInputAutocapitalization(.never)
+						.accessibilityIdentifier("cloud.auth.username")
+					SecureField(L10n.Cloud.authPassword, text: $password)
+						.textContentType(tab == .register ? .newPassword : .password)
+						.accessibilityIdentifier("cloud.auth.password")
+					if tab == .register {
+						TextField(L10n.Cloud.authNickname, text: $nickname)
+							.accessibilityIdentifier("cloud.auth.nickname")
+					}
+				}
+
+				if showServer {
+					Section {
+						TextField(L10n.Cloud.authServer, text: $serverUrl)
+							.keyboardType(.URL)
+							.autocorrectionDisabled()
+							.textInputAutocapitalization(.never)
+					}
+				}
+			} else {
+				Section {
+					Text(L10n.Cloud.auth2FAHint)
+						.font(.subheadline)
+						.foregroundStyle(.secondary)
+					TextField(L10n.Cloud.auth2FACode, text: $twoFactorCode)
+						.keyboardType(.numberPad)
+						.accessibilityIdentifier("cloud.auth.2fa")
+				}
+			}
+
+			if let errorMessage, !errorMessage.isEmpty {
+				Section {
+					Text(errorMessage)
+						.font(.footnote)
+						.foregroundStyle(Theme.red)
+						.accessibilityIdentifier("cloud.auth.error")
+				}
+			}
+
+			Section {
+				Button {
+					submit()
+				} label: {
+					HStack {
+						Spacer()
+						if busy {
+							ProgressView().tint(Theme.pillInk)
+						} else {
+							Text(submitTitle)
+								.font(.headline)
+								.foregroundStyle(Theme.pillInk)
+						}
+						Spacer()
+					}
+					.padding(.vertical, 6)
+				}
+				.listRowBackground(Theme.pill)
+				.disabled(busy)
+				.accessibilityIdentifier("cloud.auth.submit")
+			}
+		}
+		.scrollContentBackground(.hidden)
+		.background(Theme.pageSettings)
+	}
+
+	private var headerTitle: String {
 		if twoFactorChallenge != nil { return L10n.Cloud.authTitle2FA }
-		return tab == .register ? L10n.Cloud.authTitleRegister : L10n.Cloud.authTitleLogin
+		if stage == .credentials {
+			return tab == .register ? L10n.Cloud.authTitleRegister : L10n.Cloud.authTitleLogin
+		}
+		return L10n.MouliUI.authHeroBadge
 	}
 
 	private var submitTitle: String {
@@ -137,6 +293,10 @@ struct CloudAuthView: View {
 
 	private func startQuickAuth() {
 		guard !busy else { return }
+		guard agreedTerms else {
+			errorMessage = L10n.MouliUI.authTermsRequired
+			return
+		}
 		busy = true
 		errorMessage = nil
 		let targetServer = showServer ? serverUrl : nil
@@ -160,6 +320,10 @@ struct CloudAuthView: View {
 
 	private func submit() {
 		guard !busy else { return }
+		guard agreedTerms else {
+			errorMessage = L10n.MouliUI.authTermsRequired
+			return
+		}
 		if let challenge = twoFactorChallenge {
 			guard !twoFactorCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
 				errorMessage = L10n.Cloud.authCodeRequired

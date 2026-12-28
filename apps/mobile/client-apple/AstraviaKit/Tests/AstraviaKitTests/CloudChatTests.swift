@@ -11,6 +11,10 @@ private final class FakeCloudAPI: CloudAPI {
 	var lastSystemPrompt = ""
 	var lastReasoningEffort: CloudReasoningEffort = .auto
 	var lastTruncatedFromId: String?
+	var simulateAgent404 = false
+	var agentEventsToEmit: [CloudAgentEvent] = []
+	var pollSequence: [CloudMediaTaskPollResult] = []
+	private var pollIdx = 0
 
 	func setFailFirstFetchMe(_ value: Bool) { failFirstFetchMe = value }
 	func getRefreshCount() -> Int { refreshCount }
@@ -76,7 +80,8 @@ private final class FakeCloudAPI: CloudAPI {
 	func fetchModels(serverUrl: String, accessToken: String) async throws -> [CloudModelOption] {
 		[
 			CloudModelOption(id: "gpt-4o-mini", modelId: "gpt-4o-mini", name: "GPT-4o mini"),
-			CloudModelOption(id: "flux-1", modelId: "flux-1", name: "Flux", category: "image"),
+			CloudModelOption(id: "flux-1", modelId: "flux-1", name: "Flux", category: "image", mediaModes: ["text-to-image", "image-to-image"]),
+			CloudModelOption(id: "sora-2", modelId: "sora-2", name: "Sora 2", category: "video", mediaModes: ["text-to-video", "image-to-video"]),
 		]
 	}
 
@@ -155,6 +160,56 @@ private final class FakeCloudAPI: CloudAPI {
 		onReasoningDelta("think")
 		onDelta("Hello ")
 		onDelta("iOS")
+	}
+
+	func streamCloudAgentRun(
+		serverUrl: String,
+		accessToken: String,
+		conversationId: String?,
+		model: String,
+		mode: CloudAgentMode,
+		messages: [CloudMessage],
+		systemPrompt: String,
+		reasoningEffort: CloudReasoningEffort,
+		webSearchEnabled: Bool,
+		mediaOptions: CloudMediaOptions,
+		onEvent: @MainActor (CloudAgentEvent) -> Void
+	) async throws {
+		lastSystemPrompt = systemPrompt
+		lastReasoningEffort = reasoningEffort
+		if simulateAgent404 {
+			throw CloudAPIError(statusCode: 404, code: 40400, message: "not found")
+		}
+		if !agentEventsToEmit.isEmpty {
+			for ev in agentEventsToEmit { onEvent(ev) }
+			return
+		}
+		if mode == .image {
+			onEvent(.toolCall(id: "tc-img", name: "generate_image", label: "Generating image"))
+			onEvent(.artifact(CloudAttachment(kind: "image", name: "generated.png", mimeType: "image/png", assetId: "a1", assetUrl: "https://api.example.com/api/v1/cloud-assets/a1/content?ticket=t", status: "succeeded")))
+			onEvent(.toolResult(id: "tc-img", name: "generate_image", ok: true, summary: "Done", error: ""))
+			onEvent(.done(finishReason: "stop"))
+			return
+		}
+		onEvent(.thinking("think"))
+		onEvent(.text("Hello "))
+		onEvent(.text("iOS"))
+		onEvent(.done(finishReason: "stop"))
+	}
+
+	func pollMediaTask(
+		serverUrl: String,
+		accessToken: String,
+		taskId: String,
+		protocolName: String,
+		conversationId: String?
+	) async throws -> CloudMediaTaskPollResult {
+		if pollSequence.isEmpty {
+			return CloudMediaTaskPollResult(status: "succeeded", progress: 1.0, attachment: CloudAttachment(kind: "video", name: "out.mp4", mimeType: "video/mp4", assetId: "v1", assetUrl: "https://api.example.com/api/v1/cloud-assets/v1/content?ticket=t", taskId: taskId, protocolName: protocolName, status: "succeeded"))
+		}
+		let item = pollSequence[min(pollIdx, pollSequence.count - 1)]
+		pollIdx += 1
+		return item
 	}
 }
 
@@ -341,5 +396,52 @@ struct CloudChatTests {
 
 		let tokens = CloudCurrencyConfig(displayType: "TOKENS", symbol: "", quotaPerUnit: 500_000, usdExchangeRate: 1)
 		#expect(tokens.formatQuota(6_309_784) == "6309784")
+	}
+
+	@Test func parsesCloudAgentSseEvents() {
+		let ev1 = CloudSseParser.parseCloudAgentSseEvent(eventName: "thinking", dataLine: #"data: {"delta":"plan"}"#)
+		#expect(ev1 == .thinking("plan"))
+		let ev2 = CloudSseParser.parseCloudAgentSseEvent(eventName: "tool_progress", dataLine: #"data: {"id":"t1","name":"generate_video","status":"running","progress":0.5,"task_id":"vt1","detail":"rendering"}"#)
+		#expect(ev2 == .toolProgress(id: "t1", name: "generate_video", status: "running", progress: 0.5, taskId: "vt1", detail: "rendering"))
+		let ev3 = CloudSseParser.parseCloudAgentSseEvent(eventName: "artifact", dataLine: #"data: {"kind":"pptx","name":"presentation.pptx","mime_type":"application/vnd.openxmlformats-officedocument.presentationml.presentation","asset_id":"s1","preview_asset_id":"p1","preview_url":"https://api.example.com/p1","title":"Q4 Deck","status":"succeeded","page_count":8,"size_bytes":42000}"#)
+		if case let .artifact(att) = ev3 {
+			#expect(att.kind == "pptx")
+			#expect(att.assetId == "s1")
+			#expect(att.previewAssetId == "p1")
+			#expect(att.pageCount == 8)
+			#expect(att.sizeBytes == 42000)
+			#expect(att.title == "Q4 Deck")
+		} else {
+			Issue.record("expected artifact event")
+		}
+	}
+
+	@Test func agentModeMergesToolsArtifactsAndFallsBackOn404() async throws {
+		let api = FakeCloudAPI()
+		api.agentEventsToEmit = [
+			.toolCall(id: "c1", name: "web_search", label: "Searching"),
+			.toolResult(id: "c1", name: "web_search", ok: true, summary: "5 results", error: ""),
+			.artifact(CloudAttachment(kind: "slides", name: "deck.html", mimeType: "text/html", textContent: "<html></html>", assetId: "s1", title: "Demo", status: "succeeded")),
+			.text("Created your slides."),
+			.done(finishReason: "stop"),
+		]
+		let model = CloudChatModel(settings: MemoryKeyValueStore(), secrets: MemoryKeyValueStore(), api: api)
+		_ = try await model.login(username: "alice", password: "secret")
+		await waitUntil { model.videoModels.count == 1 }
+		#expect(model.videoModels.first?.modelId == "sora-2")
+
+		model.setAgentMode(.slides)
+		model.sendMessage("Make a deck")
+		await waitUntil { !model.streaming && api.getAppendedCount() == 2 }
+		#expect(model.messages.last?.toolCalls.first?.status == "succeeded")
+		#expect(model.messages.last?.attachments.first?.kind == "slides")
+
+		// 404 fallback to legacy streamChatCompletion
+		api.agentEventsToEmit = []
+		api.simulateAgent404 = true
+		model.setAgentMode(.agent)
+		model.sendMessage("Legacy hello")
+		await waitUntil { !model.streaming && api.getAppendedCount() == 4 }
+		#expect(model.messages.last?.content == "Hello iOS")
 	}
 }

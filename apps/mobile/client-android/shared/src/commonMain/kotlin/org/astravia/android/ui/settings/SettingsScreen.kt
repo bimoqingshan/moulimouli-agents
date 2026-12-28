@@ -1,35 +1,48 @@
 package org.astravia.android.ui.settings
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.DesktopWindows
-import androidx.compose.material.icons.outlined.Notifications
-import androidx.compose.material.icons.outlined.Person
-import androidx.compose.material.icons.outlined.QrCodeScanner
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.DesktopWindows
+import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Psychology
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.TextFields
+import androidx.compose.material.icons.filled.TouchApp
+import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material.icons.outlined.EditNote
+import androidx.compose.material.icons.outlined.Lightbulb
+import androidx.compose.material.icons.outlined.RocketLaunch
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -39,88 +52,62 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlin.math.PI
-import kotlin.math.sin
 import org.jetbrains.compose.resources.stringResource
 import org.astravia.android.app.APP_VERSION
+import org.astravia.android.app.TextScale
 import org.astravia.android.app.ThemeMode
+import org.astravia.android.domain.cloud.AppMode
 import org.astravia.android.domain.cloud.CloudOnlineDesktop
-import org.astravia.android.domain.remote.link.LinkIndicator
 import org.astravia.android.domain.work.MirrorPreferences
 import org.astravia.android.domain.work.MirrorState
 import org.astravia.android.resources.Res
-import org.astravia.android.resources.appearance
+import org.astravia.android.resources.appearance_font_large
+import org.astravia.android.resources.appearance_font_small
+import org.astravia.android.resources.appearance_font_standard
+import org.astravia.android.resources.appearance_font_xlarge
 import org.astravia.android.resources.back
-import org.astravia.android.resources.cloud_account_section
-import org.astravia.android.resources.cloud_account_sign_in_cta
-import org.astravia.android.resources.cloud_auth_sign_out
-import org.astravia.android.resources.cloud_drawer_connect
-import org.astravia.android.resources.cloud_drawer_connecting
-import org.astravia.android.resources.cloud_settings_account_subtitle
-import org.astravia.android.resources.cloud_settings_account_title
-import org.astravia.android.resources.cloud_settings_agent_subtitle
-import org.astravia.android.resources.cloud_settings_agent_title
-import org.astravia.android.resources.cloud_settings_computers_header
-import org.astravia.android.resources.cloud_settings_general_header
-import org.astravia.android.resources.link_live
-import org.astravia.android.resources.remote_control
-import org.astravia.android.resources.settings_background_link
-import org.astravia.android.resources.settings_background_link_denied
-import org.astravia.android.resources.settings_background_link_hint
-import org.astravia.android.resources.settings_link_computer
-import org.astravia.android.resources.settings_notification_rules
+import org.astravia.android.resources.cloud_mode_cloud
+import org.astravia.android.resources.cloud_mode_computer
+import org.astravia.android.resources.drawer_automations
+import org.astravia.android.resources.drawer_sign_in
+import org.astravia.android.resources.settings_appearance_font
+import org.astravia.android.resources.settings_computer_remote
+import org.astravia.android.resources.settings_default_launch_mode
+import org.astravia.android.resources.settings_diagnostics_version
+import org.astravia.android.resources.settings_manage
+import org.astravia.android.resources.settings_memory
+import org.astravia.android.resources.settings_memory_off
+import org.astravia.android.resources.settings_memory_on
+import org.astravia.android.resources.settings_notifications
+import org.astravia.android.resources.settings_open_new_chat_launch
+import org.astravia.android.resources.settings_persona_models
+import org.astravia.android.resources.settings_quota_manage
+import org.astravia.android.resources.settings_search_chat
+import org.astravia.android.resources.settings_subscribe_cta
+import org.astravia.android.resources.settings_subscribe_hint
 import org.astravia.android.resources.settings_title
-import org.astravia.android.resources.theme_dark
-import org.astravia.android.resources.theme_light
-import org.astravia.android.resources.theme_system
-import org.astravia.android.resources.unlinked_description
-import org.astravia.android.resources.unlinked_pill
-import org.astravia.android.resources.version_number
+import org.astravia.android.resources.settings_voice
 import org.astravia.android.resources.work_settings_haptics
 import org.astravia.android.resources.work_settings_live_thinking
-import org.astravia.android.resources.work_settings_rescan
-import org.astravia.android.resources.work_settings_scan
-import org.astravia.android.resources.work_settings_unpair
-import org.astravia.android.resources.work_settings_unpair_confirm
-import org.astravia.android.resources.work_unpaired_description
-import org.astravia.android.resources.work_unpaired_title
-import org.astravia.android.ui.components.AstraviaConfirmDialog
-import org.astravia.android.ui.design.GlassCircleButton
-import org.astravia.android.ui.design.springClickable
-import org.astravia.android.ui.design.form.ButtonRole
-import org.astravia.android.ui.design.form.FormMetrics
-import org.astravia.android.ui.design.form.Section
-import org.astravia.android.ui.design.form.Segment
-import org.astravia.android.ui.design.form.button
-import org.astravia.android.ui.design.form.custom
-import org.astravia.android.ui.design.form.picker
-import org.astravia.android.ui.design.form.toggle
+import org.astravia.android.ui.design.DoubleLineMenuIcon
+import org.astravia.android.ui.design.MouliBadgeColors
+import org.astravia.android.ui.design.MouliBrandAvatar
+import org.astravia.android.ui.design.SettingsIconBadge
+import org.astravia.android.ui.design.UserAvatarCircle
 import org.astravia.android.ui.theme.astraviaExtra
-import org.astravia.android.ui.work.describe
-import org.astravia.android.ui.work.linkDetail
 import org.astravia.android.ui.work.workColors
 
 /**
- * The paired computer and how the phone works with it.
- *
- * The computer is one card in the same grouped list as the rest of the page. A line
- * drawing of the computer sits in the centre, with its name and the link under it.
- * Remote control and scanning are separate buttons beneath that. Phone preferences
- * sit in the next card.
+ * Clean grouped settings center with soft gray backdrop, pure white rounded cards,
+ * and colorful rounded-square icon badges.
  */
 @Composable
 fun SettingsScreen(
@@ -133,9 +120,7 @@ fun SettingsScreen(
     onBack: () -> Unit,
     backgroundLink: Boolean = false,
     onBackgroundLink: (Boolean) -> Unit = {},
-    /** Opens the computer's screen; null where it cannot be reached that way. */
     onOpenRemote: (() -> Unit)? = null,
-    /** Opens the page choosing which session news becomes a notification. */
     onOpenNotifications: () -> Unit = {},
     cloudUserName: String? = null,
     onCloudSignIn: (() -> Unit)? = null,
@@ -145,492 +130,373 @@ fun SettingsScreen(
     onlineDesktops: List<CloudOnlineDesktop> = emptyList(),
     pairingDesktopId: String? = null,
     onConnectOnlineDesktop: (String) -> Unit = {},
+    textScale: TextScale = TextScale.Standard,
+    openNewChatOnLaunch: Boolean = false,
+    onOpenNewChatOnLaunch: (Boolean) -> Unit = {},
+    defaultLaunchMode: AppMode = AppMode.Cloud,
+    onDefaultLaunchMode: (AppMode) -> Unit = {},
+    cloudMemoryEnabled: Boolean = true,
+    voiceRate: Float = 1.0f,
+    activeModelName: String? = null,
+    quotaRemainingText: String? = null,
+    onOpenSubscribe: (() -> Unit)? = null,
+    onOpenVoice: () -> Unit = {},
+    onOpenAppearance: () -> Unit = {},
+    onOpenMemory: () -> Unit = {},
+    onOpenComputerSettings: () -> Unit = {},
+    onOpenAutomations: () -> Unit = {},
+    onOpenSearch: () -> Unit = {},
 ) {
-    var confirmUnpair by remember { mutableStateOf(false) }
+    val extra = MaterialTheme.astraviaExtra
     val preferences = state.preferences
+    var menuOpen by remember { mutableStateOf(false) }
+
+    val fontLabel =
+        when (textScale) {
+            TextScale.Small -> stringResource(Res.string.appearance_font_small)
+            TextScale.Standard -> stringResource(Res.string.appearance_font_standard)
+            TextScale.Large -> stringResource(Res.string.appearance_font_large)
+            TextScale.ExtraLarge -> stringResource(Res.string.appearance_font_xlarge)
+        }
+    val launchModeLabel =
+        stringResource(if (defaultLaunchMode == AppMode.Computer) Res.string.cloud_mode_computer else Res.string.cloud_mode_cloud)
+
     Column(
         Modifier
             .fillMaxSize()
-            .background(MaterialTheme.astraviaExtra.pageBackground)
-            .statusBarsPadding()
-            .verticalScroll(rememberScrollState())
-            .navigationBarsPadding()
-            .padding(bottom = 24.dp),
+            .background(extra.pageBackground)
+            .statusBarsPadding(),
     ) {
-        Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-            GlassCircleButton(Icons.AutoMirrored.Filled.ArrowBack, stringResource(Res.string.back), onClick = onBack, size = 44.dp, tag = "settings.back")
-        }
-        Text(
-            stringResource(Res.string.settings_title),
-            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
-            modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp).semantics { heading() },
-        )
-        Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(FormMetrics.SectionGap)) {
-            if (onCloudSignIn != null || onCloudSignOut != null) {
-                Section(header = stringResource(Res.string.cloud_account_section)) {
-                    if (cloudUserName != null) {
-                        if (onOpenAccount != null) {
-                            button(
-                                "$cloudUserName · ${stringResource(Res.string.cloud_settings_account_title)}",
-                                onClick = onOpenAccount,
-                                icon = Icons.Outlined.Person,
-                                role = ButtonRole.Disclosure,
-                                supporting = stringResource(Res.string.cloud_settings_account_subtitle),
-                                tag = "settings.account",
-                            )
-                        } else {
-                            button(
-                                "${stringResource(Res.string.cloud_auth_sign_out)} ($cloudUserName)",
-                                onClick = { onCloudSignOut?.invoke() },
-                                role = ButtonRole.Destructive,
-                                tag = "settings.cloudSignOut",
-                            )
-                        }
-                    } else {
-                        button(
-                            stringResource(Res.string.cloud_account_sign_in_cta),
-                            onClick = { onCloudSignIn?.invoke() },
-                            icon = Icons.Outlined.Person,
-                            role = ButtonRole.Disclosure,
-                            tag = "settings.cloudSignIn",
-                        )
-                    }
-                }
+        // Centered title bar with double-line back/menu icon and overflow menu
+        Box(
+            Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+        ) {
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier.align(Alignment.CenterStart).testTag("settings.back"),
+            ) {
+                DoubleLineMenuIcon(color = MaterialTheme.colorScheme.onBackground)
             }
-            if (onOpenCloudAgent != null) {
-                Section(header = stringResource(Res.string.cloud_settings_agent_title)) {
-                    button(
-                        stringResource(Res.string.cloud_settings_agent_title),
-                        onClick = onOpenCloudAgent,
-                        icon = Icons.Outlined.AutoAwesome,
-                        role = ButtonRole.Disclosure,
-                        supporting = stringResource(Res.string.cloud_settings_agent_subtitle),
-                        tag = "settings.cloudAgent",
+            Text(
+                stringResource(Res.string.settings_title),
+                fontSize = 18.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onBackground,
+                modifier = Modifier.align(Alignment.Center).semantics { heading() },
+            )
+            Box(Modifier.align(Alignment.CenterEnd)) {
+                IconButton(onClick = { menuOpen = true }) {
+                    Icon(Icons.Filled.MoreHoriz, contentDescription = null)
+                }
+                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(Res.string.settings_diagnostics_version, APP_VERSION)) },
+                        onClick = { menuOpen = false },
                     )
                 }
             }
-            LinkCard(state, onPair, onOpenRemote)
-            if (!state.paired && onlineDesktops.isNotEmpty()) {
-                Section(header = stringResource(Res.string.cloud_settings_computers_header)) {
-                    onlineDesktops.forEach { desktop ->
-                        val connecting = pairingDesktopId == desktop.deviceId
-                        button(
-                            if (connecting) "${desktop.deviceName} · ${stringResource(Res.string.cloud_drawer_connecting)}" else desktop.deviceName,
-                            onClick = { if (!connecting) onConnectOnlineDesktop(desktop.deviceId) },
-                            icon = Icons.Outlined.DesktopWindows,
-                            supporting = desktop.osLabel.takeIf { it.isNotBlank() } ?: stringResource(Res.string.cloud_drawer_connect),
+        }
+
+        Column(
+            Modifier
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            // Card 1: Profile
+            SettingsCard {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            if (cloudUserName != null) onOpenAccount?.invoke() else onCloudSignIn?.invoke()
+                        }
+                        .padding(horizontal = 16.dp, vertical = 14.dp)
+                        .testTag(if (cloudUserName != null) "settings.account" else "settings.cloudSignIn"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    UserAvatarCircle(name = cloudUserName.orEmpty(), size = 46.dp)
+                    Text(
+                        text = cloudUserName ?: stringResource(Res.string.drawer_sign_in),
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        text = stringResource(Res.string.settings_manage),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Icon(
+                        Icons.Filled.ChevronRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+
+            // Card 2: Subscription & Quota
+            if (onOpenSubscribe != null || onOpenAccount != null) {
+                SettingsCard {
+                    if (onOpenSubscribe != null) {
+                        SettingsNavRow(
+                            leading = { SettingsIconBadge(Icons.Filled.AutoAwesome, MouliBadgeColors.Slate) },
+                            title = stringResource(Res.string.settings_subscribe_cta),
+                            value = stringResource(Res.string.settings_subscribe_hint),
+                            onClick = onOpenSubscribe,
                         )
+                        SettingsRowDivider()
                     }
+                    SettingsNavRow(
+                        leading = { SettingsIconBadge(Icons.Filled.Speed, MouliBadgeColors.Blue) },
+                        title = stringResource(Res.string.settings_quota_manage),
+                        value = quotaRemainingText,
+                        onClick = {
+                            if (cloudUserName != null) onOpenAccount?.invoke() else onCloudSignIn?.invoke()
+                        },
+                    )
                 }
             }
 
-            // Notifications need the permission first; turning it on asks for it.
-            var denied by remember { mutableStateOf(false) }
-            val access =
-                rememberNotificationAccess { granted ->
-                    denied = !granted
-                    if (granted) onBackgroundLink(true)
+            // Card 3: Persona, Voice, Appearance, Memory, Notifications
+            SettingsCard {
+                if (onOpenCloudAgent != null) {
+                    SettingsNavRow(
+                        leading = { MouliBrandAvatar(size = 30.dp, showBackdrop = true) },
+                        title = stringResource(Res.string.settings_persona_models),
+                        value = activeModelName,
+                        tag = "settings.cloudAgent",
+                        onClick = onOpenCloudAgent,
+                    )
+                    SettingsRowDivider()
                 }
-            Section(header = stringResource(Res.string.cloud_settings_general_header)) {
-                toggle(
-                    stringResource(Res.string.work_settings_live_thinking),
-                    preferences.liveThinking,
-                    onCheckedChange = { on -> onPreferences { it.copy(liveThinking = on) } },
-                    tag = "settings.liveThinking",
+                SettingsNavRow(
+                    leading = { SettingsIconBadge(Icons.Filled.VolumeUp, MouliBadgeColors.Violet) },
+                    title = stringResource(Res.string.settings_voice),
+                    value = "${formatRate(voiceRate)}x",
+                    onClick = onOpenVoice,
                 )
-                toggle(
-                    stringResource(Res.string.work_settings_haptics),
-                    preferences.haptics,
-                    onCheckedChange = { on -> onPreferences { it.copy(haptics = on) } },
-                    tag = "settings.haptics",
+                SettingsRowDivider()
+                SettingsNavRow(
+                    leading = { SettingsIconBadge(Icons.Filled.TextFields, MouliBadgeColors.Slate) },
+                    title = stringResource(Res.string.settings_appearance_font),
+                    value = fontLabel,
+                    onClick = onOpenAppearance,
                 )
-                toggle(
-                    stringResource(Res.string.settings_background_link),
-                    backgroundLink && access.granted,
-                    onCheckedChange = { on -> if (on) access.request() else onBackgroundLink(false) },
-                    supporting = stringResource(if (denied) Res.string.settings_background_link_denied else Res.string.settings_background_link_hint),
-                    tag = "settings.backgroundLink",
+                SettingsRowDivider()
+                SettingsNavRow(
+                    leading = { SettingsIconBadge(Icons.Filled.Psychology, MouliBadgeColors.Blue) },
+                    title = stringResource(Res.string.settings_memory),
+                    value = stringResource(if (cloudMemoryEnabled) Res.string.settings_memory_on else Res.string.settings_memory_off),
+                    showStatusDot = cloudMemoryEnabled,
+                    onClick = onOpenMemory,
                 )
-                button(
-                    stringResource(Res.string.settings_notification_rules),
-                    onClick = onOpenNotifications,
-                    icon = Icons.Outlined.Notifications,
-                    role = ButtonRole.Disclosure,
+                SettingsRowDivider()
+                SettingsNavRow(
+                    leading = { SettingsIconBadge(Icons.Filled.Notifications, MouliBadgeColors.Violet) },
+                    title = stringResource(Res.string.settings_notifications),
                     tag = "settings.notifications",
+                    onClick = onOpenNotifications,
                 )
             }
 
-            Section(header = stringResource(Res.string.appearance)) {
-                picker(
-                    listOf(
-                        ThemeMode.System to Res.string.theme_system,
-                        ThemeMode.Light to Res.string.theme_light,
-                        ThemeMode.Dark to Res.string.theme_dark,
-                    ).map { (mode, label) ->
-                        Segment(
-                            label = stringResource(label),
-                            selected = themeMode == mode,
-                            tag = "settings.theme.${mode.name.lowercase()}",
-                            onSelect = { onThemeMode(mode) },
-                        )
+            // Card 4: Computer Sync & Productivity Tools
+            SettingsCard {
+                val computerSummary =
+                    when {
+                        state.paired && state.online -> state.desktop?.desktopName.orEmpty()
+                        state.paired -> state.desktop?.desktopName.orEmpty()
+                        else -> null
+                    }
+                SettingsNavRow(
+                    leading = { SettingsIconBadge(Icons.Filled.DesktopWindows, MouliBadgeColors.Blue) },
+                    title = stringResource(Res.string.settings_computer_remote),
+                    value = computerSummary,
+                    showStatusDot = state.paired && state.online,
+                    statusDotColor = MaterialTheme.workColors.green,
+                    tag = "settings.computer",
+                    onClick = onOpenComputerSettings,
+                )
+                SettingsRowDivider()
+                SettingsNavRow(
+                    leading = { SettingsIconBadge(Icons.Filled.Schedule, MouliBadgeColors.Teal) },
+                    title = stringResource(Res.string.drawer_automations),
+                    value = state.automations.size.takeIf { it > 0 }?.toString(),
+                    onClick = onOpenAutomations,
+                )
+                SettingsRowDivider()
+                SettingsNavRow(
+                    leading = { SettingsIconBadge(Icons.Filled.Search, MouliBadgeColors.Sky) },
+                    title = stringResource(Res.string.settings_search_chat),
+                    onClick = onOpenSearch,
+                )
+            }
+
+            // Card 5: Behavior Toggles
+            SettingsCard {
+                SettingsToggleRow(
+                    leading = { SettingsIconBadge(Icons.Outlined.EditNote, MouliBadgeColors.Blue) },
+                    title = stringResource(Res.string.settings_open_new_chat_launch),
+                    checked = openNewChatOnLaunch,
+                    onCheckedChange = onOpenNewChatOnLaunch,
+                )
+                SettingsRowDivider()
+                SettingsNavRow(
+                    leading = { SettingsIconBadge(Icons.Outlined.RocketLaunch, MouliBadgeColors.Blue) },
+                    title = stringResource(Res.string.settings_default_launch_mode),
+                    value = launchModeLabel,
+                    onClick = {
+                        val next = if (defaultLaunchMode == AppMode.Cloud) AppMode.Computer else AppMode.Cloud
+                        onDefaultLaunchMode(next)
                     },
                 )
+                SettingsRowDivider()
+                SettingsToggleRow(
+                    leading = { SettingsIconBadge(Icons.Outlined.Lightbulb, MouliBadgeColors.Slate) },
+                    title = stringResource(Res.string.work_settings_live_thinking),
+                    checked = preferences.liveThinking,
+                    tag = "settings.liveThinking",
+                    onCheckedChange = { on -> onPreferences { it.copy(liveThinking = on) } },
+                )
+                SettingsRowDivider()
+                SettingsToggleRow(
+                    leading = { SettingsIconBadge(Icons.Filled.TouchApp, MouliBadgeColors.Slate) },
+                    title = stringResource(Res.string.work_settings_haptics),
+                    checked = preferences.haptics,
+                    tag = "settings.haptics",
+                    onCheckedChange = { on -> onPreferences { it.copy(haptics = on) } },
+                )
             }
 
-            if (state.paired) {
-                Section {
-                    button(
-                        stringResource(Res.string.work_settings_unpair),
-                        onClick = { confirmUnpair = true },
-                        role = ButtonRole.Destructive,
-                        tag = "settings.unpair",
-                    )
-                }
-            }
-            Text(
-                stringResource(Res.string.version_number, APP_VERSION),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-            )
-        }
-    }
-    if (confirmUnpair) {
-        AstraviaConfirmDialog(
-            title = stringResource(Res.string.work_settings_unpair),
-            message = stringResource(Res.string.work_settings_unpair_confirm),
-            confirmLabel = stringResource(Res.string.work_settings_unpair),
-            onConfirm = {
-                confirmUnpair = false
-                onUnpair()
-            },
-            onDismiss = { confirmUnpair = false },
-        )
-    }
-}
-
-/**
- * The computer, then what can be done with the link.
- *
- * [MirrorState.desktop] stays after an unpairing so earlier sessions keep their name.
- * Only [MirrorState.paired] means the link still exists. A stored computer with
- * [MirrorState.unlinked] set is not "connecting".
- */
-@Composable
-private fun LinkCard(
-    state: MirrorState,
-    onPair: () -> Unit,
-    onOpenRemote: (() -> Unit)?,
-) {
-    val desktop = state.desktop
-    val linked = state.paired
-    val unlinked = state.unlinked != null
-    val indicator = LinkIndicator.of(state.link)
-    val up = linked && indicator == LinkIndicator.Online
-    val colors = MaterialTheme.workColors
-    val offline = indicator == LinkIndicator.Offline && linked
-    val joining = indicator == LinkIndicator.Connecting || indicator is LinkIndicator.Reconnecting
-    val fallbackName = stringResource(Res.string.settings_link_computer)
-    val name = desktop?.desktopName?.takeIf { it.isNotBlank() } ?: fallbackName
-    // Resolved on every frame so a link change does not reshuffle composition.
-    val live = stringResource(Res.string.link_live)
-    val words = describe(indicator)
-    val route = linkDetail(state.link)
-    val unpairedTitle = stringResource(Res.string.work_unpaired_title)
-    val unpairedBody = stringResource(Res.string.work_unpaired_description)
-    val unlinkedPill = stringResource(Res.string.unlinked_pill)
-    val unlinkedBody = stringResource(Res.string.unlinked_description)
-    val remoteLabel = stringResource(Res.string.remote_control)
-    val rescanLabel = stringResource(Res.string.work_settings_rescan)
-    val scanLabel = stringResource(Res.string.work_settings_scan)
-    val actions =
-        if (linked) {
-            buildList {
-                if (onOpenRemote != null) {
-                    add(CardAction(remoteLabel, Icons.Outlined.DesktopWindows, "settings.remote", onOpenRemote))
-                }
-                add(CardAction(rescanLabel, Icons.Outlined.QrCodeScanner, "settings.rescan", onPair))
-            }
-        } else {
-            listOf(CardAction(scanLabel, Icons.Outlined.QrCodeScanner, "settings.scan", onPair))
-        }
-    val header =
-        when {
-            unlinked ->
-                DeviceCopy(
-                    title = name,
-                    status = unlinkedPill,
-                    statusColor = colors.ink2,
-                    detail = null,
-                    note = unlinkedBody,
-                    showComputer = true,
-                    breathing = false,
-                )
-            up ->
-                DeviceCopy(
-                    title = name,
-                    status = live,
-                    statusColor = colors.green,
-                    detail = route,
-                    note = null,
-                    showComputer = true,
-                    breathing = false,
-                )
-            linked && joining ->
-                DeviceCopy(
-                    title = name,
-                    status = words,
-                    statusColor = colors.ink2,
-                    detail = null,
-                    note = null,
-                    showComputer = true,
-                    breathing = true,
-                )
-            linked ->
-                DeviceCopy(
-                    title = name,
-                    status = words,
-                    statusColor = if (offline) colors.red else colors.ink2,
-                    detail = null,
-                    note = null,
-                    showComputer = true,
-                    breathing = false,
-                )
-            else ->
-                DeviceCopy(
-                    title = unpairedTitle,
-                    status = null,
-                    statusColor = colors.ink2,
-                    detail = unpairedBody,
-                    note = null,
-                    showComputer = false,
-                    breathing = false,
-                )
-        }
-    Section {
-        custom {
-            Column(Modifier.fillMaxWidth()) {
-                DeviceHeader(header)
-                ActionWell(actions)
-            }
+            Spacer(Modifier.size(12.dp))
         }
     }
 }
 
-/** What the centred header says. [detail] stays its own line of text, apart from [status]. */
-private data class DeviceCopy(
-    val title: String,
-    val status: String?,
-    val statusColor: Color,
-    val detail: String?,
-    val note: String?,
-    val showComputer: Boolean,
-    val breathing: Boolean,
-)
-
-/** One thing the computer card can do. Each action is its own button, with an icon. */
-private data class CardAction(val label: String, val icon: ImageVector, val tag: String, val onClick: () -> Unit)
-
-/**
- * The computer, centred, then its name and the link. [DeviceCopy.detail] is a separate
- * text node from the status word, so the route stays exactly the string the home pill uses.
- */
 @Composable
-private fun DeviceHeader(copy: DeviceCopy) {
-    Column(
-        Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(top = if (copy.showComputer) 28.dp else 22.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
+internal fun SettingsCard(content: @Composable ColumnScope.() -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp,
+        modifier = Modifier.fillMaxWidth(),
     ) {
-        if (copy.showComputer) ComputerMark(copy.breathing)
-        Text(
-            copy.title,
-            style = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold),
-            color = MaterialTheme.colorScheme.onSurface,
-            textAlign = TextAlign.Center,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(top = if (copy.showComputer) 16.dp else 0.dp),
-        )
-        if (copy.status != null || copy.detail != null) {
-            LinkSentence(copy)
-        }
-        if (copy.note != null) {
-            Text(
-                copy.note,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.workColors.ink2,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.padding(top = 6.dp),
-            )
-        }
+        Column(content = content)
     }
 }
 
-/**
- * Status and route on one centred line. The route is its own text, with the dot beside
- * it, so a reader of the route does not also receive the status word.
- */
 @Composable
-private fun LinkSentence(copy: DeviceCopy) {
-    val ink2 = MaterialTheme.workColors.ink2
-    if (copy.status != null && copy.detail == null) {
-        Text(
-            copy.status,
-            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-            color = copy.statusColor,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(top = 6.dp),
-        )
-        return
-    }
-    if (copy.status == null && copy.detail != null) {
-        Text(
-            copy.detail,
-            style = MaterialTheme.typography.bodyMedium,
-            color = ink2,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(top = 6.dp),
-        )
-        return
-    }
-    Row(
-        Modifier.fillMaxWidth().padding(top = 6.dp),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            copy.status.orEmpty(),
-            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-            color = copy.statusColor,
-            maxLines = 1,
-            softWrap = false,
-        )
-        Text(" · ", style = MaterialTheme.typography.bodyMedium, color = ink2, maxLines = 1, softWrap = false)
-        Text(
-            copy.detail.orEmpty(),
-            style = MaterialTheme.typography.bodyMedium,
-            color = ink2,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f, fill = false),
-        )
-    }
-}
-
-/**
- * A line drawing of the computer. The screen is filled so the deck behind it stays hidden,
- * and that fill breathes only while the link is still being made.
- */
-@Composable
-private fun ComputerMark(breathing: Boolean) {
-    val ink = MaterialTheme.colorScheme.onSurface
-    val card = MaterialTheme.colorScheme.surface
-    val phase = screenPhase()
-    val wave = ((sin(phase * PI) + 1.0) / 2.0).toFloat()
-    val glass = if (breathing) 0.05f + 0.14f * wave else 0.07f
-    Canvas(Modifier.size(width = 148.dp, height = 96.dp)) {
-        val stroke = 1.6.dp.toPx()
-        val screenW = 88.dp.toPx()
-        val screenH = 54.dp.toPx()
-        val screenLeft = (size.width - screenW) / 2f
-        val screenTop = 8.dp.toPx()
-        val screenCorner = CornerRadius(6.dp.toPx())
-        val inset = 5.dp.toPx()
-        val deckW = 116.dp.toPx()
-        val deckH = 13.dp.toPx()
-        val deckLeft = (size.width - deckW) / 2f
-        val deckTop = screenTop + screenH - stroke
-        drawRoundRect(
-            color = ink,
-            topLeft = Offset(deckLeft, deckTop),
-            size = Size(deckW, deckH),
-            cornerRadius = CornerRadius(6.5.dp.toPx()),
-            style = Stroke(width = stroke),
-        )
-        drawRoundRect(
-            color = card,
-            topLeft = Offset(screenLeft, screenTop),
-            size = Size(screenW, screenH),
-            cornerRadius = screenCorner,
-        )
-        drawRoundRect(
-            color = ink.copy(alpha = glass),
-            topLeft = Offset(screenLeft + inset, screenTop + inset),
-            size = Size(screenW - inset * 2, screenH - inset * 2),
-            cornerRadius = CornerRadius(3.dp.toPx()),
-        )
-        drawRoundRect(
-            color = ink,
-            topLeft = Offset(screenLeft, screenTop),
-            size = Size(screenW, screenH),
-            cornerRadius = screenCorner,
-            style = Stroke(width = stroke),
-        )
-    }
-}
-
-/** One breath, from dim to bright and back. Kept running so the drawing does not restart. */
-@Composable
-private fun screenPhase(): Float {
-    val transition = rememberInfiniteTransition()
-    val phase by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(durationMillis = 2200, easing = LinearEasing)),
-        label = "screen-breath",
+internal fun SettingsRowDivider() {
+    HorizontalDivider(
+        color = MaterialTheme.astraviaExtra.border.copy(alpha = 0.7f),
+        modifier = Modifier.padding(start = 60.dp, end = 16.dp),
     )
-    return phase
 }
 
-/**
- * Remote control and scanning as separate buttons. A shared track would read as a
- * slider, so each action keeps its own fill and a gap of the card shows between them.
- * One action still uses the full row.
- */
 @Composable
-private fun ActionWell(actions: List<CardAction>) {
-    val shape = RoundedCornerShape(12.dp)
+internal fun SettingsNavRow(
+    leading: @Composable () -> Unit,
+    title: String,
+    value: String? = null,
+    showStatusDot: Boolean = false,
+    statusDotColor: Color = Color(0xFFEF4444),
+    tag: String? = null,
+    onClick: () -> Unit,
+) {
     Row(
         Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp)
-            .padding(top = 18.dp, bottom = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+            .clickable(onClick = onClick)
+            .then(if (tag != null) Modifier.testTag(tag) else Modifier)
+            .padding(horizontal = 16.dp, vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        actions.forEach { action ->
+        leading()
+        Text(
+            text = title,
+            fontSize = 16.sp,
+            fontWeight = FontWeight.Normal,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        if (!value.isNullOrBlank()) {
+            Text(
+                text = value,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (showStatusDot) {
             Box(
                 Modifier
-                    .weight(1f)
-                    .height(44.dp)
-                    .springClickable(pressedScale = 0.98f, highlight = shape, onClick = action.onClick)
-                    .testTag(action.tag)
-                    .clip(shape)
-                    .background(MaterialTheme.workColors.card2),
-                contentAlignment = Alignment.Center,
-            ) {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-                ) {
-                    Icon(
-                        action.icon,
-                        contentDescription = null,
-                        tint = MaterialTheme.workColors.ink2,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Text(
-                        action.label,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                }
-            }
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(statusDotColor),
+            )
         }
+        Icon(
+            Icons.Filled.ChevronRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+            modifier = Modifier.size(18.dp),
+        )
     }
 }
 
+@Composable
+internal fun SettingsToggleRow(
+    leading: @Composable () -> Unit,
+    title: String,
+    checked: Boolean,
+    tag: String? = null,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .then(if (tag != null) Modifier.testTag(tag) else Modifier)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        leading()
+        Text(
+            text = title,
+            fontSize = 16.sp,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors =
+                SwitchDefaults.colors(
+                    checkedTrackColor = if (MaterialTheme.astraviaExtra.isDark) Color(0xFF4B5563) else Color(0xFF0B0C0E),
+                    uncheckedTrackColor = if (MaterialTheme.astraviaExtra.isDark) Color(0xFF27272A) else Color(0xFFE5E7EB),
+                    checkedThumbColor = Color.White,
+                    uncheckedThumbColor = Color.White,
+                    uncheckedBorderColor = Color.Transparent,
+                    checkedBorderColor = Color.Transparent,
+                ),
+        )
+    }
+}
+
+private fun formatRate(rate: Float): String {
+    val tenths = kotlin.math.round(rate * 10).toInt()
+    return "${tenths / 10}.${tenths % 10}"
+}

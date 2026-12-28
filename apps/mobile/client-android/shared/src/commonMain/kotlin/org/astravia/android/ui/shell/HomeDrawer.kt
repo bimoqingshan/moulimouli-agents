@@ -1,5 +1,11 @@
 package org.astravia.android.ui.shell
 
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -36,17 +42,8 @@ import org.astravia.android.ui.design.AstraviaMotion
 import kotlin.math.abs
 
 /**
- * Home as a full-width drawer over the slot (the iPhone's `HomeDrawer`). It slides in
- * from the left while the page behind shifts a quarter over and dims; dragging from the
- * left edge pulls it out and dragging left on its first page puts it away, both under the
- * finger. A system back swipe moves it the same way, so the gesture that opens Home from
- * a chat and the one that closes it follow the finger rather than snapping.
- *
- * One spring-driven value carries the drawer; a finger, a back swipe and [open] all steer
- * that value, and a new target picks up the current speed instead of starting over.
- *
- * `backProgress` is a back swipe under way (0 to 1), or null when there is none;
- * `closableByDrag` is off while a page is pushed over Home's list.
+ * Layered drawer occupying ~84% of the screen width (max 340dp). The main canvas shifts
+ * right to reveal a rounded peek card that closes the drawer when tapped.
  */
 @Composable
 fun HomeDrawer(
@@ -66,7 +63,6 @@ fun HomeDrawer(
     val focus = LocalFocusManager.current
     val covered by remember { derivedStateOf { progress.value > 0f } }
 
-    // A back swipe drags the drawer halfway at most; letting go finishes the move.
     LaunchedEffect(backProgress) {
         val swipe = backProgress ?: return@LaunchedEffect
         progress.snapTo(if (currentOpen) 1f - swipe * 0.5f else swipe * 0.5f)
@@ -76,57 +72,28 @@ fun HomeDrawer(
     }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val width = constraints.maxWidth.toFloat().coerceAtLeast(1f)
-        val edge = with(LocalDensity.current) { EDGE.toPx() }
-        val fling = with(LocalDensity.current) { FLING.toPx() }
+        val density = LocalDensity.current
+        val fullWidth = constraints.maxWidth.toFloat().coerceAtLeast(1f)
+        val drawerWidthDp = (maxWidth * 0.84f).coerceAtMost(340.dp)
+        val drawerWidthPx = with(density) { drawerWidthDp.toPx() }.coerceAtLeast(1f)
+        val edge = with(density) { EDGE.toPx() }
+        val fling = with(density) { FLING.toPx() }
 
-        /** Past halfway, or flicked, it goes the rest of the way; otherwise it springs back. */
         fun settle(velocity: Float) {
-            val target = if (abs(velocity) > fling) velocity > 0 else progress.value > 0.5f
+            val target = if (abs(velocity) > fling) velocity > 0 else progress.value > 0.45f
             dragging = false
             if (target != currentOpen) change(target)
-            scope.launch { progress.animateTo(if (target) 1f else 0f, AstraviaMotion.snappy(), initialVelocity = velocity / width) }
+            scope.launch { progress.animateTo(if (target) 1f else 0f, AstraviaMotion.snappy(), initialVelocity = velocity / drawerWidthPx) }
         }
 
-        // Gestures are read on boxes that stay put; the layers inside them move, and a
-        // pointer tracked on a moving layer would drift with it.
-        Box(
-            Modifier
-                .fillMaxSize()
-                .then(if (open) Modifier.clearAndSetSemantics {} else Modifier)
-                .pointerInput(enabled) {
-                    if (!enabled) return@pointerInput
-                    awaitEachGesture {
-                        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                        if (currentOpen || down.position.x > edge) return@awaitEachGesture
-                        val start = awaitDominantHorizontalDrag(down, towardsRight = true, slop = viewConfiguration.touchSlop) ?: return@awaitEachGesture
-                        focus.clearFocus()
-                        dragging = true
-                        val velocity = followDrag(start, down.position.x) { dx -> scope.launch { progress.snapTo((dx / width).coerceIn(0f, 1f)) } }
-                        settle(velocity)
-                    }
-                },
-        ) {
-            // Clipped, so nothing a page draws past its own edge shows on the other side.
-            Box(Modifier.fillMaxSize().graphicsLayer { translationX = progress.value * width * 0.25f; clip = true }) { content() }
-            // The page behind dims as the drawer comes over it, and takes no touches meanwhile.
-            if (covered) {
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .graphicsLayer { alpha = progress.value }
-                        .background(Color.Black.copy(alpha = 0.3f))
-                        .pointerInput(Unit) { awaitEachGesture { awaitFirstDown().consume() } },
-                )
-            }
-        }
-        if (enabled) {
+        // Drawer layer beneath the shifted content card.
+        if (enabled && (covered || open)) {
             Box(
                 Modifier
+                    .width(drawerWidthDp)
                     .fillMaxSize()
                     .then(if (!open) Modifier.clearAndSetSemantics {} else Modifier)
                     .testTag("home.drawer")
-                    // Only while open: shut, this box would sit over the slot and take its touches.
                     .then(
                         if (!open || !closableByDrag) {
                             Modifier
@@ -137,14 +104,60 @@ fun HomeDrawer(
                                     val start = awaitDominantHorizontalDrag(down, towardsRight = false, slop = viewConfiguration.touchSlop) ?: return@awaitEachGesture
                                     focus.clearFocus()
                                     dragging = true
-                                    val velocity = followDrag(start, down.position.x) { dx -> scope.launch { progress.snapTo((1f + dx / width).coerceIn(0f, 1f)) } }
+                                    val velocity = followDrag(start, down.position.x) { dx -> scope.launch { progress.snapTo((1f + dx / drawerWidthPx).coerceIn(0f, 1f)) } }
                                     settle(velocity)
                                 }
                             }
                         },
-                    ),
+                    )
+                    .graphicsLayer {
+                        translationX = (progress.value - 1f) * drawerWidthPx * 0.22f
+                        alpha = 0.6f + 0.4f * progress.value
+                    },
             ) {
-                Box(Modifier.fillMaxSize().graphicsLayer { translationX = (progress.value - 1f) * width; clip = true }) { drawer() }
+                drawer()
+            }
+        }
+
+        // Main content card shifts right and rounds its corners while the drawer is open.
+        val corner = (progress.value * 24f).dp
+        val cardShape = RoundedCornerShape(corner)
+        Box(
+            Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    translationX = progress.value * drawerWidthPx
+                    clip = progress.value > 0.01f
+                    shape = cardShape
+                    shadowElevation = progress.value * with(density) { 18.dp.toPx() }
+                }
+                .then(if (progress.value > 0.01f) Modifier.shadow(elevation = 14.dp, shape = cardShape).clip(cardShape) else Modifier)
+                .then(if (open) Modifier.clearAndSetSemantics {} else Modifier)
+                .pointerInput(enabled, fullWidth) {
+                    if (!enabled) return@pointerInput
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        if (currentOpen || down.position.x > edge) return@awaitEachGesture
+                        val start = awaitDominantHorizontalDrag(down, towardsRight = true, slop = viewConfiguration.touchSlop) ?: return@awaitEachGesture
+                        focus.clearFocus()
+                        dragging = true
+                        val velocity = followDrag(start, down.position.x) { dx -> scope.launch { progress.snapTo((dx / drawerWidthPx).coerceIn(0f, 1f)) } }
+                        settle(velocity)
+                    }
+                },
+        ) {
+            content()
+            if (covered) {
+                val tapSource = remember { MutableInteractionSource() }
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { alpha = progress.value }
+                        .background(Color.Black.copy(alpha = 0.04f))
+                        .clickable(interactionSource = tapSource, indication = null) {
+                            change(false)
+                        },
+                )
             }
         }
     }

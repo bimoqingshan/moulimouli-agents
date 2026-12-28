@@ -107,7 +107,16 @@ struct SessionView: View {
 					)
 					.id(request.requestId)
 				} else {
-					ChatInputBar(
+					VStack(spacing: 6) {
+						ScrollView(.horizontal, showsIndicators: false) {
+							HStack(spacing: 8) {
+								sessionQuickChip("photo.badge.plus", L10n.Chat.quickImage, L10n.Chat.quickImageDraft)
+								sessionQuickChip("film", L10n.Chat.quickVideo, L10n.Chat.quickVideoDraft)
+								sessionQuickChip("rectangle.stack", L10n.Chat.quickPpt, L10n.Chat.quickPptDraft)
+							}
+							.padding(.horizontal, 14)
+						}
+						ChatInputBar(
 						composer: composer,
 						placeholder: L10n.Chat.composerPlaceholder,
 						skillScope: model.session(id)?.projectCwd,
@@ -126,6 +135,7 @@ struct SessionView: View {
 							}
 						}
 					)
+					}
 				}
 			}
 			.frame(maxWidth: CGFloat(AdaptiveLayout.contentMaxWidth))
@@ -245,6 +255,25 @@ struct SessionView: View {
 		let anchor = ChatPagination.survivingTopAnchor(currentTop: currentTop, before: before, after: after)
 		model.insertOlder(id, page)
 		return anchor
+	}
+
+	private func sessionQuickChip(_ symbol: String, _ title: String, _ prefix: String) -> some View {
+		Button {
+			let current = composer.draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
+			composer.draft.text = current.isEmpty ? prefix : "\(prefix)\(current)"
+		} label: {
+			HStack(spacing: 4) {
+				Image(systemName: symbol)
+					.font(.caption.weight(.semibold))
+				Text(title)
+					.font(.caption.weight(.medium))
+			}
+			.foregroundStyle(Theme.ink)
+			.padding(.horizontal, 10)
+			.padding(.vertical, 6)
+			.background(Theme.card2, in: .capsule)
+		}
+		.buttonStyle(.plain)
 	}
 }
 

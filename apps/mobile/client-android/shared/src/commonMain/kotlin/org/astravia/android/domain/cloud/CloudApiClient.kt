@@ -12,6 +12,7 @@ import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsChannel
 import io.ktor.client.statement.bodyAsText
+import io.ktor.client.statement.readRawBytes
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.contentType
@@ -175,6 +176,30 @@ interface CloudApi {
         onDelta: (String) -> Unit,
         onReasoningDelta: (String) -> Unit,
     )
+
+    suspend fun streamCloudAgentRun(
+        serverUrl: String,
+        accessToken: String,
+        conversationId: String?,
+        model: String,
+        mode: CloudAgentMode,
+        messages: List<CloudMessage>,
+        systemPrompt: String = "",
+        reasoningEffort: CloudReasoningEffort = CloudReasoningEffort.Auto,
+        webSearchEnabled: Boolean = true,
+        mediaOptions: CloudMediaOptions = CloudMediaOptions(),
+        onEvent: (CloudAgentEvent) -> Unit,
+    )
+
+    suspend fun pollMediaTask(
+        serverUrl: String,
+        accessToken: String,
+        taskId: String,
+        protocol: String = "openai",
+        conversationId: String? = null,
+    ): CloudMediaTaskPollResult
+
+    suspend fun downloadBytes(url: String): ByteArray
 }
 
 class CloudApiClient : CloudApi {
@@ -491,9 +516,13 @@ class CloudApiClient : CloudApi {
             for (item in models) {
                 val obj = item as? JsonObject ?: continue
                 val category = obj.str("category").ifBlank { "text" }
-                if (category != "text" && category != "image") continue
+                if (category != "text" && category != "image" && category != "video") continue
                 val modelId = obj.str("modelId").ifBlank { obj.str("id") }
                 if (modelId.isBlank() || !seen.add(modelId)) continue
+                val mediaModes =
+                    (obj["mediaModes"] as? JsonArray).orEmpty().mapNotNull {
+                        (it as? JsonPrimitive)?.contentOrNull?.takeIf(String::isNotBlank)
+                    }
                 result +=
                     CloudModelOption(
                         id = obj.str("id").ifBlank { modelId },
@@ -503,6 +532,7 @@ class CloudApiClient : CloudApi {
                         category = category,
                         reasoning = obj.bool("reasoning", false),
                         contextWindow = obj.int("contextWindow"),
+                        mediaModes = mediaModes,
                     )
             }
         }
@@ -511,7 +541,7 @@ class CloudApiClient : CloudApi {
 
     override suspend fun fetchMarketSkills(serverUrl: String, accessToken: String): List<CloudMarketSkill> {
         val response =
-            client.get("${normalize(serverUrl)}/api/v1/abilities/market?type=skill") {
+            client.get("${normalize(serverUrl)}/api/v1/abilities/market") {
                 header(HttpHeaders.Authorization, "Bearer $accessToken")
             }
         val raw = runCatching { response.bodyAsText() }.getOrDefault("")
@@ -528,6 +558,7 @@ class CloudApiClient : CloudApi {
             val slug = obj.str("slug")
             val name = obj.str("name").ifBlank { slug }
             if (slug.isBlank() && name.isBlank()) return@mapNotNull null
+            val type = obj.str("type").ifBlank { "skill" }
             val description = obj.str("description")
             val detail = obj["detail"] as? JsonObject
             val config = obj["config"] as? JsonObject
@@ -535,7 +566,22 @@ class CloudApiClient : CloudApi {
                 detail?.str("prompt").orEmpty()
                     .ifBlank { config?.str("system_prompt").orEmpty() }
                     .ifBlank { description }
-            CloudMarketSkill(slug = slug.ifBlank { name }, name = name, description = description, prompt = prompt)
+            val tags =
+                (obj["tags"] as? JsonArray).orEmpty().mapNotNull {
+                    (it as? JsonPrimitive)?.contentOrNull?.takeIf(String::isNotBlank)
+                }
+            CloudMarketSkill(
+                slug = slug.ifBlank { name },
+                name = name,
+                type = type,
+                description = description,
+                prompt = prompt,
+                category = obj.str("category"),
+                author = obj.str("author"),
+                version = obj.str("version"),
+                tags = tags,
+                downloadCount = obj.int("download_count"),
+            )
         }
     }
 
@@ -701,6 +747,37 @@ class CloudApiClient : CloudApi {
                                                             put("mime_type", att.mimeType)
                                                             if (att.dataUrl.isNotBlank()) put("data_url", att.dataUrl)
                                                             if (att.textContent.isNotBlank()) put("text_content", att.textContent)
+                                                            if (att.assetId.isNotBlank()) put("asset_id", att.assetId)
+                                                            if (att.assetUrl.isNotBlank()) put("asset_url", att.assetUrl)
+                                                            if (att.title.isNotBlank()) put("title", att.title)
+                                                            if (att.taskId.isNotBlank()) put("task_id", att.taskId)
+                                                            if (att.protocol.isNotBlank()) put("protocol", att.protocol)
+                                                            if (att.status.isNotBlank()) put("status", att.status)
+                                                            if (att.durationSeconds > 0) put("duration_seconds", att.durationSeconds)
+                                                            if (att.pageCount > 0) put("page_count", att.pageCount)
+                                                            if (att.previewAssetId.isNotBlank()) put("preview_asset_id", att.previewAssetId)
+                                                            if (att.previewUrl.isNotBlank()) put("preview_url", att.previewUrl)
+                                                            if (att.sizeBytes > 0L) put("size_bytes", att.sizeBytes)
+                                                        },
+                                                    )
+                                                }
+                                            },
+                                        )
+                                    }
+                                    if (msg.toolCalls.isNotEmpty()) {
+                                        put(
+                                            "tool_calls",
+                                            buildJsonArray {
+                                                for (tc in msg.toolCalls) {
+                                                    add(
+                                                        buildJsonObject {
+                                                            put("id", tc.id)
+                                                            put("name", tc.name)
+                                                            put("status", tc.status)
+                                                            if (tc.summary.isNotBlank()) put("summary", tc.summary)
+                                                            if (tc.progress > 0.0) put("progress", tc.progress)
+                                                            if (tc.taskId.isNotBlank()) put("task_id", tc.taskId)
+                                                            if (tc.error.isNotBlank()) put("error", tc.error)
                                                         },
                                                     )
                                                 }
@@ -911,6 +988,164 @@ class CloudApiClient : CloudApi {
         }
     }
 
+    override suspend fun streamCloudAgentRun(
+        serverUrl: String,
+        accessToken: String,
+        conversationId: String?,
+        model: String,
+        mode: CloudAgentMode,
+        messages: List<CloudMessage>,
+        systemPrompt: String,
+        reasoningEffort: CloudReasoningEffort,
+        webSearchEnabled: Boolean,
+        mediaOptions: CloudMediaOptions,
+        onEvent: (CloudAgentEvent) -> Unit,
+    ) {
+        val body =
+            buildJsonObject {
+                put("model", model)
+                put("mode", mode.wire)
+                put("web_search", webSearchEnabled)
+                if (!conversationId.isNullOrBlank()) put("conversation_id", conversationId)
+                if (systemPrompt.isNotBlank()) put("system_prompt", systemPrompt.trim())
+                if (reasoningEffort != CloudReasoningEffort.Auto) put("reasoning_effort", reasoningEffort.wire)
+                put(
+                    "media_options",
+                    buildJsonObject {
+                        if (mediaOptions.imageModel.isNotBlank()) put("image_model", mediaOptions.imageModel)
+                        if (mediaOptions.videoModel.isNotBlank()) put("video_model", mediaOptions.videoModel)
+                        if (mediaOptions.aspectRatio.isNotBlank()) put("aspect_ratio", mediaOptions.aspectRatio)
+                        if (mediaOptions.durationSeconds > 0) put("duration_seconds", mediaOptions.durationSeconds)
+                    },
+                )
+                put(
+                    "messages",
+                    buildJsonArray {
+                        for (msg in messages) {
+                            add(
+                                buildJsonObject {
+                                    put("role", msg.role)
+                                    put("content", msg.content)
+                                    if (msg.attachments.isNotEmpty()) {
+                                        put(
+                                            "attachments",
+                                            buildJsonArray {
+                                                for (att in msg.attachments) {
+                                                    add(
+                                                        buildJsonObject {
+                                                            put("kind", att.kind)
+                                                            put("name", att.name)
+                                                            put("mime_type", att.mimeType)
+                                                            if (att.dataUrl.isNotBlank()) put("data_url", att.dataUrl)
+                                                            if (att.textContent.isNotBlank()) put("text_content", att.textContent)
+                                                            if (att.assetId.isNotBlank()) put("asset_id", att.assetId)
+                                                        },
+                                                    )
+                                                }
+                                            },
+                                        )
+                                    }
+                                },
+                            )
+                        }
+                    },
+                )
+            }
+        client.preparePost("${normalize(serverUrl)}/api/v1/cloud-agent/runs") {
+            header(HttpHeaders.Authorization, "Bearer $accessToken")
+            header(HttpHeaders.Accept, "text/event-stream")
+            contentType(ContentType.Application.Json)
+            setBody(body.toString())
+        }.execute { response ->
+            if (response.status.value !in 200..299) {
+                val rawErr = runCatching { response.bodyAsText() }.getOrDefault("")
+                val msg = extractErrorMessage(rawErr).ifBlank { "HTTP ${response.status.value}" }
+                throw CloudApiException(response.status.value, response.status.value, msg)
+            }
+            val channel = response.bodyAsChannel()
+            var currentEvent = ""
+            while (true) {
+                val rawLine = channel.readUTF8Line() ?: break
+                val line = rawLine.trim()
+                if (line.isEmpty()) {
+                    currentEvent = ""
+                    continue
+                }
+                if (line.startsWith("event:")) {
+                    currentEvent = line.removePrefix("event:").trim()
+                    continue
+                }
+                if (line.startsWith("data:")) {
+                    val ev = CloudSseParser.parseCloudAgentSseEvent(currentEvent, line) ?: continue
+                    onEvent(ev)
+                    if (ev is CloudAgentEvent.Done) break
+                }
+            }
+        }
+    }
+
+    override suspend fun pollMediaTask(
+        serverUrl: String,
+        accessToken: String,
+        taskId: String,
+        protocol: String,
+        conversationId: String?,
+    ): CloudMediaTaskPollResult {
+        val qs =
+            buildString {
+                append("?protocol=").append(protocol.ifBlank { "openai" }.encodeURLQueryComponent())
+                if (!conversationId.isNullOrBlank()) {
+                    append("&conversation_id=").append(conversationId.encodeURLQueryComponent())
+                }
+            }
+        val response =
+            client.get("${normalize(serverUrl)}/api/v1/cloud-agent/media-tasks/${taskId.encodeURLQueryComponent()}$qs") {
+                header(HttpHeaders.Authorization, "Bearer $accessToken")
+            }
+        val data = readEnvelopeData(response)
+        val attObj = data["attachment"] as? JsonObject
+        val att =
+            attObj?.let { obj ->
+                val name = obj.str("name")
+                if (name.isBlank()) {
+                    null
+                } else {
+                    CloudAttachment(
+                        kind = obj.str("kind").ifBlank { "video" },
+                        name = name,
+                        mimeType = obj.str("mime_type").ifBlank { "video/mp4" },
+                        dataUrl = obj.str("data_url"),
+                        textContent = obj.str("text_content"),
+                        assetId = obj.str("asset_id"),
+                        assetUrl = obj.str("asset_url"),
+                        title = obj.str("title"),
+                        taskId = obj.str("task_id").ifBlank { taskId },
+                        protocol = obj.str("protocol").ifBlank { protocol },
+                        status = obj.str("status").ifBlank { "succeeded" },
+                        durationSeconds = obj.int("duration_seconds"),
+                        pageCount = obj.int("page_count"),
+                        previewAssetId = obj.str("preview_asset_id"),
+                        previewUrl = obj.str("preview_url"),
+                        sizeBytes = obj.long("size_bytes"),
+                    )
+                }
+            }
+        return CloudMediaTaskPollResult(
+            status = data.str("status").ifBlank { "running" },
+            progress = data.double("progress"),
+            attachment = att,
+            error = data.str("error"),
+        )
+    }
+
+    override suspend fun downloadBytes(url: String): ByteArray {
+        val response = client.get(url)
+        if (response.status.value !in 200..299) {
+            throw CloudApiException(response.status.value, response.status.value, "Failed to download asset (${response.status.value})")
+        }
+        return response.readRawBytes()
+    }
+
     private suspend fun readEnvelopeData(response: HttpResponse): JsonObject {
         val raw = response.bodyAsText()
         val root = runCatching { json.parseToJsonElement(raw) as? JsonObject }.getOrNull()
@@ -964,6 +1199,32 @@ class CloudApiClient : CloudApi {
                     mimeType = obj.str("mime_type").ifBlank { "application/octet-stream" },
                     dataUrl = obj.str("data_url"),
                     textContent = obj.str("text_content"),
+                    assetId = obj.str("asset_id"),
+                    assetUrl = obj.str("asset_url"),
+                    title = obj.str("title"),
+                    taskId = obj.str("task_id"),
+                    protocol = obj.str("protocol"),
+                    status = obj.str("status"),
+                    durationSeconds = obj.int("duration_seconds"),
+                    pageCount = obj.int("page_count"),
+                    previewAssetId = obj.str("preview_asset_id"),
+                    previewUrl = obj.str("preview_url"),
+                    sizeBytes = obj.long("size_bytes"),
+                )
+            }
+        val toolCalls =
+            (this["tool_calls"] as? JsonArray).orEmpty().mapNotNull { el ->
+                val obj = el as? JsonObject ?: return@mapNotNull null
+                val name = obj.str("name")
+                if (name.isBlank()) return@mapNotNull null
+                CloudToolCallRecord(
+                    id = obj.str("id").ifBlank { name },
+                    name = name,
+                    status = obj.str("status").ifBlank { "succeeded" },
+                    summary = obj.str("summary"),
+                    progress = obj.double("progress"),
+                    taskId = obj.str("task_id"),
+                    error = obj.str("error"),
                 )
             }
         return CloudMessage(
@@ -974,6 +1235,7 @@ class CloudApiClient : CloudApi {
             reasoning = str("reasoning"),
             model = str("model"),
             attachments = attachments,
+            toolCalls = toolCalls,
             createdAt = long("created_at"),
         )
     }

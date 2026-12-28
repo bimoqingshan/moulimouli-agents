@@ -24,13 +24,15 @@ import org.astravia.android.app.ThemeMode
  * emphasises white, light emphasises black, and every surface has a light and a dark value.
  */
 private object Palette {
-    val PageLight = Color(0xFFF4F5F7)
+    val PageLight = Color(0xFFF6F7F9)
     val PageDark = Color(0xFF0A0B0D)
+    val CanvasLight = Color(0xFFFFFFFF)
+    val CanvasDark = Color(0xFF0F1115)
     val CardLight = Color(0xFFFFFFFF)
     val CardDark = Color(0xFF15171A)
-    val Card2Light = Color(0xFFF0F1F3)
+    val Card2Light = Color(0xFFF4F5F7)
     val Card2Dark = Color(0xFF1C1F23)
-    val LineLight = Color(0xFFE3E5E8)
+    val LineLight = Color(0xFFEAECEF)
     val LineDark = Color(0xFF24272C)
     val InkLight = Color(0xFF0B0C0E)
     val InkDark = Color(0xFFF4F5F6)
@@ -40,36 +42,48 @@ private object Palette {
     val RedDark = Color(0xFFF0524F)
     val GreenLight = Color(0xFF16A34A)
     val GreenDark = Color(0xFF22C55E)
+    val AccentBlueLight = Color(0xFF2563EB)
+    val AccentBlueDark = Color(0xFF60A5FA)
 }
 
 @Immutable
 data class AstraviaExtraColors(
     val pageBackground: Color,
+    val canvasBackground: Color,
     val secondaryText: Color,
     val border: Color,
     val chipBackground: Color,
     val success: Color,
+    val accentBlue: Color,
+    val isDark: Boolean,
 )
 
 private val LightExtra =
     AstraviaExtraColors(
         pageBackground = Palette.PageLight,
+        canvasBackground = Palette.CanvasLight,
         secondaryText = Palette.DimLight,
         border = Palette.LineLight,
         chipBackground = Palette.Card2Light,
         success = Palette.GreenLight,
+        accentBlue = Palette.AccentBlueLight,
+        isDark = false,
     )
 
 private val DarkExtra =
     AstraviaExtraColors(
         pageBackground = Palette.PageDark,
+        canvasBackground = Palette.CanvasDark,
         secondaryText = Palette.DimDark,
         border = Palette.LineDark,
         chipBackground = Palette.Card2Dark,
         success = Palette.GreenDark,
+        accentBlue = Palette.AccentBlueDark,
+        isDark = true,
     )
 
 val LocalAstraviaExtra = staticCompositionLocalOf { LightExtra }
+val LocalChatFontScale = staticCompositionLocalOf { 1.0f }
 
 private val LightScheme =
     lightColorScheme(
@@ -198,6 +212,7 @@ private val AstraviaShapes =
 @Composable
 fun AstraviaTheme(
     themeMode: ThemeMode,
+    textScale: Float = 1.0f,
     content: @Composable () -> Unit,
 ) {
     val dark =
@@ -207,7 +222,10 @@ fun AstraviaTheme(
             ThemeMode.Dark -> true
         }
     val extra = if (dark) DarkExtra else LightExtra
-    androidx.compose.runtime.CompositionLocalProvider(LocalAstraviaExtra provides extra) {
+    CompositionLocalProvider(
+        LocalAstraviaExtra provides extra,
+        LocalChatFontScale provides textScale.coerceIn(0.85f, 1.4f),
+    ) {
         val scheme = if (dark) DarkScheme else LightScheme
         SystemBarsAppearance(dark)
         MaterialTheme(colorScheme = scheme, typography = AstraviaTypography, shapes = AstraviaShapes) {

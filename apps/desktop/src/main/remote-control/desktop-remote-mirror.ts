@@ -2,9 +2,12 @@ import { randomUUID } from "node:crypto";
 import { type Api, getModelReasoningPreset, type Message, type Model } from "@astravia/ai";
 import type { CodingAgentQuestionFunctionRequest } from "@astravia/coding-agent/function-extensions";
 import type {
+	RemoteAutomationCreateRequest,
+	RemoteAutomationTask,
 	RemoteDeviceStatus,
 	RemoteDiagnosticsSnapshot,
 	RemoteEventName,
+	RemoteMemorySnapshot,
 	RemoteMessageEvent,
 	RemoteModelOption,
 	RemoteProjectSummary,
@@ -43,6 +46,7 @@ import type { RemoteFiles } from "./remote-files.js";
 import type { RemotePluginViewsHost } from "./remote-plugin-views.js";
 import {
 	describe,
+	extractToolMedia,
 	findToolCall,
 	findToolResult,
 	keyForPath,
@@ -106,6 +110,21 @@ export interface RemoteMirrorProject {
 	readonly name: string;
 }
 
+/** Scheduled task bridge offered to paired phones (`automation.*`). */
+export interface RemoteMirrorAutomations {
+	readonly list: () => Promise<readonly RemoteAutomationTask[]>;
+	readonly toggle: (id: string, enabled: boolean) => Promise<RemoteAutomationTask>;
+	readonly runNow: (id: string) => Promise<void>;
+	readonly create: (input: RemoteAutomationCreateRequest) => Promise<RemoteAutomationTask>;
+	readonly delete: (id: string) => Promise<void>;
+}
+
+/** Memory file bridge offered to paired phones (`memory.read` / `memory.write`). */
+export interface RemoteMirrorMemory {
+	readonly read: (cwd?: string) => Promise<RemoteMemorySnapshot>;
+	readonly write: (scope: "user" | "project", content: string, cwd?: string) => Promise<void>;
+}
+
 export interface DesktopRemoteMirrorOptions {
 	readonly runtime: RemoteMirrorRuntime;
 	readonly conversations: RemoteMirrorConversations;
@@ -144,6 +163,10 @@ export interface DesktopRemoteMirrorOptions {
 	readonly actions?: RemoteActionHost;
 	/** Plugin tool-call views for phones (ADR-0173); absent where the plugin runtime is not up. */
 	readonly pluginViews?: Pick<RemotePluginViewsHost, "snapshot" | "asset" | "call" | "onChanged">;
+	/** Desktop scheduled tasks (automations); absent where the scheduler is not up. */
+	readonly automations?: RemoteMirrorAutomations;
+	/** Desktop memory files (MEMORY.md); absent where memory access is not wired. */
+	readonly memory?: RemoteMirrorMemory;
 	/** Streamed text is batched at this interval so a long answer costs tens of frames, not thousands. */
 	readonly coalesceMs?: number;
 	readonly listRefreshMs?: number;
@@ -423,12 +446,105 @@ export class DesktopRemoteMirror {
 				}
 				return findToolCall(this.readHistory(handle), toolCallId);
 			}
+			case "automation.list":
+				return { tasks: await this.requireAutomations().list() };
+			case "automation.toggle": {
+				const payload = asRecord(request.payload);
+				const id = typeof payload.id === "string" ? payload.id.trim() : "";
+				if (!id) throw new RemoteOperationError("invalid_frame", "automation id is required");
+				if (typeof payload.enabled !== "boolean") {
+					throw new RemoteOperationError("invalid_frame", "enabled must be a boolean");
+				}
+				return { task: await this.requireAutomations().toggle(id, payload.enabled) };
+			}
+			case "automation.run": {
+				const payload = asRecord(request.payload);
+				const id = typeof payload.id === "string" ? payload.id.trim() : "";
+				if (!id) throw new RemoteOperationError("invalid_frame", "automation id is required");
+				await this.requireAutomations().runNow(id);
+				return { accepted: true };
+			}
+			case "automation.create": {
+				const payload = asRecord(request.payload);
+				const name = typeof payload.name === "string" ? payload.name.trim() : "";
+				const prompt = typeof payload.prompt === "string" ? payload.prompt.trim() : "";
+				const scheduleKind = payload.scheduleKind;
+				if (!name || !prompt) {
+					throw new RemoteOperationError("invalid_frame", "name and prompt are required");
+				}
+				if (
+					scheduleKind !== "daily" &&
+					scheduleKind !== "weekly" &&
+					scheduleKind !== "interval" &&
+					scheduleKind !== "once"
+				) {
+					throw new RemoteOperationError("invalid_frame", "unsupported scheduleKind");
+				}
+				const input: RemoteAutomationCreateRequest = {
+					name: name.slice(0, MAX_TITLE_LENGTH),
+					prompt,
+					scheduleKind,
+					...(typeof payload.hour === "number" ? { hour: payload.hour } : {}),
+					...(typeof payload.minute === "number" ? { minute: payload.minute } : {}),
+					...(Array.isArray(payload.weekdays)
+						? { weekdays: payload.weekdays.filter((d): d is number => typeof d === "number") }
+						: {}),
+					...(typeof payload.everyMinutes === "number" ? { everyMinutes: payload.everyMinutes } : {}),
+					...(typeof payload.at === "number" ? { at: payload.at } : {}),
+					...(typeof payload.projectCwd === "string" && payload.projectCwd.trim()
+						? { projectCwd: payload.projectCwd.trim() }
+						: {}),
+					...(typeof payload.enabled === "boolean" ? { enabled: payload.enabled } : {}),
+				};
+				return { task: await this.requireAutomations().create(input) };
+			}
+			case "automation.delete": {
+				const payload = asRecord(request.payload);
+				const id = typeof payload.id === "string" ? payload.id.trim() : "";
+				if (!id) throw new RemoteOperationError("invalid_frame", "automation id is required");
+				await this.requireAutomations().delete(id);
+				return { deleted: true };
+			}
+			case "memory.read": {
+				const cwd = await this.skillScope(request.payload);
+				return await this.requireMemory().read(cwd);
+			}
+			case "memory.write": {
+				const payload = asRecord(request.payload);
+				const scope = payload.scope;
+				if (scope !== "user" && scope !== "project") {
+					throw new RemoteOperationError("invalid_frame", "scope must be user or project");
+				}
+				if (typeof payload.content !== "string") {
+					throw new RemoteOperationError("invalid_frame", "content must be a string");
+				}
+				const cwd = scope === "project" ? await this.skillScope(payload) : undefined;
+				if (scope === "project" && !cwd) {
+					throw new RemoteOperationError("invalid_frame", "valid project cwd is required");
+				}
+				await this.requireMemory().write(scope, payload.content, cwd);
+				return { saved: true };
+			}
 		}
 	}
 
 	private requirePluginViews(): NonNullable<DesktopRemoteMirrorOptions["pluginViews"]> {
 		if (!this.options.pluginViews) throw new RemoteOperationError("not_found", "Plugin views are not available");
 		return this.options.pluginViews;
+	}
+
+	private requireAutomations(): RemoteMirrorAutomations {
+		if (!this.options.automations) {
+			throw new RemoteOperationError("not_found", "Automations are not available on this desktop");
+		}
+		return this.options.automations;
+	}
+
+	private requireMemory(): RemoteMirrorMemory {
+		if (!this.options.memory) {
+			throw new RemoteOperationError("not_found", "Memory is not available on this desktop");
+		}
+		return this.options.memory;
 	}
 
 	private async emitPluginViews(): Promise<void> {
@@ -957,17 +1073,20 @@ export class DesktopRemoteMirror {
 					label: event.label,
 				});
 				return;
-			case "tool.end":
+			case "tool.end": {
 				tracked.pendingToolUpdates.delete(toolUpdateKey(event.toolCallId, "updated"));
 				this.flush(tracked);
+				const media = extractToolMedia(event.result);
 				void this.emitTool(key, {
 					toolCallId: event.toolCallId,
 					toolName: event.toolName,
 					phase: event.isError ? "failed" : "completed",
 					result: preview(event.result),
 					durationMs: event.durationMs,
+					...(media.length > 0 ? { media } : {}),
 				});
 				return;
+			}
 			case "retry.start":
 				void this.emitState(key, {
 					status: "running",

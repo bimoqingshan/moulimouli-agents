@@ -118,6 +118,12 @@ public final class AppModel {
 	/// The tools whose calls a plugin draws in a web view, and the host page's version.
 	/// Empty until the desktop that declares `pluginViews` has answered.
 	public private(set) var pluginViews: RemotePluginViews = .empty
+	/// Scheduled tasks loaded from the paired desktop when `automations` is declared.
+	public private(set) var automations: [RemoteAutomationTask] = []
+	public private(set) var loadingAutomations = false
+	/// Desktop MEMORY.md snapshot loaded on demand.
+	public private(set) var memory: RemoteMemorySnapshot?
+	public private(set) var loadingMemory = false
 	/// Disables plugin.views for desktops that reject the method (e.g. unpatched 0.6.58).
 	private var pluginViewsDisabledForKey: String?
 	/// What the plugin view web views are served from; replaced with each desktop.
@@ -1212,6 +1218,101 @@ public final class AppModel {
 
 	public func clearError() {
 		lastError = nil
+	}
+
+	public func refreshAutomations() async {
+		guard link.desktop?.automations == true, let manager = try? requireManager(), online else {
+			loadingAutomations = false
+			return
+		}
+		loadingAutomations = true
+		defer { loadingAutomations = false }
+		do {
+			let result = try await manager.request(.automationList)
+			automations = RemoteAPI.readAutomationTasks(result)
+		} catch {
+			report(error)
+		}
+	}
+
+	public func toggleAutomation(_ id: String, enabled: Bool) async -> Bool {
+		do {
+			let result = try await requireManager().request(.automationToggle, payload: .object(["id": .string(id), "enabled": .bool(enabled)]))
+			if let updated = RemoteAPI.readAutomationTask(result?["task"]) {
+				automations = automations.map { $0.id == id ? updated : $0 }
+			}
+			return true
+		} catch {
+			report(error)
+			return false
+		}
+	}
+
+	public func runAutomation(_ id: String) async -> Bool {
+		do {
+			_ = try await requireManager().request(.automationRun, payload: .object(["id": .string(id)]))
+			await refreshAutomations()
+			return true
+		} catch {
+			report(error)
+			return false
+		}
+	}
+
+	public func createAutomation(_ req: RemoteAutomationCreateRequest) async -> Bool {
+		do {
+			let result = try await requireManager().request(.automationCreate, payload: req.json)
+			if let created = RemoteAPI.readAutomationTask(result?["task"]) {
+				automations = [created] + automations.filter { $0.id != created.id }
+			}
+			return true
+		} catch {
+			report(error)
+			return false
+		}
+	}
+
+	public func deleteAutomation(_ id: String) async -> Bool {
+		do {
+			_ = try await requireManager().request(.automationDelete, payload: .object(["id": .string(id)]))
+			automations.removeAll { $0.id == id }
+			return true
+		} catch {
+			report(error)
+			return false
+		}
+	}
+
+	public func loadMemory(cwd: String? = nil) async {
+		guard link.desktop?.memory == true, let manager = try? requireManager(), online else {
+			loadingMemory = false
+			return
+		}
+		loadingMemory = true
+		defer { loadingMemory = false }
+		do {
+			let payload: JSONValue? = cwd.flatMap { $0.isEmpty ? nil : .object(["cwd": .string($0)]) }
+			let result = try await manager.request(.memoryRead, payload: payload)
+			memory = RemoteAPI.readMemorySnapshot(result)
+		} catch {
+			report(error)
+		}
+	}
+
+	public func saveMemory(scope: String, content: String, cwd: String? = nil) async -> Bool {
+		do {
+			var dict: [String: JSONValue] = [
+				"scope": .string(scope),
+				"content": .string(content),
+			]
+			if let cwd, !cwd.isEmpty { dict["cwd"] = .string(cwd) }
+			_ = try await requireManager().request(.memoryWrite, payload: .object(dict))
+			await loadMemory(cwd: cwd)
+			return true
+		} catch {
+			report(error)
+			return false
+		}
 	}
 
 	private func currentTitle(_ sessionId: String, fallback: String) -> String {

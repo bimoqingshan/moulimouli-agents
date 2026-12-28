@@ -33,18 +33,28 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Slideshow
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.UnfoldMore
+import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.outlined.DesktopWindows
 import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.Tune
@@ -84,12 +94,15 @@ import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
+import org.astravia.android.domain.cloud.CloudAgentMode
 import org.astravia.android.domain.cloud.CloudAttachment
 import org.astravia.android.domain.cloud.CloudMarketSkill
+import org.astravia.android.domain.cloud.CloudMediaOptions
 import org.astravia.android.domain.cloud.CloudMessage
 import org.astravia.android.domain.cloud.CloudModelOption
 import org.astravia.android.domain.cloud.CloudReasoningEffort
 import org.astravia.android.domain.cloud.CloudState
+import org.astravia.android.domain.cloud.CloudToolCallRecord
 import org.astravia.android.domain.remote.AttachmentKind
 import org.astravia.android.domain.work.PromptAttachment
 import org.astravia.android.resources.Res
@@ -108,7 +121,47 @@ import org.astravia.android.resources.cloud_agent_preset_translate_prompt
 import org.astravia.android.resources.cloud_agent_preset_writing
 import org.astravia.android.resources.cloud_agent_preset_writing_prompt
 import org.astravia.android.resources.cloud_agent_reasoning_header
+import org.astravia.android.resources.cloud_chat_artifact_chart
+import org.astravia.android.resources.cloud_chat_artifact_export
+import org.astravia.android.resources.cloud_chat_artifact_html
+import org.astravia.android.resources.cloud_chat_artifact_preview
+import org.astravia.android.resources.cloud_chat_artifact_slides
+import org.astravia.android.resources.cloud_chat_artifact_svg
+import org.astravia.android.resources.cloud_chat_doc_docx
+import org.astravia.android.resources.cloud_chat_doc_download_share
+import org.astravia.android.resources.cloud_chat_doc_open_with
+import org.astravia.android.resources.cloud_chat_doc_pages
+import org.astravia.android.resources.cloud_chat_doc_pdf
+import org.astravia.android.resources.cloud_chat_doc_pptx
+import org.astravia.android.resources.cloud_chat_doc_preview
+import org.astravia.android.resources.cloud_chat_doc_xlsx
+import org.astravia.android.resources.cloud_chat_tool_create_docx
+import org.astravia.android.resources.cloud_chat_tool_create_pdf
+import org.astravia.android.resources.cloud_chat_tool_create_pptx
+import org.astravia.android.resources.cloud_chat_tool_create_xlsx
 import org.astravia.android.resources.cloud_chat_attach
+import org.astravia.android.resources.cloud_chat_media_aspect_ratio
+import org.astravia.android.resources.cloud_chat_media_duration
+import org.astravia.android.resources.cloud_chat_media_ref_hint
+import org.astravia.android.resources.cloud_chat_mode_quick_image
+import org.astravia.android.resources.cloud_chat_mode_quick_slides
+import org.astravia.android.resources.cloud_chat_mode_quick_video
+import org.astravia.android.resources.cloud_chat_mode_web_search
+import org.astravia.android.resources.cloud_chat_model_group_image
+import org.astravia.android.resources.cloud_chat_model_group_text
+import org.astravia.android.resources.cloud_chat_model_group_video
+import org.astravia.android.resources.cloud_chat_tool_failed
+import org.astravia.android.resources.cloud_chat_tool_image_edit
+import org.astravia.android.resources.cloud_chat_tool_image_gen
+import org.astravia.android.resources.cloud_chat_tool_render_artifact
+import org.astravia.android.resources.cloud_chat_tool_video_gen
+import org.astravia.android.resources.cloud_chat_tool_web_fetch
+import org.astravia.android.resources.cloud_chat_tool_web_search
+import org.astravia.android.resources.cloud_chat_video_failed
+import org.astravia.android.resources.cloud_chat_video_generating
+import org.astravia.android.resources.cloud_chat_video_play
+import org.astravia.android.resources.cloud_chat_video_ready
+import org.astravia.android.resources.cloud_chat_video_tag
 import org.astravia.android.resources.cloud_chat_edit_resend
 import org.astravia.android.resources.cloud_chat_edit_title
 import org.astravia.android.resources.cloud_chat_export_markdown
@@ -155,9 +208,16 @@ import org.astravia.android.ui.shell.DrawerButton
 import org.astravia.android.ui.theme.astraviaExtra
 import org.astravia.android.ui.work.AttachmentPick
 import org.astravia.android.ui.work.AttachmentSheet
-import org.astravia.android.ui.work.BotAvatar
+import org.astravia.android.resources.chat_read_aloud
+import org.astravia.android.resources.chat_read_stop
+import org.astravia.android.ui.design.MouliBrandAvatar
+import org.astravia.android.ui.theme.LocalChatFontScale
+import org.astravia.android.ui.work.rememberReadAloud
+import org.astravia.android.ui.work.HtmlPreview
+import org.astravia.android.ui.work.MediaPreview
 import org.astravia.android.ui.work.rememberAttachmentLaunchers
 import org.astravia.android.ui.work.rememberDictation
+import org.astravia.android.ui.work.rememberFileExport
 import org.astravia.android.ui.work.workColors
 
 private const val MAX_CLOUD_ATTACHMENTS = 4
@@ -178,14 +238,22 @@ fun CloudChatScreen(
     onUpdateConversationSystemPrompt: (String, String) -> Unit = { _, _ -> },
     onExportMarkdown: () -> String = { "" },
     onDraftTextChange: (String) -> Unit = {},
+    onAgentModeChange: (CloudAgentMode) -> Unit = {},
+    onMediaOptionsChange: (CloudMediaOptions) -> Unit = {},
+    onWebSearchChange: (Boolean) -> Unit = {},
+    onLoadAssetBytes: suspend (String) -> ByteArray = { ByteArray(0) },
     onOpenAccount: () -> Unit = {},
     pendingShare: Pair<String, List<CloudAttachment>>? = null,
     onConsumePendingShare: () -> Unit = {},
     onSwitchToComputer: () -> Unit,
     onClearError: () -> Unit,
+    voiceRate: Float = 1.0f,
+    voiceAutoRead: Boolean = false,
 ) {
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
+    val fileExport = rememberFileExport()
+    val readAloud = rememberReadAloud()
     var input by remember { mutableStateOf(state.draftText) }
     var attachments by remember { mutableStateOf<List<CloudAttachment>>(emptyList()) }
     var modelSheetOpen by remember { mutableStateOf(false) }
@@ -193,6 +261,8 @@ fun CloudChatScreen(
     var settingsSheetOpen by remember { mutableStateOf(false) }
     var editingMessage by remember { mutableStateOf<CloudMessage?>(null) }
     var previewImage by remember { mutableStateOf<ImageBitmap?>(null) }
+    var previewVideo by remember { mutableStateOf<CloudAttachment?>(null) }
+    var previewArtifact by remember { mutableStateOf<CloudAttachment?>(null) }
     var transientNotice by remember { mutableStateOf<String?>(null) }
     val listState = rememberLazyListState()
     val dictation = rememberDictation()
@@ -334,10 +404,21 @@ fun CloudChatScreen(
                             CloudMessageItem(
                                 message = msg,
                                 autoExpandThinking = state.autoExpandThinking,
-                                isImageModel = state.activeModel?.category == "image",
+                                isImageModel = state.activeModel?.category == "image" || state.agentMode == CloudAgentMode.Image,
+                                onLoadAssetBytes = onLoadAssetBytes,
                                 onPreviewImage = { previewImage = it },
+                                onPreviewVideo = { previewVideo = it },
+                                onPreviewArtifact = { previewArtifact = it },
                                 onEdit = { editingMessage = msg },
                                 onRegenerate = { onRegenerate(msg.id) },
+                                isReadingAloud = readAloud.speakingId == msg.id,
+                                onToggleReadAloud = {
+                                    if (readAloud.speakingId == msg.id) {
+                                        readAloud.stop()
+                                    } else {
+                                        readAloud.speak(msg.id, msg.content, voiceRate)
+                                    }
+                                },
                             )
                         }
                     }
@@ -489,6 +570,15 @@ fun CloudChatScreen(
                 }
             }
         }
+
+        // Quick creation mode strip
+        CloudQuickActionStrip(
+            state = state,
+            hasImageAttachment = attachments.any { it.kind == "image" },
+            onAgentModeChange = onAgentModeChange,
+            onMediaOptionsChange = onMediaOptionsChange,
+            onWebSearchChange = onWebSearchChange,
+        )
 
         // Composer
         Surface(
@@ -676,6 +766,130 @@ fun CloudChatScreen(
         }
     }
 
+    previewVideo?.let { video ->
+        var videoBytes by remember(video.assetUrl, video.taskId) { mutableStateOf<ByteArray?>(null) }
+        var loadFailed by remember(video.assetUrl, video.taskId) { mutableStateOf(false) }
+        LaunchedEffect(video.assetUrl) {
+            if (video.assetUrl.isNotBlank()) {
+                val res = runCatching { onLoadAssetBytes(video.assetUrl) }
+                videoBytes = res.getOrNull()
+                loadFailed = res.isFailure || videoBytes == null
+            } else {
+                loadFailed = true
+            }
+        }
+        Dialog(
+            onDismissRequest = { previewVideo = null },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding()) {
+                Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        video.title.ifBlank { video.name },
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+                    )
+                    videoBytes?.let { data ->
+                        IconButton(onClick = { scope.launch { fileExport.share(video.name, video.mimeType.ifBlank { "video/mp4" }, data) } }) {
+                            Icon(Icons.Filled.Share, contentDescription = null, tint = Color.White)
+                        }
+                    }
+                    IconButton(onClick = { previewVideo = null }) {
+                        Icon(Icons.Filled.Close, contentDescription = stringResource(Res.string.close), tint = Color.White)
+                    }
+                }
+                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    val bytes = videoBytes
+                    when {
+                        loadFailed -> Text(stringResource(Res.string.cloud_chat_video_failed), color = Color.White)
+                        bytes == null -> CircularProgressIndicator(color = Color.White)
+                        else -> MediaPreview(name = video.name, data = bytes, audio = false, modifier = Modifier.fillMaxSize(), onUnplayable = { loadFailed = true })
+                    }
+                }
+            }
+        }
+    }
+
+    previewArtifact?.let { artifact ->
+        val isOfficeOrPdf = artifact.kind in setOf("pptx", "docx", "xlsx", "pdf")
+        var html by remember(artifact.previewUrl, artifact.assetUrl, artifact.textContent) { mutableStateOf(artifact.textContent) }
+        var downloading by remember(artifact.assetUrl) { mutableStateOf(false) }
+        LaunchedEffect(artifact.previewUrl, artifact.assetUrl, artifact.textContent) {
+            val targetUrl = artifact.previewUrl.ifBlank { if (!isOfficeOrPdf) artifact.assetUrl else "" }
+            if (html.isBlank() && targetUrl.isNotBlank()) {
+                html = runCatching { onLoadAssetBytes(targetUrl).decodeToString() }.getOrDefault("")
+            }
+        }
+        Dialog(
+            onDismissRequest = { previewArtifact = null },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            Column(Modifier.fillMaxSize().background(MaterialTheme.astraviaExtra.pageBackground).statusBarsPadding().navigationBarsPadding()) {
+                Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        artifact.title.ifBlank { artifact.name },
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+                    )
+                    if (isOfficeOrPdf && artifact.assetUrl.isNotBlank()) {
+                        IconButton(
+                            enabled = !downloading,
+                            onClick = {
+                                scope.launch {
+                                    downloading = true
+                                    runCatching {
+                                        val data = onLoadAssetBytes(artifact.assetUrl)
+                                        fileExport.open(artifact.name, artifact.mimeType, data)
+                                    }
+                                    downloading = false
+                                }
+                            },
+                        ) {
+                            Icon(Icons.Filled.OpenInNew, contentDescription = stringResource(Res.string.cloud_chat_doc_open_with))
+                        }
+                        IconButton(
+                            enabled = !downloading,
+                            onClick = {
+                                scope.launch {
+                                    downloading = true
+                                    runCatching {
+                                        val data = onLoadAssetBytes(artifact.assetUrl)
+                                        fileExport.share(artifact.name, artifact.mimeType, data)
+                                    }
+                                    downloading = false
+                                }
+                            },
+                        ) {
+                            if (downloading) {
+                                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                            } else {
+                                Icon(Icons.Filled.Share, contentDescription = stringResource(Res.string.cloud_chat_doc_download_share))
+                            }
+                        }
+                    } else if (html.isNotBlank()) {
+                        IconButton(onClick = { scope.launch { fileExport.share(artifact.name.ifBlank { "artifact.html" }, "text/html", html.encodeToByteArray()) } }) {
+                            Icon(Icons.Filled.Share, contentDescription = stringResource(Res.string.cloud_chat_artifact_export))
+                        }
+                    }
+                    IconButton(onClick = { previewArtifact = null }) {
+                        Icon(Icons.Filled.Close, contentDescription = stringResource(Res.string.close))
+                    }
+                }
+                if (html.isBlank()) {
+                    Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator()
+                    }
+                } else {
+                    HtmlPreview(html = html, modifier = Modifier.weight(1f).fillMaxWidth(), zoomable = true, scripts = true)
+                }
+            }
+        }
+    }
+
     editingMessage?.let { target ->
         var draft by remember(target.id) { mutableStateOf(target.content) }
         AlertDialog(
@@ -764,7 +978,7 @@ private fun CloudWelcomeEmpty(onPickPrompt: (String) -> Unit) {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        BotAvatar(size = 52.dp, asleep = false)
+        MouliBrandAvatar(size = 112.dp, showBackdrop = true)
         Spacer(Modifier.height(16.dp))
         Text(
             stringResource(Res.string.cloud_chat_greeting),
@@ -801,12 +1015,18 @@ private fun CloudMessageItem(
     message: CloudMessage,
     autoExpandThinking: Boolean,
     isImageModel: Boolean,
+    onLoadAssetBytes: suspend (String) -> ByteArray,
     onPreviewImage: (ImageBitmap) -> Unit,
+    onPreviewVideo: (CloudAttachment) -> Unit,
+    onPreviewArtifact: (CloudAttachment) -> Unit,
     onEdit: () -> Unit,
     onRegenerate: () -> Unit,
+    isReadingAloud: Boolean = false,
+    onToggleReadAloud: () -> Unit = {},
 ) {
     val isUser = message.role == "user"
     val clipboard = LocalClipboardManager.current
+    val chatScale = LocalChatFontScale.current
     var showReasoning by remember(message.id, autoExpandThinking) { mutableStateOf(autoExpandThinking) }
 
     if (isUser) {
@@ -853,7 +1073,11 @@ private fun CloudMessageItem(
                 ) {
                     Text(
                         message.content,
-                        style = MaterialTheme.typography.bodyLarge,
+                        style =
+                            MaterialTheme.typography.bodyLarge.copy(
+                                fontSize = MaterialTheme.typography.bodyLarge.fontSize * chatScale,
+                                lineHeight = MaterialTheme.typography.bodyLarge.lineHeight * chatScale,
+                            ),
                         color = MaterialTheme.workColors.pillInk,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
                     )
@@ -920,28 +1144,219 @@ private fun CloudMessageItem(
             }
         }
 
+        if (message.toolCalls.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                message.toolCalls.forEach { tc ->
+                    Surface(shape = CircleShape, color = MaterialTheme.workColors.card2) {
+                        Row(
+                            Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            when (tc.status) {
+                                "running" -> CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.6.dp)
+                                "failed" -> Icon(Icons.Filled.ErrorOutline, contentDescription = null, tint = MaterialTheme.workColors.red, modifier = Modifier.size(14.dp))
+                                else -> Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = MaterialTheme.workColors.green, modifier = Modifier.size(14.dp))
+                            }
+                            Text(toolCallLabel(tc.name), style = MaterialTheme.typography.labelSmall)
+                            if (tc.status == "running" && tc.progress > 0.0) {
+                                Text("${(tc.progress * 100).toInt()}%", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            } else if (tc.summary.isNotBlank()) {
+                                Text(tc.summary, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            } else if (tc.status == "failed") {
+                                Text(tc.error.ifBlank { stringResource(Res.string.cloud_chat_tool_failed) }, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.workColors.red, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         if (message.attachments.isNotEmpty()) {
             message.attachments.forEach { att ->
-                val bitmap = remember(att.dataUrl) { decodeDataUrlBitmap(att.dataUrl) }
-                if (bitmap != null) {
-                    Image(
-                        bitmap = bitmap,
-                        contentDescription = stringResource(Res.string.cloud_chat_image_generated),
-                        contentScale = ContentScale.Crop,
-                        modifier =
-                            Modifier
-                                .widthIn(max = 260.dp)
-                                .heightIn(max = 260.dp)
-                                .clip(RoundedCornerShape(16.dp))
-                                .clickable { onPreviewImage(bitmap) },
-                    )
+                when (att.kind) {
+                    "image" -> {
+                        var remoteBitmap by remember(att.assetUrl) { mutableStateOf<ImageBitmap?>(null) }
+                        val inlineBitmap = remember(att.dataUrl) { decodeDataUrlBitmap(att.dataUrl) }
+                        LaunchedEffect(att.assetUrl, inlineBitmap) {
+                            if (inlineBitmap == null && att.assetUrl.isNotBlank()) {
+                                remoteBitmap = runCatching { imageBitmapFromBytes(onLoadAssetBytes(att.assetUrl)) }.getOrNull()
+                            }
+                        }
+                        val bitmap = inlineBitmap ?: remoteBitmap
+                        if (bitmap != null) {
+                            Image(
+                                bitmap = bitmap,
+                                contentDescription = stringResource(Res.string.cloud_chat_image_generated),
+                                contentScale = ContentScale.Crop,
+                                modifier =
+                                    Modifier
+                                        .widthIn(max = 260.dp)
+                                        .heightIn(max = 260.dp)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .clickable { onPreviewImage(bitmap) },
+                            )
+                        } else if (att.assetUrl.isNotBlank()) {
+                            Box(
+                                Modifier.size(width = 180.dp, height = 120.dp).clip(RoundedCornerShape(16.dp)).background(MaterialTheme.workColors.card2),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                            }
+                        }
+                    }
+                    "video" -> {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.workColors.card2,
+                            modifier = Modifier.fillMaxWidth().clickable(enabled = att.status != "running" && att.assetUrl.isNotBlank()) { onPreviewVideo(att) },
+                        ) {
+                            Row(
+                                Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Box(
+                                    Modifier.size(52.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.astraviaExtra.pageBackground),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    when (att.status) {
+                                        "running" -> CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                                        "failed" -> Icon(Icons.Filled.ErrorOutline, contentDescription = null, tint = MaterialTheme.workColors.red)
+                                        else -> Icon(Icons.Filled.PlayArrow, contentDescription = null)
+                                    }
+                                }
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(att.title.ifBlank { att.name }, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    val subtitle =
+                                        when (att.status) {
+                                            "running" -> stringResource(Res.string.cloud_chat_video_generating)
+                                            "failed" -> stringResource(Res.string.cloud_chat_video_failed)
+                                            else -> if (att.durationSeconds > 0) "${stringResource(Res.string.cloud_chat_video_ready)} · ${att.durationSeconds}s" else stringResource(Res.string.cloud_chat_video_ready)
+                                        }
+                                    Text(subtitle, style = MaterialTheme.typography.labelSmall, color = if (att.status == "failed") MaterialTheme.workColors.red else MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                if (att.status != "running" && att.assetUrl.isNotBlank()) {
+                                    Surface(shape = CircleShape, color = MaterialTheme.workColors.pill) {
+                                        Text(
+                                            stringResource(Res.string.cloud_chat_video_play),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.workColors.pillInk,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    "pptx", "docx", "xlsx", "pdf" -> {
+                        val badgeColor =
+                            when (att.kind) {
+                                "pptx" -> Color(0xFFEA580C)
+                                "docx" -> Color(0xFF2563EB)
+                                "xlsx" -> Color(0xFF16A34A)
+                                "pdf" -> Color(0xFFDC2626)
+                                else -> MaterialTheme.colorScheme.primary
+                            }
+                        val typeLabel =
+                            when (att.kind) {
+                                "pptx" -> stringResource(Res.string.cloud_chat_doc_pptx)
+                                "docx" -> stringResource(Res.string.cloud_chat_doc_docx)
+                                "xlsx" -> stringResource(Res.string.cloud_chat_doc_xlsx)
+                                "pdf" -> stringResource(Res.string.cloud_chat_doc_pdf)
+                                else -> att.kind.uppercase()
+                            }
+                        val sizeLabel =
+                            att.sizeBytes.takeIf { it > 0L }?.let { bytes ->
+                                val kb = (bytes / 1024L).coerceAtLeast(1L)
+                                if (kb >= 1024L) "${((kb / 102.4).toInt() / 10.0)} MB" else "$kb KB"
+                            }
+                        val pagesLabel = att.pageCount.takeIf { it > 0 }?.let { stringResource(Res.string.cloud_chat_doc_pages, it) }
+                        val meta = listOfNotNull(typeLabel, pagesLabel, sizeLabel).joinToString(" · ")
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.workColors.card2,
+                            modifier = Modifier.fillMaxWidth().clickable { onPreviewArtifact(att) },
+                        ) {
+                            Row(
+                                Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Box(
+                                    Modifier.size(48.dp).clip(RoundedCornerShape(12.dp)).background(badgeColor),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(att.kind.uppercase(), style = MaterialTheme.typography.labelSmall, color = Color.White, fontWeight = FontWeight.Bold)
+                                }
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(att.title.ifBlank { att.name }, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    Text(meta, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                Surface(shape = CircleShape, color = MaterialTheme.workColors.pill) {
+                                    Text(
+                                        stringResource(Res.string.cloud_chat_doc_preview),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.workColors.pillInk,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    "slides", "html", "svg", "chart" -> {
+                        val kindLabel =
+                            when (att.kind) {
+                                "slides" -> stringResource(Res.string.cloud_chat_artifact_slides)
+                                "chart" -> stringResource(Res.string.cloud_chat_artifact_chart)
+                                "svg" -> stringResource(Res.string.cloud_chat_artifact_svg)
+                                else -> stringResource(Res.string.cloud_chat_artifact_html)
+                            }
+                        val icon =
+                            when (att.kind) {
+                                "slides" -> Icons.Filled.Slideshow
+                                "chart" -> Icons.Filled.BarChart
+                                "svg" -> Icons.Filled.Image
+                                else -> Icons.Filled.Language
+                            }
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.workColors.card2,
+                            modifier = Modifier.fillMaxWidth().clickable { onPreviewArtifact(att) },
+                        ) {
+                            Row(
+                                Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Box(
+                                    Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.astraviaExtra.pageBackground),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(icon, contentDescription = null)
+                                }
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(kindLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(att.title.ifBlank { att.name }, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                }
+                                Surface(shape = CircleShape, color = MaterialTheme.workColors.pill) {
+                                    Text(
+                                        stringResource(Res.string.cloud_chat_artifact_preview),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.workColors.pillInk,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
 
         if (message.content.isNotBlank()) {
             MarkdownContent(source = message.content)
-        } else if (message.streaming) {
+        } else if (message.streaming && message.toolCalls.isEmpty() && message.attachments.isEmpty()) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
                 Text(
@@ -959,6 +1374,17 @@ private fun CloudMessageItem(
         if (!message.streaming) {
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (message.content.isNotBlank()) {
+                    IconButton(
+                        onClick = onToggleReadAloud,
+                        modifier = Modifier.size(28.dp),
+                    ) {
+                        Icon(
+                            if (isReadingAloud) Icons.Filled.Stop else Icons.Filled.VolumeUp,
+                            contentDescription = stringResource(if (isReadingAloud) Res.string.chat_read_stop else Res.string.chat_read_aloud),
+                            tint = if (isReadingAloud) MaterialTheme.workColors.blue else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(15.dp),
+                        )
+                    }
                     IconButton(
                         onClick = { clipboard.setText(AnnotatedString(message.content)) },
                         modifier = Modifier.size(28.dp),
@@ -1114,6 +1540,13 @@ private fun CloudModelSheet(
     onSelect: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val grouped =
+        listOf(
+            stringResource(Res.string.cloud_chat_model_group_text) to models.filter { it.category == "text" },
+            stringResource(Res.string.cloud_chat_model_group_image) to models.filter { it.category == "image" },
+            stringResource(Res.string.cloud_chat_model_group_video) to models.filter { it.category == "video" },
+        ).filter { it.second.isNotEmpty() }
+
     AstraviaSheet(onDismiss = onDismiss, title = stringResource(Res.string.cloud_chat_select_model)) { _ ->
         if (models.isEmpty()) {
             Text(
@@ -1128,41 +1561,193 @@ private fun CloudModelSheet(
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                items(models, key = { it.modelId }) { model ->
-                    val selected = model.modelId == selectedModelId
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = if (selected) MaterialTheme.workColors.card2 else MaterialTheme.astraviaExtra.pageBackground,
-                        modifier = Modifier.fillMaxWidth().clickable { onSelect(model.modelId) },
-                    ) {
-                        Row(
-                            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                grouped.forEach { (groupTitle, groupItems) ->
+                    item(key = "header-$groupTitle") {
+                        Text(
+                            groupTitle,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 6.dp, top = 8.dp, bottom = 2.dp),
+                        )
+                    }
+                    items(groupItems, key = { it.modelId }) { model ->
+                        val selected = model.modelId == selectedModelId
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (selected) MaterialTheme.workColors.card2 else MaterialTheme.astraviaExtra.pageBackground,
+                            modifier = Modifier.fillMaxWidth().clickable { onSelect(model.modelId) },
                         ) {
-                            Column(Modifier.weight(1f)) {
-                                Text(model.displayName, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                val meta =
-                                    listOfNotNull(
-                                        model.vendor.takeIf { it.isNotBlank() },
-                                        if (model.category == "image") stringResource(Res.string.cloud_chat_image_tag) else null,
-                                        if (model.reasoning) stringResource(Res.string.cloud_agent_reasoning_header) else null,
-                                        model.contextWindow.takeIf { it > 0 }?.let { "${it / 1000}K" },
-                                    ).joinToString(" · ")
-                                if (meta.isNotBlank()) {
-                                    Text(
-                                        meta,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
+                            Row(
+                                Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(model.displayName, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    val meta =
+                                        listOfNotNull(
+                                            model.vendor.takeIf { it.isNotBlank() },
+                                            when (model.category) {
+                                                "image" -> stringResource(Res.string.cloud_chat_image_tag)
+                                                "video" -> stringResource(Res.string.cloud_chat_video_tag)
+                                                else -> null
+                                            },
+                                            if (model.reasoning) stringResource(Res.string.cloud_agent_reasoning_header) else null,
+                                            model.contextWindow.takeIf { it > 0 }?.let { "${it / 1000}K" },
+                                        ).joinToString(" · ")
+                                    if (meta.isNotBlank()) {
+                                        Text(
+                                            meta,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
                                 }
-                            }
-                            if (selected) {
-                                Icon(Icons.Filled.Check, contentDescription = null, tint = MaterialTheme.workColors.green)
+                                if (selected) {
+                                    Icon(Icons.Filled.Check, contentDescription = null, tint = MaterialTheme.workColors.green)
+                                }
                             }
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun toolCallLabel(name: String): String =
+    when (name) {
+        "web_search" -> stringResource(Res.string.cloud_chat_tool_web_search)
+        "web_fetch" -> stringResource(Res.string.cloud_chat_tool_web_fetch)
+        "generate_image" -> stringResource(Res.string.cloud_chat_tool_image_gen)
+        "edit_image" -> stringResource(Res.string.cloud_chat_tool_image_edit)
+        "generate_video" -> stringResource(Res.string.cloud_chat_tool_video_gen)
+        "render_artifact" -> stringResource(Res.string.cloud_chat_tool_render_artifact)
+        "create_pptx" -> stringResource(Res.string.cloud_chat_tool_create_pptx)
+        "create_docx" -> stringResource(Res.string.cloud_chat_tool_create_docx)
+        "create_xlsx" -> stringResource(Res.string.cloud_chat_tool_create_xlsx)
+        "create_pdf" -> stringResource(Res.string.cloud_chat_tool_create_pdf)
+        else -> name
+    }
+
+@Composable
+private fun CloudQuickActionStrip(
+    state: CloudState,
+    hasImageAttachment: Boolean,
+    onAgentModeChange: (CloudAgentMode) -> Unit,
+    onMediaOptionsChange: (CloudMediaOptions) -> Unit,
+    onWebSearchChange: (Boolean) -> Unit,
+) {
+    Column(Modifier.fillMaxWidth().padding(top = 2.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            QuickModeChip(
+                active = state.agentMode == CloudAgentMode.Image,
+                icon = Icons.Filled.Image,
+                label = stringResource(Res.string.cloud_chat_mode_quick_image),
+                onClick = { onAgentModeChange(if (state.agentMode == CloudAgentMode.Image) CloudAgentMode.Agent else CloudAgentMode.Image) },
+            )
+            QuickModeChip(
+                active = state.agentMode == CloudAgentMode.Video,
+                icon = Icons.Filled.Videocam,
+                label = stringResource(Res.string.cloud_chat_mode_quick_video),
+                onClick = { onAgentModeChange(if (state.agentMode == CloudAgentMode.Video) CloudAgentMode.Agent else CloudAgentMode.Video) },
+            )
+            QuickModeChip(
+                active = state.agentMode == CloudAgentMode.Slides,
+                icon = Icons.Filled.Slideshow,
+                label = stringResource(Res.string.cloud_chat_mode_quick_slides),
+                onClick = { onAgentModeChange(if (state.agentMode == CloudAgentMode.Slides) CloudAgentMode.Agent else CloudAgentMode.Slides) },
+            )
+            QuickModeChip(
+                active = state.webSearchEnabled,
+                icon = Icons.Filled.Language,
+                label = stringResource(Res.string.cloud_chat_mode_web_search),
+                onClick = { onWebSearchChange(!state.webSearchEnabled) },
+            )
+        }
+        if (state.agentMode == CloudAgentMode.Image || state.agentMode == CloudAgentMode.Video) {
+            val ratios = if (state.agentMode == CloudAgentMode.Video) listOf("16:9", "9:16", "1:1") else listOf("1:1", "16:9", "9:16", "4:3", "3:4")
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.workColors.card2,
+                    modifier =
+                        Modifier.clickable {
+                            val idx = ratios.indexOf(state.mediaOptions.aspectRatio).coerceAtLeast(0)
+                            onMediaOptionsChange(state.mediaOptions.copy(aspectRatio = ratios[(idx + 1) % ratios.size]))
+                        },
+                ) {
+                    Text(
+                        "${stringResource(Res.string.cloud_chat_media_aspect_ratio)}: ${state.mediaOptions.aspectRatio}",
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    )
+                }
+                if (state.agentMode == CloudAgentMode.Video) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.workColors.card2,
+                        modifier =
+                            Modifier.clickable {
+                                val nextDur = if (state.mediaOptions.durationSeconds == 5) 10 else 5
+                                onMediaOptionsChange(state.mediaOptions.copy(durationSeconds = nextDur))
+                            },
+                    ) {
+                        Text(
+                            "${stringResource(Res.string.cloud_chat_media_duration)}: ${state.mediaOptions.durationSeconds}s",
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        )
+                    }
+                }
+                if (hasImageAttachment) {
+                    Text(
+                        stringResource(Res.string.cloud_chat_media_ref_hint),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuickModeChip(
+    active: Boolean,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    onClick: () -> Unit,
+) {
+    Surface(
+        shape = CircleShape,
+        color = if (active) MaterialTheme.workColors.pill else MaterialTheme.workColors.card2,
+        modifier = Modifier.clickable(onClick = onClick),
+    ) {
+        Row(
+            Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Icon(
+                icon,
+                contentDescription = null,
+                tint = if (active) MaterialTheme.workColors.pillInk else MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.size(14.dp),
+            )
+            Text(
+                label,
+                style = MaterialTheme.typography.labelSmall,
+                color = if (active) MaterialTheme.workColors.pillInk else MaterialTheme.colorScheme.onSurface,
+            )
         }
     }
 }

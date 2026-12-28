@@ -205,6 +205,16 @@ public enum L10n {
 		public static var pluginViewRetry: String { tr("chat.pluginView.retry") }
 		public static var pluginViewArguments: String { tr("chat.pluginView.arguments") }
 		public static var pluginViewResult: String { tr("chat.pluginView.result") }
+		public static var mediaOpen: String { tr("chat.media.open") }
+		public static var mediaImage: String { tr("chat.media.image") }
+		public static var mediaVideo: String { tr("chat.media.video") }
+		public static var mediaDocument: String { tr("chat.media.document") }
+		public static var quickImage: String { tr("chat.quick.image") }
+		public static var quickVideo: String { tr("chat.quick.video") }
+		public static var quickPpt: String { tr("chat.quick.ppt") }
+		public static var quickImageDraft: String { tr("chat.quick.imageDraft") }
+		public static var quickVideoDraft: String { tr("chat.quick.videoDraft") }
+		public static var quickPptDraft: String { tr("chat.quick.pptDraft") }
 
 		/// The desktop's `session.state.detail` ("retry 1/3", "compacting") in the phone's language.
 		public static func activity(_ detail: String?) -> String? {
@@ -551,6 +561,159 @@ public enum L10n {
 		public static var generatingImage: String { tr("cloud.chat.generatingImage") }
 		public static var marketSkills: String { tr("cloud.chat.marketSkills") }
 		public static var scrollBottom: String { tr("cloud.chat.scrollBottom") }
+		public static var videoTag: String { tr("cloud.chat.videoTag") }
+		public static var modelGroupText: String { tr("cloud.chat.modelGroupText") }
+		public static var modelGroupImage: String { tr("cloud.chat.modelGroupImage") }
+		public static var modelGroupVideo: String { tr("cloud.chat.modelGroupVideo") }
+		public static var modeQuickImage: String { tr("cloud.chat.modeQuickImage") }
+		public static var modeQuickVideo: String { tr("cloud.chat.modeQuickVideo") }
+		public static var modeQuickSlides: String { tr("cloud.chat.modeQuickSlides") }
+		public static var modeWebSearch: String { tr("cloud.chat.modeWebSearch") }
+		public static var mediaAspectRatio: String { tr("cloud.chat.mediaAspectRatio") }
+		public static var mediaDuration: String { tr("cloud.chat.mediaDuration") }
+		public static var mediaRefHint: String { tr("cloud.chat.mediaRefHint") }
+		public static var toolWebSearch: String { tr("cloud.chat.toolWebSearch") }
+		public static var toolWebFetch: String { tr("cloud.chat.toolWebFetch") }
+		public static var toolImageGen: String { tr("cloud.chat.toolImageGen") }
+		public static var toolImageEdit: String { tr("cloud.chat.toolImageEdit") }
+		public static var toolVideoGen: String { tr("cloud.chat.toolVideoGen") }
+		public static var toolRenderArtifact: String { tr("cloud.chat.toolRenderArtifact") }
+		public static var toolFailed: String { tr("cloud.chat.toolFailed") }
+		public static var videoGenerating: String { tr("cloud.chat.videoGenerating") }
+		public static var videoReady: String { tr("cloud.chat.videoReady") }
+		public static var videoFailed: String { tr("cloud.chat.videoFailed") }
+		public static var videoPlay: String { tr("cloud.chat.videoPlay") }
+		public static var artifactSlides: String { tr("cloud.chat.artifactSlides") }
+		public static var artifactChart: String { tr("cloud.chat.artifactChart") }
+		public static var artifactSvg: String { tr("cloud.chat.artifactSvg") }
+		public static var artifactHtml: String { tr("cloud.chat.artifactHtml") }
+		public static var artifactPreview: String { tr("cloud.chat.artifactPreview") }
+		public static var artifactExport: String { tr("cloud.chat.artifactExport") }
+		public static var toolCreatePptx: String { tr("cloud.chat.toolCreatePptx") }
+		public static var toolCreateDocx: String { tr("cloud.chat.toolCreateDocx") }
+		public static var toolCreateXlsx: String { tr("cloud.chat.toolCreateXlsx") }
+		public static var toolCreatePdf: String { tr("cloud.chat.toolCreatePdf") }
+		public static var docPptx: String { tr("cloud.chat.docPptx") }
+		public static var docDocx: String { tr("cloud.chat.docDocx") }
+		public static var docXlsx: String { tr("cloud.chat.docXlsx") }
+		public static var docPdf: String { tr("cloud.chat.docPdf") }
+		public static func docPages(_ count: Int) -> String { tr("cloud.chat.docPages \(count)") }
+		public static var docPreview: String { tr("cloud.chat.docPreview") }
+		public static var docDownloadShare: String { tr("cloud.chat.docDownloadShare") }
+		public static var docDownloading: String { tr("cloud.chat.docDownloading") }
+	}
+
+	public enum MouliUI {
+		public static var authHeroBadge: String { tr("auth.hero.badge") }
+		public static var authHeroGreeting: String { tr("auth.hero.greeting") }
+		public static var authQuickLoginCta: String { tr("auth.quickLogin.cta") }
+		public static var authPasswordLoginCta: String { tr("auth.passwordLogin.cta") }
+		public static var authPairComputerCta: String { tr("auth.pairComputer.cta") }
+		public static var authTermsPrefix: String { tr("auth.terms.prefix") }
+		public static var authTermsLinks: String { tr("auth.terms.links") }
+		public static var authTermsRequired: String { tr("auth.terms.required") }
+		public static var authHelpServer: String { tr("auth.help.server") }
+		public static var drawerMainChat: String { tr("drawer.mainChat") }
+		public static var drawerNewChat: String { tr("drawer.newChat") }
+		public static var drawerComputerWorkspace: String { tr("drawer.computerWorkspace") }
+		public static var drawerAutomations: String { tr("drawer.automations") }
+		public static var drawerAbilities: String { tr("drawer.abilities") }
+		public static var drawerMemory: String { tr("drawer.memory") }
+		public static var drawerMore: String { tr("drawer.more") }
+		public static var drawerLess: String { tr("drawer.less") }
+		public static var drawerRecent: String { tr("drawer.recent") }
+		public static var drawerFilterAll: String { tr("drawer.filter.all") }
+		public static var drawerFilterCloud: String { tr("drawer.filter.cloud") }
+		public static var drawerFilterComputer: String { tr("drawer.filter.computer") }
+		public static var drawerSignIn: String { tr("drawer.signIn") }
+		public static var drawerRemoteDesktop: String { tr("drawer.remoteDesktop") }
+		public static var drawerTaskBoard: String { tr("drawer.taskBoard") }
+		public static var drawerAnnouncements: String { tr("drawer.announcements") }
+		public static var settingsManage: String { tr("settings.manage") }
+		public static var settingsSubscribeCta: String { tr("settings.subscribe.cta") }
+		public static var settingsSubscribeHint: String { tr("settings.subscribe.hint") }
+		public static var settingsQuotaManage: String { tr("settings.quotaManage") }
+		public static var settingsPersonaModels: String { tr("settings.personaModels") }
+		public static var settingsVoice: String { tr("settings.voice") }
+		public static var settingsAppearanceFont: String { tr("settings.appearanceFont") }
+		public static var settingsMemory: String { tr("settings.memory") }
+		public static var settingsMemoryOn: String { tr("settings.memory.on") }
+		public static var settingsMemoryOff: String { tr("settings.memory.off") }
+		public static var settingsNotifications: String { tr("settings.notifications") }
+		public static var settingsComputerRemote: String { tr("settings.computerRemote") }
+		public static var settingsSearchChat: String { tr("settings.searchChat") }
+		public static var settingsOpenNewChatLaunch: String { tr("settings.openNewChatLaunch") }
+		public static var settingsDefaultLaunchMode: String { tr("settings.defaultLaunchMode") }
+		public static var automationsTitle: String { tr("automations.title") }
+		public static var automationsNew: String { tr("automations.new") }
+		public static var automationsEmpty: String { tr("automations.empty") }
+		public static var automationsEmptyHint: String { tr("automations.emptyHint") }
+		public static var automationsNotConnected: String { tr("automations.notConnected") }
+		public static var automationsUnsupportedDesktop: String { tr("automations.unsupportedDesktop") }
+		public static var automationsRunNow: String { tr("automations.runNow") }
+		public static var automationsRunning: String { tr("automations.running") }
+		public static var automationsDeleteConfirm: String { tr("automations.deleteConfirm") }
+		public static var automationsNameLabel: String { tr("automations.nameLabel") }
+		public static var automationsPromptLabel: String { tr("automations.promptLabel") }
+		public static var automationsScheduleDaily: String { tr("automations.schedule.daily") }
+		public static var automationsScheduleWeekly: String { tr("automations.schedule.weekly") }
+		public static var automationsScheduleInterval: String { tr("automations.schedule.interval") }
+		public static var automationsTimeLabel: String { tr("automations.timeLabel") }
+		public static var automationsIntervalLabel: String { tr("automations.intervalLabel") }
+		public static var automationsCreateAction: String { tr("automations.createAction") }
+		public static var abilitiesTitle: String { tr("abilities.title") }
+		public static var abilitiesTabMarket: String { tr("abilities.tab.market") }
+		public static var abilitiesTabComputer: String { tr("abilities.tab.computer") }
+		public static var abilitiesFilterAll: String { tr("abilities.filter.all") }
+		public static var abilitiesFilterSkill: String { tr("abilities.filter.skill") }
+		public static var abilitiesFilterPlugin: String { tr("abilities.filter.plugin") }
+		public static var abilitiesFilterMcp: String { tr("abilities.filter.mcp") }
+		public static var abilitiesFilterBundle: String { tr("abilities.filter.bundle") }
+		public static var abilitiesSearchHint: String { tr("abilities.searchHint") }
+		public static var abilitiesUseNow: String { tr("abilities.useNow") }
+		public static var abilitiesEmpty: String { tr("abilities.empty") }
+		public static var abilitiesComputerOffline: String { tr("abilities.computerOffline") }
+		public static var memoryTitle: String { tr("memory.title") }
+		public static var memoryCloudSection: String { tr("memory.cloud.section") }
+		public static var memoryCloudEnable: String { tr("memory.cloud.enable") }
+		public static var memoryCloudHint: String { tr("memory.cloud.hint") }
+		public static var memoryCloudPlaceholder: String { tr("memory.cloud.placeholder") }
+		public static var memoryDesktopSection: String { tr("memory.desktop.section") }
+		public static var memoryScopeUser: String { tr("memory.scope.user") }
+		public static var memoryScopeProject: String { tr("memory.scope.project") }
+		public static var memorySaved: String { tr("memory.saved") }
+		public static var memorySaveFailed: String { tr("memory.saveFailed") }
+		public static var memoryDesktopOffline: String { tr("memory.desktopOffline") }
+		public static var searchTitle: String { tr("search.title") }
+		public static var searchPlaceholder: String { tr("search.placeholder") }
+		public static var searchTabAll: String { tr("search.tab.all") }
+		public static var searchTabCloud: String { tr("search.tab.cloud") }
+		public static var searchTabComputer: String { tr("search.tab.computer") }
+		public static var searchTabProjects: String { tr("search.tab.projects") }
+		public static var searchEmptyPrompt: String { tr("search.emptyPrompt") }
+		public static var searchNoResults: String { tr("search.noResults") }
+		public static var appearanceTitle: String { tr("appearance.title") }
+		public static var appearancePreviewHeader: String { tr("appearance.previewHeader") }
+		public static var appearancePreviewUser: String { tr("appearance.previewUser") }
+		public static var appearancePreviewAssistant: String { tr("appearance.previewAssistant") }
+		public static var appearanceFontSize: String { tr("appearance.fontSize") }
+		public static var appearanceFontSmall: String { tr("appearance.font.small") }
+		public static var appearanceFontStandard: String { tr("appearance.font.standard") }
+		public static var appearanceFontLarge: String { tr("appearance.font.large") }
+		public static var appearanceFontXLarge: String { tr("appearance.font.xlarge") }
+		public static var appearanceThemeSystem: String { tr("appearance.theme.system") }
+		public static var appearanceThemeLight: String { tr("appearance.theme.light") }
+		public static var appearanceThemeDark: String { tr("appearance.theme.dark") }
+		public static var voiceTitle: String { tr("voice.title") }
+		public static var voiceAutoRead: String { tr("voice.autoRead") }
+		public static var voiceAutoReadHint: String { tr("voice.autoReadHint") }
+		public static var voiceRateHeader: String { tr("voice.rateHeader") }
+		public static var voiceTestButton: String { tr("voice.testButton") }
+		public static var voiceTestStop: String { tr("voice.testStop") }
+		public static var voiceSampleText: String { tr("voice.sampleText") }
+		public static var chatReadAloud: String { tr("chat.readAloud") }
+		public static var chatReadStop: String { tr("chat.readStop") }
+		public static var computerSettingsTitle: String { tr("computerSettings.title") }
 	}
 }
 

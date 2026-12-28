@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.astravia.android.app.AppContainer
+import org.astravia.android.app.TextScale
 import org.astravia.android.app.ThemeMode
 import org.astravia.android.domain.cloud.AppMode
 import org.astravia.android.domain.remote.normalizeRelayBaseUrl
@@ -60,6 +61,13 @@ data class AppUiState(
     /** The computer's screen, full size over everything. */
     val showRemote: Boolean = false,
     val themeMode: ThemeMode = ThemeMode.Light,
+    val textScale: TextScale = TextScale.Standard,
+    val defaultLaunchMode: AppMode = AppMode.Cloud,
+    val openNewChatOnLaunch: Boolean = false,
+    val voiceAutoRead: Boolean = false,
+    val voiceRate: Float = 1.0f,
+    val cloudMemoryEnabled: Boolean = true,
+    val cloudMemoryText: String = "",
     /** Keeping the desktop link up in the background to notify about sessions. */
     val backgroundLink: Boolean = false,
     /** Which session news becomes a notification. */
@@ -88,13 +96,48 @@ class AppViewModel(
         AppUiState(
             mode = resolveInitialMode(container),
             themeMode = container.preferences.themeMode.value,
+            textScale = container.preferences.textScale.value,
+            defaultLaunchMode = container.preferences.defaultLaunchMode.value,
+            openNewChatOnLaunch = container.preferences.openNewChatOnLaunch.value,
+            voiceAutoRead = container.preferences.voiceAutoRead.value,
+            voiceRate = container.preferences.voiceRate.value,
+            cloudMemoryEnabled = container.preferences.cloudMemoryEnabled.value,
+            cloudMemoryText = container.preferences.cloudMemoryText.value,
         ),
     )
     val state: StateFlow<AppUiState> = _state.asStateFlow()
 
     init {
+        container.cloud.setMemoryProvider {
+            if (container.preferences.cloudMemoryEnabled.value) {
+                container.preferences.cloudMemoryText.value.trim().takeIf { it.isNotEmpty() }
+            } else {
+                null
+            }
+        }
         viewModelScope.launch {
             container.preferences.themeMode.collect { mode -> _state.update { it.copy(themeMode = mode) } }
+        }
+        viewModelScope.launch {
+            container.preferences.textScale.collect { scale -> _state.update { it.copy(textScale = scale) } }
+        }
+        viewModelScope.launch {
+            container.preferences.defaultLaunchMode.collect { mode -> _state.update { it.copy(defaultLaunchMode = mode) } }
+        }
+        viewModelScope.launch {
+            container.preferences.openNewChatOnLaunch.collect { on -> _state.update { it.copy(openNewChatOnLaunch = on) } }
+        }
+        viewModelScope.launch {
+            container.preferences.voiceAutoRead.collect { on -> _state.update { it.copy(voiceAutoRead = on) } }
+        }
+        viewModelScope.launch {
+            container.preferences.voiceRate.collect { rate -> _state.update { it.copy(voiceRate = rate) } }
+        }
+        viewModelScope.launch {
+            container.preferences.cloudMemoryEnabled.collect { on -> _state.update { it.copy(cloudMemoryEnabled = on) } }
+        }
+        viewModelScope.launch {
+            container.preferences.cloudMemoryText.collect { text -> _state.update { it.copy(cloudMemoryText = text) } }
         }
         viewModelScope.launch {
             container.preferences.backgroundLink.collect { on -> _state.update { it.copy(backgroundLink = on) } }
@@ -109,6 +152,9 @@ class AppViewModel(
         }
         container.mirror.start()
         container.cloud.start()
+        if (container.preferences.openNewChatOnLaunch.value) {
+            container.cloud.newConversation()
+        }
     }
 
     fun setMode(mode: AppMode) {
@@ -173,6 +219,20 @@ class AppViewModel(
     }
 
     fun setThemeMode(mode: ThemeMode) = container.preferences.setThemeMode(mode)
+
+    fun setTextScale(scale: TextScale) = container.preferences.setTextScale(scale)
+
+    fun setDefaultLaunchMode(mode: AppMode) = container.preferences.setDefaultLaunchMode(mode)
+
+    fun setOpenNewChatOnLaunch(enabled: Boolean) = container.preferences.setOpenNewChatOnLaunch(enabled)
+
+    fun setVoiceAutoRead(enabled: Boolean) = container.preferences.setVoiceAutoRead(enabled)
+
+    fun setVoiceRate(rate: Float) = container.preferences.setVoiceRate(rate)
+
+    fun setCloudMemoryEnabled(enabled: Boolean) = container.preferences.setCloudMemoryEnabled(enabled)
+
+    fun setCloudMemoryText(text: String) = container.preferences.setCloudMemoryText(text)
 
     fun setBackgroundLink(enabled: Boolean) = container.preferences.setBackgroundLink(enabled)
 
@@ -335,13 +395,15 @@ class AppViewModel(
     companion object {
         fun resolveInitialMode(container: AppContainer): AppMode {
             val saved = container.preferences.appMode.value
+            val preferred = container.preferences.defaultLaunchMode.value
             val mirror = container.mirror.state.value
             val hasComputer = mirror.paired || mirror.unlinked != null
             return when {
+                preferred == AppMode.Computer && hasComputer -> AppMode.Computer
                 saved == AppMode.Computer && !hasComputer -> AppMode.Cloud
                 saved != null -> saved
                 mirror.paired -> AppMode.Computer
-                else -> AppMode.Cloud
+                else -> preferred
             }
         }
 

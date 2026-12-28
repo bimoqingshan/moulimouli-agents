@@ -12,8 +12,36 @@ public nonisolated struct ToolCard: Equatable, Codable, Sendable, Identifiable {
 	public var result: String?
 	public var label: String?
 	public var durationMs: Double?
+	public var media: [RemoteToolMedia]
 
 	public var id: String { toolCallId }
+
+	public init(toolCallId: String, toolName: String, status: ToolCardStatus, args: String? = nil, result: String? = nil, label: String? = nil, durationMs: Double? = nil, media: [RemoteToolMedia] = []) {
+		self.toolCallId = toolCallId
+		self.toolName = toolName
+		self.status = status
+		self.args = args
+		self.result = result
+		self.label = label
+		self.durationMs = durationMs
+		self.media = media
+	}
+
+	private enum CodingKeys: String, CodingKey {
+		case toolCallId, toolName, status, args, result, label, durationMs, media
+	}
+
+	public init(from decoder: any Decoder) throws {
+		let c = try decoder.container(keyedBy: CodingKeys.self)
+		toolCallId = try c.decode(String.self, forKey: .toolCallId)
+		toolName = try c.decode(String.self, forKey: .toolName)
+		status = try c.decode(ToolCardStatus.self, forKey: .status)
+		args = try c.decodeIfPresent(String.self, forKey: .args)
+		result = try c.decodeIfPresent(String.self, forKey: .result)
+		label = try c.decodeIfPresent(String.self, forKey: .label)
+		durationMs = try c.decodeIfPresent(Double.self, forKey: .durationMs)
+		media = try c.decodeIfPresent([RemoteToolMedia].self, forKey: .media) ?? []
+	}
 }
 
 public nonisolated struct AssistantTurn: Equatable, Codable, Sendable {
@@ -206,7 +234,7 @@ public enum TranscriptReducer {
 				text: text,
 				thinking: thinking ?? "",
 				tools: toolCalls.map { call in
-					ToolCard(toolCallId: call.toolCallId, toolName: call.toolName, status: call.isError ? .failed : .done, args: call.args, result: call.result, durationMs: call.durationMs)
+					ToolCard(toolCallId: call.toolCallId, toolName: call.toolName, status: call.isError ? .failed : .done, args: call.args, result: call.result, durationMs: call.durationMs, media: call.media)
 				},
 				streaming: false,
 				at: at,
@@ -249,7 +277,8 @@ public enum TranscriptReducer {
 				args: event.args ?? existing?.args,
 				result: event.result ?? existing?.result,
 				label: event.label ?? existing?.label,
-				durationMs: event.durationMs ?? existing?.durationMs
+				durationMs: event.durationMs ?? existing?.durationMs,
+				media: event.media.isEmpty ? (existing?.media ?? []) : event.media
 			)
 			if let index { turn.tools[index] = merged } else { turn.tools.append(merged) }
 		}

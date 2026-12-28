@@ -98,9 +98,68 @@ data class CloudModelOption(
     val category: String = "text",
     val reasoning: Boolean = false,
     val contextWindow: Int = 0,
+    val mediaModes: List<String> = emptyList(),
 ) {
     val displayName: String
         get() = name.ifBlank { modelId }
+}
+
+@Serializable
+enum class CloudAgentMode(val wire: String) {
+    Agent("agent"),
+    Image("image"),
+    Video("video"),
+    Slides("slides"),
+}
+
+@Serializable
+data class CloudMediaOptions(
+    val imageModel: String = "",
+    val videoModel: String = "",
+    val aspectRatio: String = "1:1",
+    val durationSeconds: Int = 5,
+)
+
+@Serializable
+data class CloudToolCallRecord(
+    val id: String,
+    val name: String,
+    val status: String = "running",
+    val summary: String = "",
+    val progress: Double = 0.0,
+    val taskId: String = "",
+    val error: String = "",
+)
+
+data class CloudMediaTaskPollResult(
+    val status: String,
+    val progress: Double = 0.0,
+    val attachment: CloudAttachment? = null,
+    val error: String = "",
+)
+
+sealed interface CloudAgentEvent {
+    data class Thinking(val delta: String) : CloudAgentEvent
+    data class Text(val delta: String) : CloudAgentEvent
+    data class ToolCall(val id: String, val name: String, val label: String) : CloudAgentEvent
+    data class ToolProgress(
+        val id: String,
+        val name: String,
+        val status: String,
+        val progress: Double,
+        val taskId: String,
+        val detail: String,
+    ) : CloudAgentEvent
+    data class ToolResult(
+        val id: String,
+        val name: String,
+        val ok: Boolean,
+        val summary: String,
+        val error: String,
+    ) : CloudAgentEvent
+    data class Artifact(val attachment: CloudAttachment) : CloudAgentEvent
+    data class Done(val finishReason: String) : CloudAgentEvent
+    data class Error(val code: Int, val message: String) : CloudAgentEvent
 }
 
 @Serializable
@@ -123,6 +182,17 @@ data class CloudAttachment(
     val mimeType: String = "application/octet-stream",
     val dataUrl: String = "",
     val textContent: String = "",
+    val assetId: String = "",
+    val assetUrl: String = "",
+    val title: String = "",
+    val taskId: String = "",
+    val protocol: String = "",
+    val status: String = "",
+    val durationSeconds: Int = 0,
+    val pageCount: Int = 0,
+    val previewAssetId: String = "",
+    val previewUrl: String = "",
+    val sizeBytes: Long = 0L,
 )
 
 @Serializable
@@ -134,6 +204,7 @@ data class CloudMessage(
     val reasoning: String = "",
     val model: String = "",
     val attachments: List<CloudAttachment> = emptyList(),
+    val toolCalls: List<CloudToolCallRecord> = emptyList(),
     val createdAt: Long = 0,
     val streaming: Boolean = false,
     val error: String? = null,
@@ -195,18 +266,39 @@ data class CloudState(
     val marketSkills: List<CloudMarketSkill> = emptyList(),
     val draftText: String = "",
     val lastErrorIsQuota: Boolean = false,
+    val agentMode: CloudAgentMode = CloudAgentMode.Agent,
+    val mediaOptions: CloudMediaOptions = CloudMediaOptions(),
+    val webSearchEnabled: Boolean = true,
     val error: String? = null,
 ) {
+    val textModels: List<CloudModelOption>
+        get() = models.filter { it.category == "text" }
+
+    val imageModels: List<CloudModelOption>
+        get() = models.filter { it.category == "image" }
+
+    val videoModels: List<CloudModelOption>
+        get() = models.filter { it.category == "video" }
+
     val activeModel: CloudModelOption?
-        get() = models.firstOrNull { it.modelId == selectedModelId || it.id == selectedModelId } ?: models.firstOrNull()
+        get() =
+            models.firstOrNull { it.modelId == selectedModelId || it.id == selectedModelId }
+                ?: textModels.firstOrNull()
+                ?: models.firstOrNull()
 }
 
 @Serializable
 data class CloudMarketSkill(
     val slug: String,
     val name: String,
+    val type: String = "skill",
     val description: String = "",
     val prompt: String = "",
+    val category: String = "",
+    val author: String = "",
+    val version: String = "",
+    val tags: List<String> = emptyList(),
+    val downloadCount: Int = 0,
 )
 
 @Serializable

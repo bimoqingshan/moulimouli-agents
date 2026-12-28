@@ -12,7 +12,11 @@ import { describe, expect, it } from "vitest";
 import type { DesktopSessionHistoryInfo } from "../../shared/session-access.js";
 import type { DesktopConversationSession } from "../conversations/desktop-conversation-service.js";
 import { DesktopUserQuestionBroker } from "../conversations/user-question-broker.js";
-import { DesktopRemoteMirror, type RemoteMirrorRuntime } from "./desktop-remote-mirror.js";
+import {
+	DesktopRemoteMirror,
+	type DesktopRemoteMirrorOptions,
+	type RemoteMirrorRuntime,
+} from "./desktop-remote-mirror.js";
 import { RemoteOperationError } from "./remote-error-mapping.js";
 import { keyForPath } from "./remote-transcript.js";
 
@@ -119,7 +123,7 @@ class FakeRuntime implements RemoteMirrorRuntime {
 	}
 }
 
-function harness() {
+function harness(overrides: Pick<DesktopRemoteMirrorOptions, "automations" | "memory"> = {}) {
 	const runtime = new FakeRuntime();
 	const broker = new DesktopUserQuestionBroker();
 	const emitted: Emitted[] = [];
@@ -254,6 +258,7 @@ function harness() {
 		},
 		coalesceMs: 5,
 		listRefreshMs: 5,
+		...overrides,
 	});
 	const request = (method: RemoteRequest["method"], payload?: unknown, sessionId?: string) =>
 		mirror.handleRequest({ type: "request", requestId: "r", method, payload, sessionId });
@@ -814,5 +819,138 @@ describe("DesktopRemoteMirror", () => {
 		runtime.setRunning(PROJECT_PATH, "rt-work", true);
 		await flush();
 		expect(emitted).toEqual([]);
+	});
+
+	it("handles automation.* requests and validates payloads", async () => {
+		const tasks: Array<{
+			id: string;
+			name: string;
+			prompt: string;
+			enabled: boolean;
+			scheduleKind: "daily";
+			scheduleSummary: string;
+			projectCwd: string;
+			projectName: string;
+			running: boolean;
+		}> = [];
+		const ran: string[] = [];
+		const { mirror, request } = harness({
+			automations: {
+				list: async () => [...tasks],
+				toggle: async (id, enabled) => {
+					const found = tasks.find((t) => t.id === id);
+					if (!found) throw new RemoteOperationError("not_found", "missing");
+					found.enabled = enabled;
+					return { ...found };
+				},
+				runNow: async (id) => {
+					ran.push(id);
+				},
+				create: async (input) => {
+					const created = {
+						id: "auto-1",
+						name: input.name,
+						prompt: input.prompt,
+						enabled: input.enabled ?? true,
+						scheduleKind: "daily" as const,
+						scheduleSummary: "Daily 09:00",
+						projectCwd: input.projectCwd ?? CONVERSATION_CWD,
+						projectName: "Conversations",
+						running: false,
+					};
+					tasks.push(created);
+					return created;
+				},
+				delete: async (id) => {
+					const idx = tasks.findIndex((t) => t.id === id);
+					if (idx >= 0) tasks.splice(idx, 1);
+				},
+			},
+		});
+		await mirror.start();
+
+		const created = (await request("automation.create", {
+			name: "Morning brief",
+			prompt: "Summarize updates",
+			scheduleKind: "daily",
+			hour: 9,
+			minute: 0,
+		})) as { task: { id: string; enabled: boolean } };
+		expect(created.task.id).toBe("auto-1");
+		expect(created.task.enabled).toBe(true);
+
+		const list = (await request("automation.list")) as { tasks: Array<{ id: string }> };
+		expect(list.tasks).toHaveLength(1);
+
+		const toggled = (await request("automation.toggle", { id: "auto-1", enabled: false })) as {
+			task: { enabled: boolean };
+		};
+		expect(toggled.task.enabled).toBe(false);
+
+		await expect(request("automation.run", { id: "auto-1" })).resolves.toEqual({ accepted: true });
+		expect(ran).toEqual(["auto-1"]);
+
+		await expect(
+			request("automation.create", { name: "", prompt: "x", scheduleKind: "daily" }),
+		).rejects.toMatchObject({
+			code: "invalid_frame",
+		});
+
+		await expect(request("automation.delete", { id: "auto-1" })).resolves.toEqual({ deleted: true });
+		const afterDelete = (await request("automation.list")) as { tasks: unknown[] };
+		expect(afterDelete.tasks).toHaveLength(0);
+		mirror.stop();
+	});
+
+	it("returns not_found when automations or memory adapters are absent", async () => {
+		const { mirror, request } = harness();
+		await mirror.start();
+		await expect(request("automation.list")).rejects.toMatchObject({ code: "not_found" });
+		await expect(request("memory.read")).rejects.toMatchObject({ code: "not_found" });
+		mirror.stop();
+	});
+
+	it("reads and writes user and project memory with scope validation", async () => {
+		const store = new Map<string, string>([["user", "prefer concise replies"]]);
+		const { mirror, request } = harness({
+			memory: {
+				read: async (cwd) => ({
+					user: { content: store.get("user") ?? "", exists: store.has("user"), label: "MEMORY.md" },
+					...(cwd ? { project: { content: store.get(cwd) ?? "", exists: store.has(cwd), label: "project" } } : {}),
+				}),
+				write: async (scope, content, cwd) => {
+					store.set(scope === "user" ? "user" : (cwd ?? ""), content);
+				},
+			},
+		});
+		await mirror.start();
+
+		const initial = (await request("memory.read", { cwd: PROJECT_CWD })) as {
+			user: { content: string };
+			project?: { content: string; exists: boolean };
+		};
+		expect(initial.user.content).toBe("prefer concise replies");
+		expect(initial.project?.exists).toBe(false);
+
+		await expect(request("memory.write", { scope: "user", content: "use Chinese" })).resolves.toEqual({
+			saved: true,
+		});
+		await expect(
+			request("memory.write", { scope: "project", cwd: PROJECT_CWD, content: "run vitest" }),
+		).resolves.toEqual({ saved: true });
+		await expect(request("memory.write", { scope: "project", content: "no cwd" })).rejects.toMatchObject({
+			code: "invalid_frame",
+		});
+		await expect(
+			request("memory.write", { scope: "project", cwd: "/unknown/path", content: "blocked" }),
+		).rejects.toMatchObject({ code: "invalid_frame" });
+
+		const updated = (await request("memory.read", { cwd: PROJECT_CWD })) as {
+			user: { content: string };
+			project?: { content: string };
+		};
+		expect(updated.user.content).toBe("use Chinese");
+		expect(updated.project?.content).toBe("run vitest");
+		mirror.stop();
 	});
 });

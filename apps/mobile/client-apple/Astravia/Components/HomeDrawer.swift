@@ -9,17 +9,14 @@ extension EnvironmentValues {
 	@Entry var slotWidth: CGFloat = 0
 }
 
-/// Home as a full-width drawer over the slot on compact widths, or a pinned sidebar beside
-/// the slot on wide windows. Keeping both panes in one `ZStack` preserves view identity,
-/// scroll position, and composer drafts when rotating or resizing across the breakpoint.
+/// Layered drawer occupying ~84% width on compact devices; the main canvas shifts right
+/// with rounded corners and closes when tapped. Pinned beside the slot on wide iPad windows.
 struct HomeDrawer<Content: View, Drawer: View>: View {
-	/// Off while unpaired: there is no Home to open.
 	var enabled: Bool
 	@ViewBuilder var content: Content
 	@ViewBuilder var drawer: Drawer
 	@Environment(Router.self) private var router
 	@Environment(\.horizontalSizeClass) private var horizontalSizeClass
-	/// The finger's travel while dragging the drawer open or shut.
 	@State private var drag: CGFloat = 0
 
 	var body: some View {
@@ -28,44 +25,56 @@ struct HomeDrawer<Content: View, Drawer: View>: View {
 			let canPin = horizontalSizeClass == .regular && AdaptiveLayout.showsSidebarBeside(windowWidth: width, paired: enabled)
 			let pinned = canPin && router.sidebarVisible
 			let sidebar = CGFloat(AdaptiveLayout.sidebarWidth(for: width))
+			let drawerWidth = canPin ? sidebar : min(width * 0.84, 340)
 			let base: CGFloat = router.drawerOpen ? 1 : 0
-			let progress: CGFloat = canPin ? 0 : (width > 0 ? min(max(base + drag / width, 0), 1) : base)
+			let progress: CGFloat = canPin ? 0 : (drawerWidth > 0 ? min(max(base + drag / drawerWidth, 0), 1) : base)
 			let open = !canPin && router.drawerOpen
 			let slotWidth = pinned ? max(0, width - sidebar) : width
+			let cornerRadius: CGFloat = canPin ? 0 : progress * 24
+
 			ZStack(alignment: .leading) {
-				content
-					.frame(width: slotWidth)
-					.environment(\.slotWidth, slotWidth)
-					.overlay {
-						if !canPin {
-							Color.black.opacity(0.3 * progress)
-								.ignoresSafeArea()
-								.allowsHitTesting(false)
-						}
-					}
-					.offset(x: pinned ? sidebar : (canPin ? 0 : progress * width * 0.25))
-					.allowsHitTesting(canPin || !open)
-					.accessibilityHidden(open)
-					.gesture(DrawerPan(
-						opens: true,
-						canBegin: { !canPin && enabled && !router.drawerOpen },
-						onChange: { drag = max(0, $0) },
-						onEnd: { settle(translation: $0, velocity: $1, width: width, beside: canPin) }
-					))
 				if enabled {
 					drawer
-						.frame(width: canPin ? sidebar : width)
-						.offset(x: canPin ? (router.sidebarVisible ? 0 : -sidebar) : (progress - 1) * width)
+						.frame(width: drawerWidth)
+						.offset(x: canPin ? (router.sidebarVisible ? 0 : -sidebar) : (progress - 1) * drawerWidth * 0.22)
+						.opacity(canPin ? 1 : Double(0.6 + 0.4 * progress))
 						.allowsHitTesting(pinned || open)
 						.accessibilityHidden(!pinned && !open)
 						.accessibilityAction(.escape) { if !canPin { router.closeDrawer() } }
 						.gesture(DrawerPan(
 							opens: false,
-							canBegin: { !canPin && router.drawerOpen && router.path.isEmpty },
+							canBegin: { !canPin && router.drawerOpen },
 							onChange: { drag = min(0, $0) },
-							onEnd: { settle(translation: $0, velocity: $1, width: width, beside: canPin) }
+							onEnd: { settle(translation: $0, velocity: $1, width: drawerWidth, beside: canPin) }
 						))
 				}
+
+				content
+					.frame(width: slotWidth)
+					.environment(\.slotWidth, slotWidth)
+					.clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+					.shadow(color: Color.black.opacity(canPin ? 0 : 0.14 * Double(progress)), radius: 18, x: -6, y: 0)
+					.overlay {
+						if !canPin && progress > 0.01 {
+							Color.black.opacity(0.03 * Double(progress))
+								.ignoresSafeArea()
+								.contentShape(Rectangle())
+								.onTapGesture {
+									withAnimation(.snappy) {
+										drag = 0
+										router.drawerOpen = false
+									}
+								}
+						}
+					}
+					.offset(x: pinned ? sidebar : (canPin ? 0 : progress * drawerWidth))
+					.accessibilityHidden(open)
+					.gesture(DrawerPan(
+						opens: true,
+						canBegin: { !canPin && enabled && !router.drawerOpen },
+						onChange: { drag = max(0, $0) },
+						onEnd: { settle(translation: $0, velocity: $1, width: drawerWidth, beside: canPin) }
+					))
 			}
 			.frame(width: width, height: proxy.size.height, alignment: .leading)
 			.environment(\.homeBeside, canPin)
@@ -79,11 +88,10 @@ struct HomeDrawer<Content: View, Drawer: View>: View {
 		}
 	}
 
-	/// Past halfway, or flicked, it goes the rest of the way; otherwise it springs back.
 	private func settle(translation: CGFloat, velocity: CGFloat, width: CGFloat, beside: Bool) {
 		guard !beside else { return }
 		let reached = (router.drawerOpen ? 1 : 0) + translation / max(width, 1)
-		let open = abs(velocity) > 500 ? velocity > 0 : reached > 0.5
+		let open = abs(velocity) > 500 ? velocity > 0 : reached > 0.45
 		withAnimation(.snappy) {
 			drag = 0
 			router.drawerOpen = open
@@ -91,28 +99,31 @@ struct HomeDrawer<Content: View, Drawer: View>: View {
 	}
 }
 
-/// Opens Home from the slot's top-left corner, or toggles the pinned sidebar on wide iPad windows.
+/// Minimalist double-line drawer toggle on compact devices, sidebar toggle on iPad.
 struct DrawerButton: View {
 	@Environment(Router.self) private var router
 	@Environment(\.homeBeside) private var homeBeside
 
 	var body: some View {
-		Button(L10n.Home.title, systemImage: homeBeside ? "sidebar.left" : "line.3.horizontal") {
+		Button {
 			tapHaptic()
 			if homeBeside {
 				router.toggleSidebar()
 			} else {
 				router.openDrawer()
 			}
+		} label: {
+			if homeBeside {
+				Image(systemName: "sidebar.left")
+			} else {
+				DoubleLineMenuIcon(color: Theme.ink)
+			}
 		}
-		.id(homeBeside)
+		.accessibilityLabel(L10n.Home.title)
 		.accessibilityIdentifier("drawer.open")
 	}
 }
 
-/// Opening: a rightward drag that starts at the screen's left edge.
-/// Closing: a leftward drag anywhere on Home's first page, except over a row that scrolls sideways.
-/// A plain pan rather than a screen-edge one, which never fires when attached from SwiftUI.
 private struct DrawerPan: UIGestureRecognizerRepresentable {
 	var opens: Bool
 	var canBegin: () -> Bool
@@ -156,7 +167,6 @@ private struct DrawerPan: UIGestureRecognizerRepresentable {
 				let start = pan.location(in: nil).x - pan.translation(in: nil).x
 				return start <= 24
 			}
-			// A row that scrolls sideways, like the filter chips, keeps its own swipe.
 			var hit = view.hitTest(pan.location(in: view), with: nil)
 			while let current = hit, current !== view {
 				if let scroll = current as? UIScrollView, scrollsSideways(scroll) { return false }
@@ -165,7 +175,6 @@ private struct DrawerPan: UIGestureRecognizerRepresentable {
 			return true
 		}
 
-		/// Alongside the list's own scrolling, which a sideways drag barely moves.
 		func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
 			guard let scroll = other.view as? UIScrollView else { return false }
 			return !scrollsSideways(scroll)

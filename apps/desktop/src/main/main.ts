@@ -920,6 +920,7 @@ if (!gotSingleLock) {
 			},
 			process.env.ASTRAVIA_REMOTE_RELAY_BASE_URL ? [] : LEGACY_REMOTE_RELAY_BASE_URLS,
 			remotePluginViews,
+			schedulerService,
 		);
 
 		remoteAccountPresence = new RemoteAccountPresence({

@@ -44,6 +44,13 @@ const requestMethods = new Set([
 	"plugin.asset",
 	"tool.call",
 	"plugin.call",
+	"automation.list",
+	"automation.toggle",
+	"automation.run",
+	"automation.create",
+	"automation.delete",
+	"memory.read",
+	"memory.write",
 ]);
 const eventNames = new Set([
 	"device.status",
@@ -143,6 +150,9 @@ function capabilities(value: unknown): RemoteCapabilities {
 		actions: input.actions === undefined ? undefined : requiredBoolean(input.actions, "capabilities.actions"),
 		pluginViews:
 			input.pluginViews === undefined ? undefined : requiredBoolean(input.pluginViews, "capabilities.pluginViews"),
+		automations:
+			input.automations === undefined ? undefined : requiredBoolean(input.automations, "capabilities.automations"),
+		memory: input.memory === undefined ? undefined : requiredBoolean(input.memory, "capabilities.memory"),
 	};
 }
 

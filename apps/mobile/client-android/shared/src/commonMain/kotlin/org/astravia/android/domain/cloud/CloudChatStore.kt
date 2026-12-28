@@ -49,6 +49,11 @@ class CloudChatStore(
     private var started = false
     private val deviceId: String = loadOrCreateDeviceId()
     private var pendingOAuth: PendingOAuthSession? = loadPendingOAuth()
+    private var memoryProvider: (() -> String?)? = null
+
+    fun setMemoryProvider(provider: () -> String?) {
+        memoryProvider = provider
+    }
 
     private var accessToken: String?
         get() = secrets.get(KEY_ACCESS_TOKEN)?.takeIf { it.isNotBlank() }
@@ -255,9 +260,21 @@ class CloudChatStore(
                     val kept =
                         current.selectedModelId.takeIf { id ->
                             models.any { it.modelId == id || it.id == id }
-                        } ?: models.firstOrNull()?.modelId.orEmpty()
+                        } ?: models.firstOrNull { it.category == "text" }?.modelId
+                            ?: models.firstOrNull()?.modelId.orEmpty()
                     if (kept.isNotBlank()) saveModelId(kept)
-                    current.copy(models = models, selectedModelId = kept)
+                    val nextMedia =
+                        current.mediaOptions.copy(
+                            imageModel =
+                                current.mediaOptions.imageModel.ifBlank {
+                                    models.firstOrNull { it.category == "image" }?.modelId.orEmpty()
+                                },
+                            videoModel =
+                                current.mediaOptions.videoModel.ifBlank {
+                                    models.firstOrNull { it.category == "video" }?.modelId.orEmpty()
+                                },
+                        )
+                    current.copy(models = models, selectedModelId = kept, mediaOptions = nextMedia)
                 }
             }
         }
@@ -380,11 +397,119 @@ class CloudChatStore(
                     val nextModel = conv.model.ifBlank { current.selectedModelId }
                     current.copy(messages = msgs, selectedModelId = nextModel, loadingMessages = false)
                 }
+                resumePendingMediaTasks(conversationId)
             } catch (error: Throwable) {
                 if (error is CancellationException) throw error
                 _state.update { it.copy(loadingMessages = false, error = error.message) }
             }
         }
+    }
+
+    fun setAgentMode(next: CloudAgentMode) {
+        _state.update { current ->
+            val nextRatio =
+                if (next == CloudAgentMode.Video && (current.mediaOptions.aspectRatio == "1:1" || current.mediaOptions.aspectRatio == "3:4")) {
+                    "16:9"
+                } else {
+                    current.mediaOptions.aspectRatio
+                }
+            current.copy(agentMode = next, mediaOptions = current.mediaOptions.copy(aspectRatio = nextRatio))
+        }
+    }
+
+    fun setMediaOptions(next: CloudMediaOptions) {
+        _state.update { it.copy(mediaOptions = next) }
+    }
+
+    fun setWebSearchEnabled(enabled: Boolean) {
+        _state.update { it.copy(webSearchEnabled = enabled) }
+    }
+
+    suspend fun downloadAssetBytes(url: String): ByteArray = api.downloadBytes(url)
+
+    fun resumePendingMediaTasks(conversationId: String) {
+        val pending =
+            _state.value.messages.flatMap { msg ->
+                msg.attachments.mapNotNull { att ->
+                    if (att.kind == "video" && att.status == "running" && att.taskId.isNotBlank()) {
+                        Triple(msg.id, att.taskId, att.protocol.ifBlank { "openai" })
+                    } else {
+                        null
+                    }
+                }
+            }
+        if (pending.isEmpty()) return
+        for ((msgId, taskId, proto) in pending) {
+            scope.launch {
+                repeat(60) {
+                    if (_state.value.activeConversationId != conversationId) return@launch
+                    val polled =
+                        runCatching {
+                            withAuth { token ->
+                                api.pollMediaTask(_state.value.serverUrl, token, taskId, proto, conversationId)
+                            }
+                        }.getOrNull()
+                    if (polled != null && polled.status == "succeeded" && polled.attachment != null) {
+                        _state.update { current ->
+                            current.copy(
+                                messages =
+                                    current.messages.map { msg ->
+                                        if (msg.id == msgId) {
+                                            msg.copy(
+                                                attachments = upsertAttachment(msg.attachments, polled.attachment),
+                                                toolCalls =
+                                                    msg.toolCalls.map { tc ->
+                                                        if (tc.taskId == taskId || tc.name == "generate_video") {
+                                                            tc.copy(status = "succeeded", progress = 1.0)
+                                                        } else {
+                                                            tc
+                                                        }
+                                                    },
+                                            )
+                                        } else {
+                                            msg
+                                        }
+                                    },
+                            )
+                        }
+                        return@launch
+                    }
+                    if (polled != null && polled.status == "failed") {
+                        _state.update { current ->
+                            current.copy(
+                                messages =
+                                    current.messages.map { msg ->
+                                        if (msg.id == msgId) {
+                                            msg.copy(
+                                                attachments =
+                                                    msg.attachments.map { att ->
+                                                        if (att.taskId == taskId) att.copy(status = "failed") else att
+                                                    },
+                                            )
+                                        } else {
+                                            msg
+                                        }
+                                    },
+                            )
+                        }
+                        return@launch
+                    }
+                    delay(3_000)
+                }
+            }
+        }
+    }
+
+    private fun upsertAttachment(list: List<CloudAttachment>, next: CloudAttachment): List<CloudAttachment> {
+        if (next.taskId.isNotBlank()) {
+            val idx = list.indexOfFirst { it.taskId == next.taskId }
+            if (idx >= 0) return list.toMutableList().apply { set(idx, next) }
+        }
+        if (next.assetId.isNotBlank()) {
+            val idx = list.indexOfFirst { it.assetId == next.assetId }
+            if (idx >= 0) return list.toMutableList().apply { set(idx, next) }
+        }
+        return list + next
     }
 
     fun sendMessage(rawText: String, attachments: List<CloudAttachment> = emptyList()) {
@@ -398,6 +523,9 @@ class CloudChatStore(
             return
         }
         val isImageModel = activeModel?.category == "image"
+        val effectiveMode = if (isImageModel && _state.value.agentMode == CloudAgentMode.Agent) CloudAgentMode.Image else _state.value.agentMode
+        val activeWebSearch = _state.value.webSearchEnabled
+        val activeMedia = _state.value.mediaOptions
 
         val now = nowEpochMs()
         val userMsg =
@@ -414,7 +542,14 @@ class CloudChatStore(
             CloudMessage(id = assistantId, role = "assistant", content = "", model = modelId, createdAt = now + 1, streaming = true)
         val historySnapshot = _state.value.messages.filter { !it.streaming && (it.content.isNotBlank() || it.attachments.isNotEmpty()) } + userMsg
         val activeConv = _state.value.conversations.firstOrNull { it.id == _state.value.activeConversationId }
-        val effectiveSystemPrompt = activeConv?.systemPrompt?.ifBlank { _state.value.defaultSystemPrompt } ?: _state.value.defaultSystemPrompt
+        val baseSystemPrompt = activeConv?.systemPrompt?.ifBlank { _state.value.defaultSystemPrompt } ?: _state.value.defaultSystemPrompt
+        val userMemory = memoryProvider?.invoke()?.trim().orEmpty()
+        val effectiveSystemPrompt =
+            when {
+                userMemory.isEmpty() -> baseSystemPrompt
+                baseSystemPrompt.isBlank() -> "User memory:\n$userMemory"
+                else -> "$baseSystemPrompt\n\nUser memory:\n$userMemory"
+            }
         val effort = _state.value.reasoningEffort
 
         _state.update {
@@ -432,6 +567,7 @@ class CloudChatStore(
                 var contentAcc = ""
                 var reasoningAcc = ""
                 var generatedAttachments: List<CloudAttachment> = emptyList()
+                var toolCallsAcc: List<CloudToolCallRecord> = emptyList()
                 try {
                     if (convId == null) {
                         val created =
@@ -453,56 +589,138 @@ class CloudChatStore(
                             )
                         }
                     }
-                    if (isImageModel) {
-                        val imageAtt =
-                            withAuth { token ->
-                                api.generateImage(
-                                    serverUrl = _state.value.serverUrl,
-                                    accessToken = token,
-                                    model = modelId,
-                                    prompt = text.ifBlank { "Generate an image" },
-                                )
-                            }
-                        generatedAttachments = listOf(imageAtt)
-                        contentAcc = ""
-                        _state.update { current ->
-                            current.copy(
-                                messages =
-                                    current.messages.map { msg ->
-                                        if (msg.id == assistantId) {
-                                            msg.copy(content = contentAcc, attachments = generatedAttachments, streaming = false)
-                                        } else {
-                                            msg
-                                        }
-                                    },
-                            )
-                        }
-                    } else {
+                    try {
                         withAuth { token ->
-                            api.streamChatCompletion(
+                            api.streamCloudAgentRun(
                                 serverUrl = _state.value.serverUrl,
                                 accessToken = token,
+                                conversationId = convId,
                                 model = modelId,
+                                mode = effectiveMode,
                                 messages = historySnapshot,
                                 systemPrompt = effectiveSystemPrompt,
                                 reasoningEffort = effort,
-                                onDelta = { delta ->
-                                    contentAcc += delta
-                                    updateStreamingMessage(assistantId, contentAcc, reasoningAcc, streaming = true)
-                                },
-                                onReasoningDelta = { delta ->
-                                    reasoningAcc += delta
-                                    updateStreamingMessage(assistantId, contentAcc, reasoningAcc, streaming = true)
+                                webSearchEnabled = activeWebSearch,
+                                mediaOptions = activeMedia,
+                                onEvent = { ev ->
+                                    when (ev) {
+                                        is CloudAgentEvent.Thinking -> {
+                                            reasoningAcc += ev.delta
+                                            updateStreamingMessage(assistantId, contentAcc, reasoningAcc, generatedAttachments, toolCallsAcc, streaming = true)
+                                        }
+                                        is CloudAgentEvent.Text -> {
+                                            contentAcc += ev.delta
+                                            updateStreamingMessage(assistantId, contentAcc, reasoningAcc, generatedAttachments, toolCallsAcc, streaming = true)
+                                        }
+                                        is CloudAgentEvent.ToolCall -> {
+                                            val idx = toolCallsAcc.indexOfFirst { it.id == ev.id }
+                                            toolCallsAcc =
+                                                if (idx >= 0) {
+                                                    toolCallsAcc.toMutableList().apply { set(idx, get(idx).copy(status = "running")) }
+                                                } else {
+                                                    toolCallsAcc + CloudToolCallRecord(id = ev.id, name = ev.name, status = "running")
+                                                }
+                                            updateStreamingMessage(assistantId, contentAcc, reasoningAcc, generatedAttachments, toolCallsAcc, streaming = true)
+                                        }
+                                        is CloudAgentEvent.ToolProgress -> {
+                                            val idx = toolCallsAcc.indexOfFirst { it.id == ev.id }
+                                            toolCallsAcc =
+                                                if (idx >= 0) {
+                                                    toolCallsAcc.toMutableList().apply {
+                                                        set(
+                                                            idx,
+                                                            get(idx).copy(
+                                                                status = ev.status,
+                                                                progress = ev.progress,
+                                                                taskId = ev.taskId.ifBlank { get(idx).taskId },
+                                                                summary = ev.detail.ifBlank { get(idx).summary },
+                                                            ),
+                                                        )
+                                                    }
+                                                } else {
+                                                    toolCallsAcc + CloudToolCallRecord(id = ev.id, name = ev.name, status = ev.status, summary = ev.detail, progress = ev.progress, taskId = ev.taskId)
+                                                }
+                                            updateStreamingMessage(assistantId, contentAcc, reasoningAcc, generatedAttachments, toolCallsAcc, streaming = true)
+                                        }
+                                        is CloudAgentEvent.ToolResult -> {
+                                            val idx = toolCallsAcc.indexOfFirst { it.id == ev.id }
+                                            val status = if (ev.ok) "succeeded" else "failed"
+                                            toolCallsAcc =
+                                                if (idx >= 0) {
+                                                    toolCallsAcc.toMutableList().apply {
+                                                        set(
+                                                            idx,
+                                                            get(idx).copy(
+                                                                status = status,
+                                                                summary = ev.summary,
+                                                                error = ev.error,
+                                                                progress = if (ev.ok) 1.0 else get(idx).progress,
+                                                            ),
+                                                        )
+                                                    }
+                                                } else {
+                                                    toolCallsAcc + CloudToolCallRecord(id = ev.id, name = ev.name, status = status, summary = ev.summary, progress = if (ev.ok) 1.0 else 0.0, error = ev.error)
+                                                }
+                                            updateStreamingMessage(assistantId, contentAcc, reasoningAcc, generatedAttachments, toolCallsAcc, streaming = true)
+                                        }
+                                        is CloudAgentEvent.Artifact -> {
+                                            generatedAttachments = upsertAttachment(generatedAttachments, ev.attachment)
+                                            updateStreamingMessage(assistantId, contentAcc, reasoningAcc, generatedAttachments, toolCallsAcc, streaming = true)
+                                        }
+                                        is CloudAgentEvent.Error -> {
+                                            _state.update { it.copy(error = ev.message) }
+                                        }
+                                        is CloudAgentEvent.Done -> Unit
+                                    }
                                 },
                             )
                         }
-                        updateStreamingMessage(assistantId, contentAcc, reasoningAcc, streaming = false)
+                        updateStreamingMessage(assistantId, contentAcc, reasoningAcc, generatedAttachments, toolCallsAcc, streaming = false)
+                    } catch (apiErr: CloudApiException) {
+                        if (apiErr.statusCode != 404) throw apiErr
+                        if (isImageModel || effectiveMode == CloudAgentMode.Image) {
+                            val imgModel = activeMedia.imageModel.ifBlank { modelId }
+                            val imageAtt =
+                                withAuth { token ->
+                                    api.generateImage(
+                                        serverUrl = _state.value.serverUrl,
+                                        accessToken = token,
+                                        model = imgModel,
+                                        prompt = text.ifBlank { "Generate an image" },
+                                    )
+                                }
+                            generatedAttachments = listOf(imageAtt)
+                            updateStreamingMessage(assistantId, contentAcc, reasoningAcc, generatedAttachments, toolCallsAcc, streaming = false)
+                        } else {
+                            withAuth { token ->
+                                api.streamChatCompletion(
+                                    serverUrl = _state.value.serverUrl,
+                                    accessToken = token,
+                                    model = modelId,
+                                    messages = historySnapshot,
+                                    systemPrompt = effectiveSystemPrompt,
+                                    reasoningEffort = effort,
+                                    onDelta = { delta ->
+                                        contentAcc += delta
+                                        updateStreamingMessage(assistantId, contentAcc, reasoningAcc, generatedAttachments, toolCallsAcc, streaming = true)
+                                    },
+                                    onReasoningDelta = { delta ->
+                                        reasoningAcc += delta
+                                        updateStreamingMessage(assistantId, contentAcc, reasoningAcc, generatedAttachments, toolCallsAcc, streaming = true)
+                                    },
+                                )
+                            }
+                            updateStreamingMessage(assistantId, contentAcc, reasoningAcc, generatedAttachments, toolCallsAcc, streaming = false)
+                        }
                     }
-                    persistTurn(convId, userMsg, assistantId, contentAcc, reasoningAcc, modelId, generatedAttachments)
+                    persistTurn(convId, userMsg, assistantId, contentAcc, reasoningAcc, modelId, generatedAttachments, toolCallsAcc)
+                    if (generatedAttachments.any { it.kind == "video" && it.status == "running" && it.taskId.isNotBlank() }) {
+                        resumePendingMediaTasks(convId)
+                    }
                 } catch (_: CancellationException) {
-                    updateStreamingMessage(assistantId, contentAcc, reasoningAcc, streaming = false)
-                    if (convId != null && contentAcc.isNotBlank()) {
-                        runCatching { persistTurn(convId, userMsg, assistantId, contentAcc, reasoningAcc, modelId, generatedAttachments) }
+                    updateStreamingMessage(assistantId, contentAcc, reasoningAcc, generatedAttachments, toolCallsAcc, streaming = false)
+                    if (convId != null && (contentAcc.isNotBlank() || generatedAttachments.isNotEmpty())) {
+                        runCatching { persistTurn(convId, userMsg, assistantId, contentAcc, reasoningAcc, modelId, generatedAttachments, toolCallsAcc) }
                     }
                 } catch (error: Throwable) {
                     val errMsg = error.message ?: "Request failed"
@@ -515,7 +733,14 @@ class CloudChatStore(
                             messages =
                                 current.messages.map { msg ->
                                     if (msg.id == assistantId) {
-                                        msg.copy(streaming = false, content = contentAcc, reasoning = reasoningAcc, error = errMsg)
+                                        msg.copy(
+                                            streaming = false,
+                                            content = contentAcc,
+                                            reasoning = reasoningAcc,
+                                            attachments = generatedAttachments,
+                                            toolCalls = toolCallsAcc,
+                                            error = errMsg,
+                                        )
                                     } else {
                                         msg
                                     }
@@ -565,6 +790,7 @@ class CloudChatStore(
         reasoning: String,
         modelId: String,
         attachments: List<CloudAttachment> = emptyList(),
+        toolCalls: List<CloudToolCallRecord> = emptyList(),
     ) {
         val assistantFinal =
             CloudMessage(
@@ -575,6 +801,7 @@ class CloudChatStore(
                 reasoning = reasoning,
                 model = modelId,
                 attachments = attachments,
+                toolCalls = toolCalls,
                 createdAt = nowEpochMs(),
             )
         val (updatedConv, _) =
@@ -595,12 +822,29 @@ class CloudChatStore(
         }
     }
 
-    private fun updateStreamingMessage(id: String, content: String, reasoning: String, streaming: Boolean) {
+    private fun updateStreamingMessage(
+        id: String,
+        content: String,
+        reasoning: String,
+        attachments: List<CloudAttachment> = emptyList(),
+        toolCalls: List<CloudToolCallRecord> = emptyList(),
+        streaming: Boolean,
+    ) {
         _state.update { current ->
             current.copy(
                 messages =
                     current.messages.map { msg ->
-                        if (msg.id == id) msg.copy(content = content, reasoning = reasoning, streaming = streaming) else msg
+                        if (msg.id == id) {
+                            msg.copy(
+                                content = content,
+                                reasoning = reasoning,
+                                attachments = if (attachments.isNotEmpty()) attachments else msg.attachments,
+                                toolCalls = if (toolCalls.isNotEmpty()) toolCalls else msg.toolCalls,
+                                streaming = streaming,
+                            )
+                        } else {
+                            msg
+                        }
                     },
             )
         }

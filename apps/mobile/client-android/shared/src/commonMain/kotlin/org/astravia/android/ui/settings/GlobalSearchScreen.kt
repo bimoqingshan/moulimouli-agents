@@ -1,0 +1,287 @@
+package org.astravia.android.ui.settings
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.DesktopWindows
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import org.jetbrains.compose.resources.stringResource
+import org.astravia.android.domain.cloud.CloudConversationSummary
+import org.astravia.android.domain.remote.RemoteProjectSummary
+import org.astravia.android.domain.remote.RemoteSessionSummary
+import org.astravia.android.resources.Res
+import org.astravia.android.resources.back
+import org.astravia.android.resources.close
+import org.astravia.android.resources.cloud_chat_untitled
+import org.astravia.android.resources.search_empty_prompt
+import org.astravia.android.resources.search_no_results
+import org.astravia.android.resources.search_placeholder
+import org.astravia.android.resources.search_tab_all
+import org.astravia.android.resources.search_tab_cloud
+import org.astravia.android.resources.search_tab_computer
+import org.astravia.android.resources.search_tab_projects
+import org.astravia.android.resources.search_title
+import org.astravia.android.ui.design.MouliBadgeColors
+import org.astravia.android.ui.design.SettingsIconBadge
+import org.astravia.android.ui.design.form.Picker
+import org.astravia.android.ui.design.form.Segment
+import org.astravia.android.ui.theme.astraviaExtra
+
+private enum class SearchTab { All, Cloud, Computer, Projects }
+
+private sealed interface SearchHit {
+    val key: String
+
+    data class Cloud(val conv: CloudConversationSummary) : SearchHit {
+        override val key: String = "cloud:${conv.id}"
+    }
+
+    data class Session(val session: RemoteSessionSummary) : SearchHit {
+        override val key: String = "session:${session.id}"
+    }
+
+    data class Project(val project: RemoteProjectSummary) : SearchHit {
+        override val key: String = "project:${project.cwd}"
+    }
+}
+
+@Composable
+fun GlobalSearchScreen(
+    conversations: List<CloudConversationSummary>,
+    sessions: List<RemoteSessionSummary>,
+    projects: List<RemoteProjectSummary>,
+    onBack: () -> Unit,
+    onOpenCloudConversation: (String) -> Unit,
+    onOpenDesktopSession: (String) -> Unit,
+    onOpenProject: (String) -> Unit,
+) {
+    var query by remember { mutableStateOf("") }
+    var tab by remember { mutableStateOf(SearchTab.All) }
+    val focusRequester = remember { FocusRequester() }
+
+    LaunchedEffect(Unit) {
+        runCatching { focusRequester.requestFocus() }
+    }
+
+    val hits =
+        remember(query, tab, conversations, sessions, projects) {
+            val q = query.trim().lowercase()
+            if (q.isEmpty()) return@remember emptyList<SearchHit>()
+            buildList {
+                if (tab == SearchTab.All || tab == SearchTab.Cloud) {
+                    conversations.filter {
+                        it.title.lowercase().contains(q) || it.lastMessagePreview.lowercase().contains(q)
+                    }.forEach { add(SearchHit.Cloud(it)) }
+                }
+                if (tab == SearchTab.All || tab == SearchTab.Computer) {
+                    sessions.filter {
+                        it.title.lowercase().contains(q) ||
+                            it.preview.orEmpty().lowercase().contains(q) ||
+                            it.projectName.lowercase().contains(q)
+                    }.forEach { add(SearchHit.Session(it)) }
+                }
+                if (tab == SearchTab.All || tab == SearchTab.Projects) {
+                    projects.filter {
+                        !it.isConversation && (it.name.lowercase().contains(q) || it.cwd.lowercase().contains(q))
+                    }.forEach { add(SearchHit.Project(it)) }
+                }
+            }
+        }
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.astraviaExtra.pageBackground)
+            .statusBarsPadding(),
+    ) {
+        Box(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp)) {
+            IconButton(onClick = onBack, modifier = Modifier.align(Alignment.CenterStart)) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(Res.string.back))
+            }
+            Text(
+                stringResource(Res.string.search_title),
+                fontSize = 18.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.align(Alignment.Center),
+            )
+        }
+
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                placeholder = { Text(stringResource(Res.string.search_placeholder)) },
+                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                trailingIcon = {
+                    if (query.isNotEmpty()) {
+                        IconButton(onClick = { query = "" }) {
+                            Icon(Icons.Filled.Close, contentDescription = stringResource(Res.string.close))
+                        }
+                    }
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
+            )
+            Picker(
+                listOf(
+                    Segment(stringResource(Res.string.search_tab_all), tab == SearchTab.All, "search.all") { tab = SearchTab.All },
+                    Segment(stringResource(Res.string.search_tab_cloud), tab == SearchTab.Cloud, "search.cloud") { tab = SearchTab.Cloud },
+                    Segment(stringResource(Res.string.search_tab_computer), tab == SearchTab.Computer, "search.computer") { tab = SearchTab.Computer },
+                    Segment(stringResource(Res.string.search_tab_projects), tab == SearchTab.Projects, "search.projects") { tab = SearchTab.Projects },
+                ),
+            )
+        }
+
+        when {
+            query.isBlank() -> {
+                Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
+                    Text(
+                        stringResource(Res.string.search_empty_prompt),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            hits.isEmpty() -> {
+                Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
+                    Text(
+                        stringResource(Res.string.search_no_results),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            else -> {
+                LazyColumn(
+                    Modifier.fillMaxSize().navigationBarsPadding(),
+                    contentPadding = PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    items(hits, key = { it.key }) { hit ->
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        when (hit) {
+                                            is SearchHit.Cloud -> onOpenCloudConversation(hit.conv.id)
+                                            is SearchHit.Session -> onOpenDesktopSession(hit.session.id)
+                                            is SearchHit.Project -> onOpenProject(hit.project.cwd)
+                                        }
+                                    },
+                        ) {
+                            Row(
+                                Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                when (hit) {
+                                    is SearchHit.Cloud -> {
+                                        SettingsIconBadge(Icons.Outlined.ChatBubbleOutline, MouliBadgeColors.Blue, size = 34.dp)
+                                        Column(Modifier.weight(1f)) {
+                                            Text(
+                                                hit.conv.title.ifBlank { stringResource(Res.string.cloud_chat_untitled) },
+                                                fontSize = 15.5.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            if (hit.conv.lastMessagePreview.isNotBlank()) {
+                                                Text(
+                                                    hit.conv.lastMessagePreview,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                        }
+                                    }
+                                    is SearchHit.Session -> {
+                                        SettingsIconBadge(Icons.Outlined.DesktopWindows, MouliBadgeColors.Teal, size = 34.dp)
+                                        Column(Modifier.weight(1f)) {
+                                            Text(
+                                                hit.session.title.ifBlank { hit.session.preview.orEmpty() },
+                                                fontSize = 15.5.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            Text(
+                                                hit.session.projectName,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
+                                    is SearchHit.Project -> {
+                                        SettingsIconBadge(Icons.Outlined.Folder, MouliBadgeColors.Orange, size = 34.dp)
+                                        Column(Modifier.weight(1f)) {
+                                            Text(
+                                                hit.project.name,
+                                                fontSize = 15.5.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            Text(
+                                                hit.project.cwd,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

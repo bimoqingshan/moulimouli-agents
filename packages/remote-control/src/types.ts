@@ -22,6 +22,8 @@ export interface RemoteCapabilities {
 	readonly toolResult?: boolean;
 	readonly actions?: boolean;
 	readonly pluginViews?: boolean;
+	readonly automations?: boolean;
+	readonly memory?: boolean;
 }
 
 /**
@@ -102,7 +104,14 @@ export type RemoteRequestMethod =
 	| "plugin.views"
 	| "plugin.asset"
 	| "tool.call"
-	| "plugin.call";
+	| "plugin.call"
+	| "automation.list"
+	| "automation.toggle"
+	| "automation.run"
+	| "automation.create"
+	| "automation.delete"
+	| "memory.read"
+	| "memory.write";
 
 export interface RemoteRequest {
 	readonly type: "request";

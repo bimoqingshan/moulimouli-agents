@@ -73,7 +73,8 @@ internal class FakeCloudApi : CloudApi {
     override suspend fun fetchModels(serverUrl: String, accessToken: String): List<CloudModelOption> =
         listOf(
             CloudModelOption(id = "gpt-4o-mini", modelId = "gpt-4o-mini", name = "GPT-4o mini"),
-            CloudModelOption(id = "flux-1", modelId = "flux-1", name = "Flux", category = "image"),
+            CloudModelOption(id = "flux-1", modelId = "flux-1", name = "Flux", category = "image", mediaModes = listOf("text-to-image", "image-to-image")),
+            CloudModelOption(id = "sora-2", modelId = "sora-2", name = "Sora 2", category = "video", mediaModes = listOf("text-to-video", "image-to-video")),
         )
 
     override suspend fun fetchMarketSkills(serverUrl: String, accessToken: String): List<CloudMarketSkill> =
@@ -85,6 +86,8 @@ internal class FakeCloudApi : CloudApi {
     var lastSystemPrompt: String = ""
     var lastReasoningEffort: CloudReasoningEffort = CloudReasoningEffort.Auto
     var lastTruncatedFromId: String? = null
+    var simulateAgent404: Boolean = false
+    var agentEventsToEmit: List<CloudAgentEvent> = emptyList()
 
     override suspend fun listConversations(serverUrl: String, accessToken: String, query: String): List<CloudConversationSummary> =
         if (query.isBlank()) {
@@ -156,6 +159,54 @@ internal class FakeCloudApi : CloudApi {
         onDelta("Hello ")
         onDelta("world")
     }
+
+    override suspend fun streamCloudAgentRun(
+        serverUrl: String,
+        accessToken: String,
+        conversationId: String?,
+        model: String,
+        mode: CloudAgentMode,
+        messages: List<CloudMessage>,
+        systemPrompt: String,
+        reasoningEffort: CloudReasoningEffort,
+        webSearchEnabled: Boolean,
+        mediaOptions: CloudMediaOptions,
+        onEvent: (CloudAgentEvent) -> Unit,
+    ) {
+        lastSystemPrompt = systemPrompt
+        lastReasoningEffort = reasoningEffort
+        if (simulateAgent404) throw CloudApiException(404, 40400, "not found")
+        if (agentEventsToEmit.isNotEmpty()) {
+            agentEventsToEmit.forEach(onEvent)
+            return
+        }
+        if (mode == CloudAgentMode.Image) {
+            onEvent(CloudAgentEvent.ToolCall("tc-img", "generate_image", "Generating image"))
+            onEvent(CloudAgentEvent.Artifact(CloudAttachment(kind = "image", name = "generated.png", mimeType = "image/png", assetId = "a1", assetUrl = "https://api.example.com/api/v1/cloud-assets/a1/content?ticket=t", status = "succeeded")))
+            onEvent(CloudAgentEvent.ToolResult("tc-img", "generate_image", ok = true, summary = "Done", error = ""))
+            onEvent(CloudAgentEvent.Done("stop"))
+            return
+        }
+        onEvent(CloudAgentEvent.Thinking("thinking..."))
+        onEvent(CloudAgentEvent.Text("Hello "))
+        onEvent(CloudAgentEvent.Text("world"))
+        onEvent(CloudAgentEvent.Done("stop"))
+    }
+
+    override suspend fun pollMediaTask(
+        serverUrl: String,
+        accessToken: String,
+        taskId: String,
+        protocol: String,
+        conversationId: String?,
+    ): CloudMediaTaskPollResult =
+        CloudMediaTaskPollResult(
+            status = "succeeded",
+            progress = 1.0,
+            attachment = CloudAttachment(kind = "video", name = "out.mp4", mimeType = "video/mp4", assetId = "v1", assetUrl = "https://api.example.com/api/v1/cloud-assets/v1/content?ticket=t", taskId = taskId, protocol = protocol, status = "succeeded"),
+        )
+
+    override suspend fun downloadBytes(url: String): ByteArray = ByteArray(0)
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -347,5 +398,40 @@ class CloudChatStoreTest {
 
         val tokens = CloudCurrencyConfig(displayType = "TOKENS", symbol = "", quotaPerUnit = 500_000.0, usdExchangeRate = 1.0)
         assertEquals("6309784", tokens.formatQuota(6_309_784L))
+    }
+
+    @Test
+    fun agentModeMergesToolsArtifactsAndFallsBackOn404() = runTest {
+        val api = FakeCloudApi().apply {
+            agentEventsToEmit =
+                listOf(
+                    CloudAgentEvent.ToolCall("c1", "web_search", "Searching"),
+                    CloudAgentEvent.ToolResult("c1", "web_search", ok = true, summary = "5 results", error = ""),
+                    CloudAgentEvent.Artifact(CloudAttachment(kind = "slides", name = "deck.html", mimeType = "text/html", textContent = "<html></html>", assetId = "s1", title = "Demo", status = "succeeded")),
+                    CloudAgentEvent.Text("Created your slides."),
+                    CloudAgentEvent.Done("stop"),
+                )
+        }
+        val store = CloudChatStore(secrets = SettingsSecretStore(MapSettings()), settings = MapSettings(), api = api, scope = this)
+        store.login("alice", "Pass123456!")
+        runCurrent()
+        advanceUntilIdle()
+        assertEquals(1, store.state.value.videoModels.size)
+        assertEquals("sora-2", store.state.value.videoModels.first().modelId)
+
+        store.setAgentMode(CloudAgentMode.Slides)
+        store.sendMessage("Make a deck")
+        runCurrent()
+        advanceUntilIdle()
+        assertEquals("succeeded", store.state.value.messages.last().toolCalls.first().status)
+        assertEquals("slides", store.state.value.messages.last().attachments.first().kind)
+
+        api.agentEventsToEmit = emptyList()
+        api.simulateAgent404 = true
+        store.setAgentMode(CloudAgentMode.Agent)
+        store.sendMessage("Legacy hello")
+        runCurrent()
+        advanceUntilIdle()
+        assertEquals("Hello world", store.state.value.messages.last().content)
     }
 }

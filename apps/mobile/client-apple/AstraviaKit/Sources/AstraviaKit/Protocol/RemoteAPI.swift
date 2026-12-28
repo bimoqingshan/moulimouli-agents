@@ -173,6 +173,35 @@ public enum RemoteToolPhase: String, Sendable {
 	case generating, started, updated, phase, completed, failed
 }
 
+/// A rich image, video, or Office/PDF output extracted from a desktop tool call result.
+public nonisolated struct RemoteToolMedia: Equatable, Codable, Sendable, Identifiable {
+	public enum Kind: String, Codable, Sendable {
+		case image, video, file
+	}
+
+	public var kind: Kind
+	public var path: String
+	public var name: String
+	public var mimeType: String
+	public var title: String?
+	public var width: Double?
+	public var height: Double?
+	public var durationSeconds: Double?
+
+	public var id: String { path }
+
+	public init(kind: Kind, path: String, name: String, mimeType: String = "application/octet-stream", title: String? = nil, width: Double? = nil, height: Double? = nil, durationSeconds: Double? = nil) {
+		self.kind = kind
+		self.path = path
+		self.name = name
+		self.mimeType = mimeType
+		self.title = title
+		self.width = width
+		self.height = height
+		self.durationSeconds = durationSeconds
+	}
+}
+
 public struct RemoteToolEvent: Equatable, Sendable {
 	public var toolCallId: String
 	public var toolName: String
@@ -181,8 +210,9 @@ public struct RemoteToolEvent: Equatable, Sendable {
 	public var result: String?
 	public var label: String?
 	public var durationMs: Double?
+	public var media: [RemoteToolMedia]
 
-	public init(toolCallId: String, toolName: String, phase: RemoteToolPhase, args: String? = nil, result: String? = nil, label: String? = nil, durationMs: Double? = nil) {
+	public init(toolCallId: String, toolName: String, phase: RemoteToolPhase, args: String? = nil, result: String? = nil, label: String? = nil, durationMs: Double? = nil, media: [RemoteToolMedia] = []) {
 		self.toolCallId = toolCallId
 		self.toolName = toolName
 		self.phase = phase
@@ -190,6 +220,7 @@ public struct RemoteToolEvent: Equatable, Sendable {
 		self.result = result
 		self.label = label
 		self.durationMs = durationMs
+		self.media = media
 	}
 }
 
@@ -207,14 +238,16 @@ public struct RemoteToolCallSummary: Equatable, Sendable {
 	public var result: String?
 	public var isError: Bool
 	public var durationMs: Double?
+	public var media: [RemoteToolMedia]
 
-	public init(toolCallId: String, toolName: String, args: String? = nil, result: String? = nil, isError: Bool = false, durationMs: Double? = nil) {
+	public init(toolCallId: String, toolName: String, args: String? = nil, result: String? = nil, isError: Bool = false, durationMs: Double? = nil, media: [RemoteToolMedia] = []) {
 		self.toolCallId = toolCallId
 		self.toolName = toolName
 		self.args = args
 		self.result = result
 		self.isError = isError
 		self.durationMs = durationMs
+		self.media = media
 	}
 }
 
@@ -245,6 +278,139 @@ public struct RemoteDeviceStatus: Equatable, Sendable {
 	/// Whether the desktop answers `plugin.views`, `plugin.asset`, `tool.call` and `plugin.call`.
 	/// Older desktops drop the link on those methods, so nothing sends them unless it is set.
 	public var pluginViews: Bool = false
+	/// Whether the desktop answers `automation.*` scheduled task requests.
+	public var automations: Bool = false
+	/// Whether the desktop answers `memory.read` and `memory.write` requests.
+	public var memory: Bool = false
+}
+
+public struct RemoteAutomationTask: Equatable, Codable, Sendable, Identifiable {
+	public var id: String
+	public var name: String
+	public var prompt: String
+	public var enabled: Bool
+	public var scheduleKind: String
+	public var scheduleSummary: String
+	public var projectCwd: String
+	public var projectName: String
+	public var running: Bool
+	public var lastRunAt: Double?
+	public var lastStatus: String?
+	public var nextRunAt: Double?
+	public var suspendedReason: String?
+
+	public init(
+		id: String,
+		name: String,
+		prompt: String = "",
+		enabled: Bool = false,
+		scheduleKind: String = "custom",
+		scheduleSummary: String = "",
+		projectCwd: String = "",
+		projectName: String = "",
+		running: Bool = false,
+		lastRunAt: Double? = nil,
+		lastStatus: String? = nil,
+		nextRunAt: Double? = nil,
+		suspendedReason: String? = nil
+	) {
+		self.id = id
+		self.name = name
+		self.prompt = prompt
+		self.enabled = enabled
+		self.scheduleKind = scheduleKind
+		self.scheduleSummary = scheduleSummary
+		self.projectCwd = projectCwd
+		self.projectName = projectName
+		self.running = running
+		self.lastRunAt = lastRunAt
+		self.lastStatus = lastStatus
+		self.nextRunAt = nextRunAt
+		self.suspendedReason = suspendedReason
+	}
+}
+
+public struct RemoteAutomationCreateRequest: Equatable, Sendable {
+	public var name: String
+	public var prompt: String
+	public var scheduleKind: String
+	public var hour: Int
+	public var minute: Int
+	public var weekdays: [Int]
+	public var everyMinutes: Int
+	public var at: Double?
+	public var projectCwd: String?
+	public var enabled: Bool
+
+	public init(
+		name: String,
+		prompt: String,
+		scheduleKind: String = "daily",
+		hour: Int = 9,
+		minute: Int = 0,
+		weekdays: [Int] = [1],
+		everyMinutes: Int = 60,
+		at: Double? = nil,
+		projectCwd: String? = nil,
+		enabled: Bool = true
+	) {
+		self.name = name
+		self.prompt = prompt
+		self.scheduleKind = scheduleKind
+		self.hour = hour
+		self.minute = minute
+		self.weekdays = weekdays
+		self.everyMinutes = everyMinutes
+		self.at = at
+		self.projectCwd = projectCwd
+		self.enabled = enabled
+	}
+
+	public var json: JSONValue {
+		var dict: [String: JSONValue] = [
+			"name": .string(name),
+			"prompt": .string(prompt),
+			"scheduleKind": .string(scheduleKind),
+			"hour": .number(Double(hour)),
+			"minute": .number(Double(minute)),
+			"enabled": .bool(enabled),
+		]
+		if scheduleKind == "weekly" {
+			dict["weekdays"] = .array(weekdays.map { .number(Double($0)) })
+		}
+		if scheduleKind == "interval" {
+			dict["everyMinutes"] = .number(Double(everyMinutes))
+		}
+		if let at {
+			dict["at"] = .number(at)
+		}
+		if let projectCwd, !projectCwd.isEmpty {
+			dict["projectCwd"] = .string(projectCwd)
+		}
+		return .object(dict)
+	}
+}
+
+public struct RemoteMemoryFile: Equatable, Codable, Sendable {
+	public var content: String
+	public var exists: Bool
+	public var label: String?
+
+	public init(content: String = "", exists: Bool = false, label: String? = nil) {
+		self.content = content
+		self.exists = exists
+		self.label = label
+	}
+}
+
+public struct RemoteMemorySnapshot: Equatable, Codable, Sendable {
+	public var user: RemoteMemoryFile
+	public var project: RemoteMemoryFile?
+
+	public init(user: RemoteMemoryFile, project: RemoteMemoryFile? = nil) {
+		self.user = user
+		self.project = project
+	}
 }
 
 /// Why frames or taps might not reach the phone.
@@ -386,6 +552,25 @@ public enum RemoteAPI {
 		)
 	}
 
+	public static func readToolMedia(_ value: JSONValue?) -> [RemoteToolMedia] {
+		(value?.arrayValue ?? []).filter(\.isObject).compactMap { item -> RemoteToolMedia? in
+			guard let path = nonEmpty(item["path"]?.stringValue),
+			      let name = nonEmpty(item["name"]?.stringValue)
+			else { return nil }
+			let kind = item["kind"]?.stringValue.flatMap(RemoteToolMedia.Kind.init(rawValue:)) ?? .file
+			return RemoteToolMedia(
+				kind: kind,
+				path: path,
+				name: name,
+				mimeType: nonEmpty(item["mimeType"]?.stringValue) ?? "application/octet-stream",
+				title: nonEmpty(item["title"]?.stringValue),
+				width: item["width"]?.numberValue,
+				height: item["height"]?.numberValue,
+				durationSeconds: item["durationSeconds"]?.numberValue
+			)
+		}
+	}
+
 	public static func readToolEvent(_ value: JSONValue?) -> RemoteToolEvent? {
 		guard let value, value.isObject,
 		      let toolCallId = nonEmpty(value["toolCallId"]?.stringValue),
@@ -399,7 +584,8 @@ public enum RemoteAPI {
 			args: value["args"]?.stringValue,
 			result: value["result"]?.stringValue,
 			label: value["label"]?.stringValue,
-			durationMs: value["durationMs"]?.numberValue
+			durationMs: value["durationMs"]?.numberValue,
+			media: readToolMedia(value["media"])
 		)
 	}
 
@@ -437,7 +623,8 @@ public enum RemoteAPI {
 						args: call["args"]?.stringValue,
 						result: call["result"]?.stringValue,
 						isError: call["isError"]?.boolValue == true,
-						durationMs: call["durationMs"]?.numberValue
+						durationMs: call["durationMs"]?.numberValue,
+						media: readToolMedia(call["media"])
 					)
 				}
 				return .assistant(
@@ -468,7 +655,9 @@ public enum RemoteAPI {
 			desktopControl: value["desktopControl"]?.boolValue,
 			screen: value["screen"]?.boolValue == true,
 			relayBaseUrl: PairingURI.normalizeRelayBaseUrl(value["relayBaseUrl"]?.stringValue),
-			pluginViews: value["pluginViews"]?.boolValue == true
+			pluginViews: value["pluginViews"]?.boolValue == true,
+			automations: value["automations"]?.boolValue == true,
+			memory: value["memory"]?.boolValue == true
 		)
 	}
 
@@ -560,6 +749,46 @@ public enum RemoteAPI {
 	}
 
 	/// JS truthiness for strings: empty strings count as missing.
+	public static func readAutomationTask(_ value: JSONValue?) -> RemoteAutomationTask? {
+		guard let value, value.isObject,
+		      let id = nonEmpty(value["id"]?.stringValue),
+		      let name = nonEmpty(value["name"]?.stringValue)
+		else { return nil }
+		return RemoteAutomationTask(
+			id: id,
+			name: name,
+			prompt: value["prompt"]?.stringValue ?? "",
+			enabled: value["enabled"]?.boolValue == true,
+			scheduleKind: value["scheduleKind"]?.stringValue ?? "custom",
+			scheduleSummary: value["scheduleSummary"]?.stringValue ?? "",
+			projectCwd: value["projectCwd"]?.stringValue ?? "",
+			projectName: value["projectName"]?.stringValue ?? "",
+			running: value["running"]?.boolValue == true,
+			lastRunAt: value["lastRunAt"]?.numberValue,
+			lastStatus: value["lastStatus"]?.stringValue,
+			nextRunAt: value["nextRunAt"]?.numberValue,
+			suspendedReason: value["suspendedReason"]?.stringValue
+		)
+	}
+
+	public static func readAutomationTasks(_ value: JSONValue?) -> [RemoteAutomationTask] {
+		(value?["tasks"]?.arrayValue ?? []).compactMap(readAutomationTask)
+	}
+
+	private static func readMemoryFile(_ value: JSONValue?) -> RemoteMemoryFile? {
+		guard let value, value.isObject else { return nil }
+		return RemoteMemoryFile(
+			content: value["content"]?.stringValue ?? "",
+			exists: value["exists"]?.boolValue == true,
+			label: value["label"]?.stringValue
+		)
+	}
+
+	public static func readMemorySnapshot(_ value: JSONValue?) -> RemoteMemorySnapshot? {
+		guard let value, value.isObject, let user = readMemoryFile(value["user"]) else { return nil }
+		return RemoteMemorySnapshot(user: user, project: readMemoryFile(value["project"]))
+	}
+
 	private static func nonEmpty(_ text: String?) -> String? {
 		guard let text, !text.isEmpty else { return nil }
 		return text

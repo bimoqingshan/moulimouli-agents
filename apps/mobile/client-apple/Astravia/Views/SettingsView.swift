@@ -1,7 +1,7 @@
 import SwiftUI
 import AstraviaKit
 
-/// Settings as a sheet on wide iPad windows, matching `TaskBoardSheet`.
+/// Settings as a sheet on wide iPad windows or modal overlay from the unified drawer.
 struct SettingsSheet: View {
 	@Environment(Router.self) private var router
 
@@ -20,192 +20,298 @@ struct SettingsSheet: View {
 	}
 }
 
+/// Grouped white-card settings center with colorful rounded-square icon badges.
 struct SettingsView: View {
 	@Environment(AppModel.self) private var model
 	@Environment(CloudChatModel.self) private var cloud
 	@Environment(Router.self) private var router
-	@State private var confirmUnpair = false
+	@Environment(\.openURL) private var openURL
+
+	private var quotaSummary: String? {
+		guard let sub = cloud.subscription, let win = sub.windows.first, win.limit > 0 else { return nil }
+		return sub.currency.formatQuota(win.remaining)
+	}
+
+	private var fontLabel: String {
+		switch cloud.textScale {
+		case .small: L10n.MouliUI.appearanceFontSmall
+		case .standard: L10n.MouliUI.appearanceFontStandard
+		case .large: L10n.MouliUI.appearanceFontLarge
+		case .extraLarge: L10n.MouliUI.appearanceFontXLarge
+		}
+	}
 
 	var body: some View {
 		List {
-			accountSection
-			Section(L10n.Cloud.settingsAgentTitle) {
+			// Card 1: Profile
+			Section {
+				if cloud.authenticated, let user = cloud.user {
+					NavigationLink {
+						AccountSettingsView()
+					} label: {
+						HStack(spacing: 14) {
+							UserAvatarCircle(name: user.displayName, size: 46)
+							Text(user.displayName)
+								.font(.system(size: 17, weight: .medium))
+								.foregroundStyle(Theme.ink)
+							Spacer()
+							Text(L10n.MouliUI.settingsManage)
+								.font(.subheadline)
+								.foregroundStyle(Theme.dim)
+						}
+						.padding(.vertical, 4)
+					}
+					.accessibilityIdentifier("settings.account")
+				} else {
+					Button {
+						router.showCloudAuth = true
+					} label: {
+						HStack(spacing: 14) {
+							UserAvatarCircle(name: "", size: 46)
+							Text(L10n.MouliUI.drawerSignIn)
+								.font(.system(size: 17, weight: .medium))
+								.foregroundStyle(Theme.ink)
+							Spacer()
+							Text(L10n.MouliUI.settingsManage)
+								.font(.subheadline)
+								.foregroundStyle(Theme.dim)
+							Image(systemName: "chevron.right")
+								.font(.caption.weight(.semibold))
+								.foregroundStyle(Theme.faint)
+						}
+						.padding(.vertical, 4)
+					}
+					.accessibilityIdentifier("settings.cloudSignIn")
+				}
+			}
+
+			// Card 2: Subscription & Quota
+			Section {
+				Button {
+					if cloud.authenticated {
+						Task {
+							if let url = try? await cloud.createWebHandoffUrl(next: "/subscriptions") {
+								openURL(url)
+							}
+						}
+					} else {
+						router.showCloudAuth = true
+					}
+				} label: {
+					HStack(spacing: 14) {
+						SettingsIconBadge(systemName: "sparkles", color: MouliBadgeColors.slate)
+						Text(L10n.MouliUI.settingsSubscribeCta)
+							.foregroundStyle(Theme.ink)
+						Spacer()
+						Text(L10n.MouliUI.settingsSubscribeHint)
+							.font(.subheadline)
+							.foregroundStyle(Theme.dim)
+						Image(systemName: "chevron.right")
+							.font(.caption.weight(.semibold))
+							.foregroundStyle(Theme.faint)
+					}
+				}
+
+				if cloud.authenticated {
+					NavigationLink {
+						AccountSettingsView()
+					} label: {
+						settingsRow(
+							systemName: "gauge.with.dots.needle.33percent",
+							color: MouliBadgeColors.blue,
+							title: L10n.MouliUI.settingsQuotaManage,
+							value: quotaSummary
+						)
+					}
+				} else {
+					Button {
+						router.showCloudAuth = true
+					} label: {
+						HStack(spacing: 14) {
+							SettingsIconBadge(systemName: "gauge.with.dots.needle.33percent", color: MouliBadgeColors.blue)
+							Text(L10n.MouliUI.settingsQuotaManage)
+								.foregroundStyle(Theme.ink)
+							Spacer()
+							Image(systemName: "chevron.right")
+								.font(.caption.weight(.semibold))
+								.foregroundStyle(Theme.faint)
+						}
+					}
+				}
+			}
+
+			// Card 3: Persona, Voice, Appearance, Memory
+			Section {
 				NavigationLink {
 					CloudAgentSettingsView()
 				} label: {
-					Label {
-						VStack(alignment: .leading, spacing: 2) {
-							Text(L10n.Cloud.settingsAgentTitle)
-							Text(L10n.Cloud.settingsAgentSubtitle)
-								.font(.caption)
-								.foregroundStyle(.secondary)
+					HStack(spacing: 14) {
+						MouliBrandAvatar(size: 30, showBackdrop: true)
+						Text(L10n.MouliUI.settingsPersonaModels)
+							.foregroundStyle(Theme.ink)
+						Spacer()
+						if let modelName = cloud.activeModel?.displayName, !modelName.isEmpty {
+							Text(modelName)
+								.font(.subheadline)
+								.foregroundStyle(Theme.dim)
+								.lineLimit(1)
 						}
-					} icon: {
-						Image(systemName: "sparkles")
 					}
 				}
 				.accessibilityIdentifier("settings.cloudAgent")
-			}
-			computerSection
-			if !model.paired && cloud.authenticated && !cloud.onlineDesktops.isEmpty {
-				Section(L10n.Cloud.settingsComputersHeader) {
-					ForEach(cloud.onlineDesktops) { desktop in
-						HStack {
-							Label {
-								VStack(alignment: .leading, spacing: 2) {
-									Text(desktop.deviceName)
-									if !desktop.osLabel.isEmpty {
-										Text(desktop.osLabel).font(.caption).foregroundStyle(.secondary)
-									}
-								}
-							} icon: {
-								Image(systemName: "laptopcomputer")
-							}
-							Spacer()
-							if cloud.pairingDesktopId == desktop.deviceId {
-								ProgressView().controlSize(.small)
-							} else {
-								Button(L10n.Cloud.drawerConnect) {
-									Task {
-										if let uri = await cloud.pairWithOnlineDesktop(desktop.deviceId) {
-											cloud.setMode(.computer, persist: true)
-											_ = await model.pairWithCode(uri)
-										}
-									}
-								}
-								.buttonStyle(.bordered)
-								.controlSize(.small)
-							}
+
+				NavigationLink {
+					VoiceSettingsView()
+				} label: {
+					settingsRow(
+						systemName: "speaker.wave.2.fill",
+						color: MouliBadgeColors.violet,
+						title: L10n.MouliUI.settingsVoice,
+						value: String(format: "%.1fx", cloud.voiceRate)
+					)
+				}
+
+				NavigationLink {
+					AppearanceSettingsView()
+				} label: {
+					settingsRow(
+						systemName: "textformat.size",
+						color: MouliBadgeColors.slate,
+						title: L10n.MouliUI.settingsAppearanceFont,
+						value: fontLabel
+					)
+				}
+
+				NavigationLink {
+					MemoryView()
+				} label: {
+					HStack(spacing: 14) {
+						SettingsIconBadge(systemName: "brain", color: MouliBadgeColors.blue)
+						Text(L10n.MouliUI.settingsMemory)
+							.foregroundStyle(Theme.ink)
+						Spacer()
+						Text(cloud.cloudMemoryEnabled ? L10n.MouliUI.settingsMemoryOn : L10n.MouliUI.settingsMemoryOff)
+							.font(.subheadline)
+							.foregroundStyle(Theme.dim)
+						if cloud.cloudMemoryEnabled {
+							Circle().fill(Theme.red).frame(width: 7, height: 7)
 						}
 					}
 				}
 			}
 
-			Section(L10n.Cloud.settingsGeneralHeader) {
-				Toggle(L10n.Settings.liveThinking, isOn: Binding(
+			// Card 4: Computer Sync & Tools
+			Section {
+				NavigationLink {
+					ComputerSettingsView()
+				} label: {
+					HStack(spacing: 14) {
+						SettingsIconBadge(systemName: "desktopcomputer", color: MouliBadgeColors.blue)
+						Text(L10n.MouliUI.settingsComputerRemote)
+							.foregroundStyle(Theme.ink)
+						Spacer()
+						if model.paired, let name = model.desktop?.desktopName {
+							Text(name)
+								.font(.subheadline)
+								.foregroundStyle(Theme.dim)
+								.lineLimit(1)
+							if model.online {
+								Circle().fill(Theme.green).frame(width: 7, height: 7)
+							}
+						}
+					}
+				}
+				.accessibilityIdentifier("settings.computer")
+
+				NavigationLink {
+					AutomationsView()
+				} label: {
+					settingsRow(
+						systemName: "clock.fill",
+						color: MouliBadgeColors.teal,
+						title: L10n.MouliUI.drawerAutomations,
+						value: model.automations.isEmpty ? nil : "\(model.automations.count)"
+					)
+				}
+
+				NavigationLink {
+					GlobalSearchView()
+				} label: {
+					settingsRow(
+						systemName: "magnifyingglass",
+						color: MouliBadgeColors.sky,
+						title: L10n.MouliUI.settingsSearchChat,
+						value: nil
+					)
+				}
+			}
+
+			// Card 5: Quick behavior toggles
+			Section {
+				Toggle(isOn: Binding(
+					get: { cloud.openNewChatOnLaunch },
+					set: { cloud.setOpenNewChatOnLaunch($0) }
+				)) {
+					HStack(spacing: 14) {
+						SettingsIconBadge(systemName: "square.and.pencil", color: MouliBadgeColors.blue)
+						Text(L10n.MouliUI.settingsOpenNewChatLaunch)
+					}
+				}
+
+				Picker(selection: Binding(
+					get: { cloud.defaultLaunchMode },
+					set: { cloud.setDefaultLaunchMode($0) }
+				)) {
+					Text(L10n.Cloud.modeCloud).tag(AppMode.cloud)
+					Text(L10n.Cloud.modeComputer).tag(AppMode.computer)
+				} label: {
+					HStack(spacing: 14) {
+						SettingsIconBadge(systemName: "sparkles.rectangle.stack", color: MouliBadgeColors.blue)
+						Text(L10n.MouliUI.settingsDefaultLaunchMode)
+					}
+				}
+
+				Toggle(isOn: Binding(
 					get: { model.preferences.liveThinking },
 					set: { value in model.setPreferences { $0.liveThinking = value } }
-				))
-				Toggle(L10n.Settings.haptics, isOn: Binding(
+				)) {
+					HStack(spacing: 14) {
+						SettingsIconBadge(systemName: "lightbulb", color: MouliBadgeColors.slate)
+						Text(L10n.Settings.liveThinking)
+					}
+				}
+
+				Toggle(isOn: Binding(
 					get: { model.preferences.haptics },
 					set: { value in model.setPreferences { $0.haptics = value } }
-				))
+				)) {
+					HStack(spacing: 14) {
+						SettingsIconBadge(systemName: "hand.tap", color: MouliBadgeColors.slate)
+						Text(L10n.Settings.haptics)
+					}
+				}
 			}
 			.tint(Theme.switchOn)
-
-			if model.paired {
-				Section {
-					Button(L10n.Settings.unpair, role: .destructive) { confirmUnpair = true }
-						.frame(maxWidth: .infinity)
-						.accessibilityIdentifier("settings.unpair")
-				} footer: {
-					Text(L10n.Settings.unpairHint)
-				}
-			}
 		}
+		.listStyle(.insetGrouped)
+		.scrollContentBackground(.hidden)
+		.background(Theme.pageSettings.ignoresSafeArea())
 		.navigationTitle(L10n.Settings.title)
-		.navigationBarTitleDisplayMode(.large)
-		.alert(L10n.Settings.unpair, isPresented: $confirmUnpair) {
-			Button(L10n.Common.cancel, role: .cancel) {}
-			Button(L10n.Settings.unpair, role: .destructive) { model.unpair() }
-		} message: {
-			Text(L10n.Settings.unpairConfirm)
-		}
+		.navigationBarTitleDisplayMode(.inline)
 	}
 
-	@ViewBuilder
-	private var accountSection: some View {
-		Section(L10n.Cloud.accountSection) {
-			if cloud.authenticated, let user = cloud.user {
-				NavigationLink {
-					AccountSettingsView()
-				} label: {
-					Label {
-						VStack(alignment: .leading, spacing: 2) {
-							Text("\(user.displayName) · \(L10n.Cloud.settingsAccountTitle)")
-							Text(cloud.subscription?.tierName.isEmpty == false ? (cloud.subscription?.tierName ?? "") : L10n.Cloud.settingsAccountSubtitle)
-								.font(.caption)
-								.foregroundStyle(.secondary)
-						}
-					} icon: {
-						Image(systemName: "person.crop.circle")
-					}
-				}
-				.accessibilityIdentifier("settings.account")
-			} else {
-				Button {
-					router.showCloudAuth = true
-				} label: {
-					Label(L10n.Cloud.accountSignInCta, systemImage: "person.crop.circle")
-				}
+	private func settingsRow(systemName: String, color: Color, title: String, value: String?) -> some View {
+		HStack(spacing: 14) {
+			SettingsIconBadge(systemName: systemName, color: color)
+			Text(title)
 				.foregroundStyle(Theme.ink)
-				.accessibilityIdentifier("settings.cloudSignIn")
+			Spacer()
+			if let value, !value.isEmpty {
+				Text(value)
+					.font(.subheadline)
+					.foregroundStyle(Theme.dim)
+					.lineLimit(1)
 			}
 		}
-	}
-
-	@ViewBuilder
-	private var computerSection: some View {
-		Section {
-			if let desktop = model.desktop {
-				HStack(spacing: 14) {
-					Image(systemName: "laptopcomputer")
-						.font(.system(size: 26, weight: .medium))
-						.foregroundStyle(Theme.pillInk)
-						.frame(width: 56, height: 56)
-						.background(Theme.pill.gradient, in: .rect(cornerRadius: 14))
-					VStack(alignment: .leading, spacing: 2) {
-						Text(desktop.desktopName)
-							.font(.title3.weight(.semibold))
-							.lineLimit(1)
-						Text(linkLine)
-							.font(.subheadline)
-							.foregroundStyle(.secondary)
-					}
-				}
-				.padding(.vertical, 4)
-				.accessibilityElement(children: .combine)
-				.accessibilityIdentifier("settings.computer")
-				if model.online {
-					LabeledContent(L10n.Settings.latency, value: latency)
-					LabeledContent(L10n.Settings.load, value: load)
-				}
-				Button { router.openRemote() } label: {
-					Label(L10n.Remote.title, systemImage: "display")
-				}
-				.foregroundStyle(Theme.ink)
-				.accessibilityIdentifier("settings.remote")
-				Button(L10n.Settings.rescan) { router.openPairing() }
-					.foregroundStyle(Theme.ink)
-					.accessibilityIdentifier("settings.rescan")
-			} else {
-				Button { router.openPairing() } label: {
-					Label(L10n.Settings.scanToConnect, systemImage: "qrcode.viewfinder")
-				}
-				.foregroundStyle(Theme.ink)
-				.accessibilityIdentifier("settings.scan")
-			}
-		}
-	}
-
-	private var linkLine: String {
-		switch LinkIndicator(model.link) {
-		case .online:
-			guard let channel = model.link.channel else { return L10n.Common.online }
-			return "\(L10n.Common.online) · \(channel.label)"
-		case .connecting: return L10n.Link.connecting
-		case let .reconnecting(attempt): return L10n.Link.reconnecting(attempt)
-		case .offline: return L10n.Common.offline
-		}
-	}
-
-	private var latency: String {
-		guard let rtt = model.link.rttMs, rtt > 0 else { return "—" }
-		return L10n.Link.latency(Int(rtt.rounded()))
-	}
-
-	private var load: String {
-		let running = Int(model.link.desktop?.runningSessionCount ?? 0)
-		return running > 0 ? L10n.Settings.loadValue(running) : L10n.Settings.loadIdle
 	}
 }

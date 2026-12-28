@@ -33,8 +33,11 @@ import kotlinx.serialization.json.put
 import org.astravia.android.data.remote.SessionCache
 import org.astravia.android.domain.remote.MAIN_SPACE_ID
 import org.astravia.android.domain.remote.RemoteApi
+import org.astravia.android.domain.remote.RemoteAutomationCreateRequest
+import org.astravia.android.domain.remote.RemoteAutomationTask
 import org.astravia.android.domain.remote.RemoteFileEntry
 import org.astravia.android.domain.remote.RemoteFileInfo
+import org.astravia.android.domain.remote.RemoteMemorySnapshot
 import org.astravia.android.domain.remote.RemoteMessageEvent
 import org.astravia.android.domain.remote.RemoteModelOption
 import org.astravia.android.domain.remote.RemoteProjectSummary
@@ -160,6 +163,12 @@ data class MirrorState(
     val screenCursor: RemoteScreenCursor? = null,
     /** The tools whose call row a plugin draws itself, from the desktop that declares it (ADR-0173). In memory only. */
     val pluginViews: PluginViews? = null,
+    /** Scheduled tasks loaded from the paired desktop when `link.desktop.automations == true`. */
+    val automations: List<RemoteAutomationTask> = emptyList(),
+    val loadingAutomations: Boolean = false,
+    /** Desktop MEMORY.md snapshot loaded on demand. */
+    val memory: RemoteMemorySnapshot? = null,
+    val loadingMemory: Boolean = false,
 ) {
     val online: Boolean
         get() = link.isUsable
@@ -1290,6 +1299,120 @@ class DesktopMirror(
 
     fun clearError() {
         mutate { it.copy(lastError = null) }
+    }
+
+    suspend fun refreshAutomations() {
+        if (_state.value.link.desktop?.automations != true) {
+            mutate { it.copy(loadingAutomations = false) }
+            return
+        }
+        mutate { it.copy(loadingAutomations = true) }
+        try {
+            val result = requireLink().request(RemoteRequestMethod.AutomationList)
+            val tasks = RemoteApi.readAutomationTasks(result)
+            mutate { it.copy(automations = tasks, loadingAutomations = false) }
+        } catch (error: Throwable) {
+            mutate { it.copy(loadingAutomations = false) }
+            reportError(error)
+        }
+    }
+
+    suspend fun toggleAutomation(id: String, enabled: Boolean): Boolean {
+        return try {
+            val payload =
+                buildJsonObject {
+                    put("id", id)
+                    put("enabled", enabled)
+                }
+            val result = requireLink().request(RemoteRequestMethod.AutomationToggle, payload)
+            val updated = RemoteApi.readAutomationTask((result as? JsonObject)?.get("task"))
+            if (updated != null) {
+                mutate { state ->
+                    state.copy(automations = state.automations.map { if (it.id == id) updated else it })
+                }
+            }
+            true
+        } catch (error: Throwable) {
+            reportError(error)
+            false
+        }
+    }
+
+    suspend fun runAutomation(id: String): Boolean {
+        return try {
+            val payload = buildJsonObject { put("id", id) }
+            requireLink().request(RemoteRequestMethod.AutomationRun, payload)
+            refreshAutomations()
+            true
+        } catch (error: Throwable) {
+            reportError(error)
+            false
+        }
+    }
+
+    suspend fun createAutomation(request: RemoteAutomationCreateRequest): Boolean {
+        return try {
+            val result = requireLink().request(RemoteRequestMethod.AutomationCreate, request.toJson())
+            val created = RemoteApi.readAutomationTask((result as? JsonObject)?.get("task"))
+            if (created != null) {
+                mutate { state -> state.copy(automations = listOf(created) + state.automations.filterNot { it.id == created.id }) }
+            }
+            true
+        } catch (error: Throwable) {
+            reportError(error)
+            false
+        }
+    }
+
+    suspend fun deleteAutomation(id: String): Boolean {
+        return try {
+            val payload = buildJsonObject { put("id", id) }
+            requireLink().request(RemoteRequestMethod.AutomationDelete, payload)
+            mutate { state -> state.copy(automations = state.automations.filterNot { it.id == id }) }
+            true
+        } catch (error: Throwable) {
+            reportError(error)
+            false
+        }
+    }
+
+    suspend fun loadMemory(cwd: String? = null) {
+        if (_state.value.link.desktop?.memory != true) {
+            mutate { it.copy(loadingMemory = false) }
+            return
+        }
+        mutate { it.copy(loadingMemory = true) }
+        try {
+            val payload =
+                if (!cwd.isNullOrBlank()) {
+                    buildJsonObject { put("cwd", cwd) }
+                } else {
+                    null
+                }
+            val result = requireLink().request(RemoteRequestMethod.MemoryRead, payload)
+            val snapshot = RemoteApi.readMemorySnapshot(result)
+            mutate { it.copy(memory = snapshot, loadingMemory = false) }
+        } catch (error: Throwable) {
+            mutate { it.copy(loadingMemory = false) }
+            reportError(error)
+        }
+    }
+
+    suspend fun saveMemory(scope: String, content: String, cwd: String? = null): Boolean {
+        return try {
+            val payload =
+                buildJsonObject {
+                    put("scope", scope)
+                    put("content", content)
+                    if (!cwd.isNullOrBlank()) put("cwd", cwd)
+                }
+            requireLink().request(RemoteRequestMethod.MemoryWrite, payload)
+            loadMemory(cwd)
+            true
+        } catch (error: Throwable) {
+            reportError(error)
+            false
+        }
     }
 
     private fun currentTitle(sessionId: String, fallback: String): String =

@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.astravia.android.domain.pluginviews.PluginViewSource
+import org.astravia.android.domain.remote.RemoteAutomationCreateRequest
 import org.astravia.android.domain.remote.RemoteFileInfo
 import org.astravia.android.domain.remote.RemoteQuestionAnswer
 import org.astravia.android.domain.remote.RemoteSessionState
@@ -239,5 +240,33 @@ class WorkViewModel(private val mirror: DesktopMirror) : ViewModel(), WorkAction
 
     override fun clearError() {
         mirror.clearError()
+    }
+
+    fun refreshAutomations() {
+        viewModelScope.launch { mirror.refreshAutomations() }
+    }
+
+    fun toggleAutomation(id: String, enabled: Boolean) {
+        viewModelScope.launch { mirror.toggleAutomation(id, enabled) }
+    }
+
+    fun runAutomation(id: String) {
+        viewModelScope.launch { mirror.runAutomation(id) }
+    }
+
+    fun createAutomation(request: RemoteAutomationCreateRequest, onDone: (Boolean) -> Unit = {}) {
+        viewModelScope.launch { onDone(mirror.createAutomation(request)) }
+    }
+
+    fun deleteAutomation(id: String) {
+        viewModelScope.launch { mirror.deleteAutomation(id) }
+    }
+
+    fun loadMemory(cwd: String? = null) {
+        viewModelScope.launch { mirror.loadMemory(cwd) }
+    }
+
+    fun saveMemory(scope: String, content: String, cwd: String? = null, onDone: (Boolean) -> Unit = {}) {
+        viewModelScope.launch { onDone(mirror.saveMemory(scope, content, cwd)) }
     }
 }

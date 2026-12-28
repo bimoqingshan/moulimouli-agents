@@ -212,6 +212,9 @@ object RemoteFileReader {
     /** Largest file the phone may preview, the desktop's own preview limit. */
     const val MAX_FILE_BYTES = 10 * 1024 * 1024
 
+    /** Largest video, audio, or Office/PDF document streamed chunk-by-chunk. */
+    const val MAX_MEDIA_FILE_BYTES = 64 * 1024 * 1024
+
     /**
      * Bytes one chunk may carry on a channel, null for the desktop's own size. A WebRTC
      * data channel drops any message over 256 KiB, and base64 twice over (the chunk, then
@@ -248,7 +251,7 @@ object RemoteFileReader {
             val chunk = RemoteApi.readFileChunk(request(payload))
             if (chunk == null || chunk.offset != data.size().toLong()) throw FileViewException(FileViewError.Failed)
             if (total < 0) {
-                if (chunk.totalSize > MAX_FILE_BYTES) throw FileViewException(FileViewError.TooLarge)
+                if (chunk.totalSize > MAX_MEDIA_FILE_BYTES) throw FileViewException(FileViewError.TooLarge)
                 total = chunk.totalSize.toInt()
                 mimeType = chunk.mimeType
                 modifiedAt = chunk.modifiedAt

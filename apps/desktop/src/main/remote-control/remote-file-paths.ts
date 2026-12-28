@@ -36,10 +36,32 @@ function decode(value: string): string {
 	}
 }
 
-/** Strips what markdown and models wrap a destination in, and turns `file://` into a path. */
+/** Strips what markdown and models wrap a destination in, and turns `file://`, `astravia-file://`, and `astravia-media://` into a path. */
 function unwrap(input: string): string {
 	let value = input.trim();
 	if (value.startsWith("<") && value.endsWith(">")) value = value.slice(1, -1).trim();
+	if (/^astravia-media:\/\//i.test(value)) {
+		try {
+			const parsed = new URL(value);
+			const pathParam = parsed.searchParams.get("path");
+			if (pathParam) {
+				const decoded = decode(pathParam);
+				return /^\/[A-Za-z]:/.test(decoded) ? decoded.slice(1) : decoded;
+			}
+		} catch {
+			// Fall through to normal decoding when malformed.
+		}
+	}
+	if (/^astravia-file:\/\//i.test(value)) {
+		try {
+			const parsed = new URL(value);
+			const pathname = decode(parsed.pathname);
+			if (pathname.startsWith("/ssh://")) return pathname.slice(1);
+			return /^\/[A-Za-z]:/.test(pathname) ? pathname.slice(1) : pathname;
+		} catch {
+			// Fall through to normal decoding when malformed.
+		}
+	}
 	if (/^file:\/\//i.test(value)) {
 		try {
 			return fileURLToPath(value);

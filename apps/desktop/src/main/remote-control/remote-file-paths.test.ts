@@ -115,4 +115,15 @@ describe("isBlockedForPhone", () => {
 			expect(isBlockedForPhone(target, local), target).toBe(false);
 		}
 	});
+
+	it("unwraps astravia-file and astravia-media URLs while preserving sensitive-path blocking", () => {
+		expect(resolveRemoteFileTarget("astravia-file://local/Users/me/Desktop/slide.pptx?v=1", local)).toBe(
+			"/Users/me/Desktop/slide.pptx",
+		);
+		expect(resolveRemoteFileTarget("astravia-media://local/?path=%2FUsers%2Fme%2FDesktop%2Fclip.mp4", local)).toBe(
+			"/Users/me/Desktop/clip.mp4",
+		);
+		const sshTarget = resolveRemoteFileTarget("astravia-file://local/Users/me/.ssh/id_rsa", local);
+		expect(isBlockedForPhone(sshTarget, local)).toBe(true);
+	});
 });

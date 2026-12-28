@@ -57,6 +57,7 @@ public extension RemoteAPI {
 	static let fileChunkBytes = 700 * 1024
 	/// Largest file the phone previews, the desktop's own preview limit.
 	static let maxFileBytes = 10 * 1024 * 1024
+	static let maxMediaFileBytes = 64 * 1024 * 1024
 
 	private static func readFileEntry(_ value: JSONValue?) -> RemoteFileEntry? {
 		guard let value, value.isObject,

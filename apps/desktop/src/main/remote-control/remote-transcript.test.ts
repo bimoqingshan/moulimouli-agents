@@ -2,7 +2,7 @@ import type { RemoteTranscriptEntry } from "@astravia/remote-control";
 import { REMOTE_MAX_TOOL_RESULT_CHARS } from "@astravia/remote-control";
 import type { HistoryEntry } from "@astravia/runtime-core";
 import { describe, expect, it } from "vitest";
-import { findToolResult, keyForPath, pageTranscript, toTranscript } from "./remote-transcript.js";
+import { extractToolMedia, findToolResult, keyForPath, pageTranscript, toTranscript } from "./remote-transcript.js";
 
 describe("remote transcript conversion", () => {
 	it("derives a stable opaque key that never leaks the path", () => {
@@ -218,6 +218,44 @@ describe("remote transcript conversion", () => {
 			const [entry] = pageTranscript([huge], { limit: 10 }).entries;
 			expect(entry?.kind === "assistant" && entry.text.length).toBe(100_001);
 			expect(entry?.kind === "assistant" && entry.thinking?.length).toBe(20_001);
+		});
+	});
+
+	describe("extractToolMedia", () => {
+		it("extracts image, video, and office media even when result exceeds preview length", () => {
+			const pad = "x".repeat(1_500);
+			const imgResult = `Generated 1 image(s). ${pad} <astravia-images>[{"url":"astravia-file://local/tmp/cat.png","mimeType":"image/png","width":1024,"height":1024,"prompt":"Cute cat"}]</astravia-images>`;
+			expect(extractToolMedia(imgResult)).toEqual([
+				{
+					kind: "image",
+					path: "astravia-file://local/tmp/cat.png",
+					name: "cat.png",
+					mimeType: "image/png",
+					title: "Cute cat",
+					width: 1024,
+					height: 1024,
+				},
+			]);
+
+			const vidResult = `Generated 1 video(s). <astravia-videos>[{"url":"astravia-media://local/?path=%2Ftmp%2Fclip.mp4","mimeType":"video/mp4","durationSeconds":5}]</astravia-videos>`;
+			expect(extractToolMedia(vidResult)).toEqual([
+				{
+					kind: "video",
+					path: "astravia-media://local/?path=%2Ftmp%2Fclip.mp4",
+					name: "clip.mp4",
+					mimeType: "video/mp4",
+					durationSeconds: 5,
+				},
+			]);
+
+			expect(extractToolMedia(JSON.stringify({ outputPath: "/tmp/deck.pptx" }))).toEqual([
+				{
+					kind: "file",
+					path: "/tmp/deck.pptx",
+					name: "deck.pptx",
+					mimeType: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+				},
+			]);
 		});
 	});
 });

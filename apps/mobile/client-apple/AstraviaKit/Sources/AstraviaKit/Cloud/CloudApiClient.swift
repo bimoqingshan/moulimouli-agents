@@ -39,6 +39,26 @@ public protocol CloudAPI: Sendable {
 		onDelta: @MainActor (String) -> Void,
 		onReasoningDelta: @MainActor (String) -> Void
 	) async throws
+	func streamCloudAgentRun(
+		serverUrl: String,
+		accessToken: String,
+		conversationId: String?,
+		model: String,
+		mode: CloudAgentMode,
+		messages: [CloudMessage],
+		systemPrompt: String,
+		reasoningEffort: CloudReasoningEffort,
+		webSearchEnabled: Bool,
+		mediaOptions: CloudMediaOptions,
+		onEvent: @MainActor (CloudAgentEvent) -> Void
+	) async throws
+	func pollMediaTask(
+		serverUrl: String,
+		accessToken: String,
+		taskId: String,
+		protocolName: String,
+		conversationId: String?
+	) async throws -> CloudMediaTaskPollResult
 }
 
 public final class URLSessionCloudAPI: CloudAPI, Sendable {
@@ -300,9 +320,10 @@ public final class URLSessionCloudAPI: CloudAPI, Sendable {
 		for provider in providers.values {
 			for item in provider["models"]?.arrayValue ?? [] {
 				let category = item["category"]?.stringValue ?? "text"
-				guard category == "text" || category == "image" else { continue }
+				guard category == "text" || category == "image" || category == "video" else { continue }
 				let modelId = (item["modelId"]?.stringValue).flatMap { $0.isEmpty ? nil : $0 } ?? (item["id"]?.stringValue ?? "")
 				guard !modelId.isEmpty, seen.insert(modelId).inserted else { continue }
+				let mediaModes = (item["mediaModes"]?.arrayValue ?? []).compactMap(\.stringValue)
 				results.append(
 					CloudModelOption(
 						id: item["id"]?.stringValue ?? modelId,
@@ -311,7 +332,8 @@ public final class URLSessionCloudAPI: CloudAPI, Sendable {
 						vendor: item["vendor"]?.stringValue ?? "",
 						category: category,
 						reasoning: item["reasoning"]?.boolValue ?? false,
-						contextWindow: Int(item["contextWindow"]?.numberValue ?? 0)
+						contextWindow: Int(item["contextWindow"]?.numberValue ?? 0),
+						mediaModes: mediaModes
 					)
 				)
 			}
@@ -320,7 +342,7 @@ public final class URLSessionCloudAPI: CloudAPI, Sendable {
 	}
 
 	public func fetchMarketSkills(serverUrl: String, accessToken: String) async throws -> [CloudMarketSkill] {
-		let data = try await sendJSON(url: "\(normalize(serverUrl))/api/v1/abilities/market?type=skill", method: "GET", bearer: accessToken)
+		let data = try await sendJSON(url: "\(normalize(serverUrl))/api/v1/abilities/market", method: "GET", bearer: accessToken)
 		let rows: [JSONValue] =
 			data.arrayValue
 			?? data["items"]?.arrayValue
@@ -330,11 +352,24 @@ public final class URLSessionCloudAPI: CloudAPI, Sendable {
 			let slug = obj["slug"]?.stringValue ?? ""
 			let name = (obj["name"]?.stringValue).flatMap { $0.isEmpty ? nil : $0 } ?? slug
 			guard !slug.isEmpty || !name.isEmpty else { return nil }
+			let type = (obj["type"]?.stringValue).flatMap { $0.isEmpty ? nil : $0 } ?? "skill"
 			let desc = obj["description"]?.stringValue ?? ""
 			let prompt = (obj["detail"]?["prompt"]?.stringValue).flatMap { $0.isEmpty ? nil : $0 }
 				?? (obj["config"]?["system_prompt"]?.stringValue).flatMap { $0.isEmpty ? nil : $0 }
 				?? desc
-			return CloudMarketSkill(slug: slug.isEmpty ? name : slug, name: name, description: desc, prompt: prompt)
+			let tags = (obj["tags"]?.arrayValue ?? []).compactMap(\.stringValue)
+			return CloudMarketSkill(
+				slug: slug.isEmpty ? name : slug,
+				name: name,
+				type: type,
+				description: desc,
+				prompt: prompt,
+				category: obj["category"]?.stringValue ?? "",
+				author: obj["author"]?.stringValue ?? "",
+				version: obj["version"]?.stringValue ?? "",
+				tags: tags,
+				downloadCount: Int(obj["download_count"]?.numberValue ?? 0)
+			)
 		}
 	}
 
@@ -426,7 +461,32 @@ public final class URLSessionCloudAPI: CloudAPI, Sendable {
 					]
 					if !att.dataUrl.isEmpty { encodedAtt["data_url"] = att.dataUrl }
 					if !att.textContent.isEmpty { encodedAtt["text_content"] = att.textContent }
+					if !att.assetId.isEmpty { encodedAtt["asset_id"] = att.assetId }
+					if !att.assetUrl.isEmpty { encodedAtt["asset_url"] = att.assetUrl }
+					if !att.title.isEmpty { encodedAtt["title"] = att.title }
+					if !att.taskId.isEmpty { encodedAtt["task_id"] = att.taskId }
+					if !att.protocolName.isEmpty { encodedAtt["protocol"] = att.protocolName }
+					if !att.status.isEmpty { encodedAtt["status"] = att.status }
+					if att.durationSeconds > 0 { encodedAtt["duration_seconds"] = att.durationSeconds }
+					if att.pageCount > 0 { encodedAtt["page_count"] = att.pageCount }
+					if !att.previewAssetId.isEmpty { encodedAtt["preview_asset_id"] = att.previewAssetId }
+					if !att.previewUrl.isEmpty { encodedAtt["preview_url"] = att.previewUrl }
+					if att.sizeBytes > 0 { encodedAtt["size_bytes"] = att.sizeBytes }
 					return encodedAtt
+				}
+			}
+			if !msg.toolCalls.isEmpty {
+				item["tool_calls"] = msg.toolCalls.map { tc -> [String: Any] in
+					var encodedTC: [String: Any] = [
+						"id": tc.id,
+						"name": tc.name,
+						"status": tc.status,
+					]
+					if !tc.summary.isEmpty { encodedTC["summary"] = tc.summary }
+					if tc.progress > 0 { encodedTC["progress"] = tc.progress }
+					if !tc.taskId.isEmpty { encodedTC["task_id"] = tc.taskId }
+					if !tc.error.isEmpty { encodedTC["error"] = tc.error }
+					return encodedTC
 				}
 			}
 			return item
@@ -574,6 +634,148 @@ public final class URLSessionCloudAPI: CloudAPI, Sendable {
 		}
 	}
 
+	public func streamCloudAgentRun(
+		serverUrl: String,
+		accessToken: String,
+		conversationId: String?,
+		model: String,
+		mode: CloudAgentMode,
+		messages: [CloudMessage],
+		systemPrompt: String,
+		reasoningEffort: CloudReasoningEffort,
+		webSearchEnabled: Bool,
+		mediaOptions: CloudMediaOptions,
+		onEvent: @MainActor (CloudAgentEvent) -> Void
+	) async throws {
+		guard let url = URL(string: "\(normalize(serverUrl))/api/v1/cloud-agent/runs") else {
+			throw CloudAPIError(statusCode: 0, code: -1, message: "Invalid server URL")
+		}
+		var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 240)
+		request.httpMethod = "POST"
+		request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+		request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+		request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+
+		let encodedMessages: [[String: Any]] = messages.map { msg in
+			var item: [String: Any] = ["role": msg.role, "content": msg.content]
+			if !msg.attachments.isEmpty {
+				item["attachments"] = msg.attachments.map { att -> [String: Any] in
+					var encoded: [String: Any] = [
+						"kind": att.kind,
+						"name": att.name,
+						"mime_type": att.mimeType,
+					]
+					if !att.dataUrl.isEmpty { encoded["data_url"] = att.dataUrl }
+					if !att.textContent.isEmpty { encoded["text_content"] = att.textContent }
+					if !att.assetId.isEmpty { encoded["asset_id"] = att.assetId }
+					return encoded
+				}
+			}
+			return item
+		}
+		var mediaPayload: [String: Any] = [:]
+		if !mediaOptions.imageModel.isEmpty { mediaPayload["image_model"] = mediaOptions.imageModel }
+		if !mediaOptions.videoModel.isEmpty { mediaPayload["video_model"] = mediaOptions.videoModel }
+		if !mediaOptions.aspectRatio.isEmpty { mediaPayload["aspect_ratio"] = mediaOptions.aspectRatio }
+		if mediaOptions.durationSeconds > 0 { mediaPayload["duration_seconds"] = mediaOptions.durationSeconds }
+
+		var payload: [String: Any] = [
+			"model": model,
+			"mode": mode.rawValue,
+			"web_search": webSearchEnabled,
+			"messages": encodedMessages,
+			"media_options": mediaPayload,
+		]
+		if let conversationId, !conversationId.isEmpty { payload["conversation_id"] = conversationId }
+		if !systemPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+			payload["system_prompt"] = systemPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+		}
+		if reasoningEffort != .auto {
+			payload["reasoning_effort"] = reasoningEffort.rawValue
+		}
+		request.httpBody = try JSONSerialization.data(withJSONObject: payload)
+
+		let (bytes, response) = try await URLSession.shared.bytes(for: request)
+		guard let http = response as? HTTPURLResponse else {
+			throw CloudAPIError(statusCode: 0, code: -1, message: "Invalid HTTP response")
+		}
+		guard (200...299).contains(http.statusCode) else {
+			var errData = Data()
+			for try await byte in bytes {
+				errData.append(byte)
+				if errData.count > 8192 { break }
+			}
+			let raw = String(data: errData, encoding: .utf8) ?? ""
+			let msg = extractErrorMessage(raw)
+			throw CloudAPIError(statusCode: http.statusCode, code: http.statusCode, message: msg.isEmpty ? "HTTP \(http.statusCode)" : msg)
+		}
+		var currentEvent = ""
+		for try await rawLine in bytes.lines {
+			try Task.checkCancellation()
+			let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+			if line.isEmpty {
+				currentEvent = ""
+				continue
+			}
+			if line.hasPrefix("event:") {
+				currentEvent = String(line.dropFirst(6)).trimmingCharacters(in: .whitespacesAndNewlines)
+				continue
+			}
+			if line.hasPrefix("data:"), let ev = CloudSseParser.parseCloudAgentSseEvent(eventName: currentEvent, dataLine: line) {
+				onEvent(ev)
+				if case .done = ev { break }
+			}
+		}
+	}
+
+	public func pollMediaTask(
+		serverUrl: String,
+		accessToken: String,
+		taskId: String,
+		protocolName: String,
+		conversationId: String?
+	) async throws -> CloudMediaTaskPollResult {
+		var comps = URLComponents(string: "\(normalize(serverUrl))/api/v1/cloud-agent/media-tasks/\(taskId)")
+		var items = [URLQueryItem(name: "protocol", value: protocolName.isEmpty ? "openai" : protocolName)]
+		if let conversationId, !conversationId.isEmpty {
+			items.append(URLQueryItem(name: "conversation_id", value: conversationId))
+		}
+		comps?.queryItems = items
+		guard let urlStr = comps?.url?.absoluteString else {
+			throw CloudAPIError(statusCode: 0, code: -1, message: "Invalid URL")
+		}
+		let data = try await sendJSON(url: urlStr, method: "GET", bearer: accessToken)
+		let att: CloudAttachment? = data["attachment"].flatMap { obj in
+			let name = obj["name"]?.stringValue ?? ""
+			let kind = obj["kind"]?.stringValue ?? "video"
+			guard !name.isEmpty else { return nil }
+			return CloudAttachment(
+				kind: kind,
+				name: name,
+				mimeType: obj["mime_type"]?.stringValue ?? "video/mp4",
+				dataUrl: obj["data_url"]?.stringValue ?? "",
+				textContent: obj["text_content"]?.stringValue ?? "",
+				assetId: obj["asset_id"]?.stringValue ?? "",
+				assetUrl: obj["asset_url"]?.stringValue ?? "",
+				title: obj["title"]?.stringValue ?? "",
+				taskId: obj["task_id"]?.stringValue ?? taskId,
+				protocolName: obj["protocol"]?.stringValue ?? protocolName,
+				status: obj["status"]?.stringValue ?? "succeeded",
+				durationSeconds: Int(obj["duration_seconds"]?.numberValue ?? 0),
+				pageCount: Int(obj["page_count"]?.numberValue ?? 0),
+				previewAssetId: obj["preview_asset_id"]?.stringValue ?? "",
+				previewUrl: obj["preview_url"]?.stringValue ?? "",
+				sizeBytes: Int64(obj["size_bytes"]?.numberValue ?? 0)
+			)
+		}
+		return CloudMediaTaskPollResult(
+			status: data["status"]?.stringValue ?? "running",
+			progress: data["progress"]?.numberValue ?? 0,
+			attachment: att,
+			error: data["error"]?.stringValue ?? ""
+		)
+	}
+
 	private func sendJSON(url: String, method: String, bearer: String? = nil, body: [String: Any]? = nil) async throws -> JSONValue {
 		guard let parsed = URL(string: url) else {
 			throw CloudAPIError(statusCode: 0, code: -1, message: "Invalid URL")
@@ -637,7 +839,31 @@ public final class URLSessionCloudAPI: CloudAPI, Sendable {
 				name: name,
 				mimeType: (att["mime_type"]?.stringValue).flatMap { $0.isEmpty ? nil : $0 } ?? "application/octet-stream",
 				dataUrl: att["data_url"]?.stringValue ?? "",
-				textContent: att["text_content"]?.stringValue ?? ""
+				textContent: att["text_content"]?.stringValue ?? "",
+				assetId: att["asset_id"]?.stringValue ?? "",
+				assetUrl: att["asset_url"]?.stringValue ?? "",
+				title: att["title"]?.stringValue ?? "",
+				taskId: att["task_id"]?.stringValue ?? "",
+				protocolName: att["protocol"]?.stringValue ?? "",
+				status: att["status"]?.stringValue ?? "",
+				durationSeconds: Int(att["duration_seconds"]?.numberValue ?? 0),
+				pageCount: Int(att["page_count"]?.numberValue ?? 0),
+				previewAssetId: att["preview_asset_id"]?.stringValue ?? "",
+				previewUrl: att["preview_url"]?.stringValue ?? "",
+				sizeBytes: Int64(att["size_bytes"]?.numberValue ?? 0)
+			)
+		}
+		let toolCalls: [CloudToolCallRecord] = (obj["tool_calls"]?.arrayValue ?? []).compactMap { tc in
+			let name = tc["name"]?.stringValue ?? ""
+			guard !name.isEmpty else { return nil }
+			return CloudToolCallRecord(
+				id: tc["id"]?.stringValue ?? name,
+				name: name,
+				status: tc["status"]?.stringValue ?? "succeeded",
+				summary: tc["summary"]?.stringValue ?? "",
+				progress: tc["progress"]?.numberValue ?? 0,
+				taskId: tc["task_id"]?.stringValue ?? "",
+				error: tc["error"]?.stringValue ?? ""
 			)
 		}
 		return CloudMessage(
@@ -648,6 +874,7 @@ public final class URLSessionCloudAPI: CloudAPI, Sendable {
 			reasoning: obj["reasoning"]?.stringValue ?? "",
 			model: obj["model"]?.stringValue ?? "",
 			attachments: attachments,
+			toolCalls: toolCalls,
 			createdAt: Int64(obj["created_at"]?.numberValue ?? 0)
 		)
 	}

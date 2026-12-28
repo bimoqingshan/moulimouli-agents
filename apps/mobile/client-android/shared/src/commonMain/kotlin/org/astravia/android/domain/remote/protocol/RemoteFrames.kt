@@ -24,6 +24,8 @@ data class RemoteCapabilities(
     val terminal: Boolean? = null,
     val screen: Boolean? = null,
     val input: Boolean? = null,
+    val automations: Boolean? = null,
+    val memory: Boolean? = null,
 )
 
 @Serializable
@@ -102,6 +104,13 @@ enum class RemoteRequestMethod {
     @SerialName("plugin.asset") PluginAsset,
     @SerialName("tool.call") ToolCall,
     @SerialName("plugin.call") PluginCall,
+    @SerialName("automation.list") AutomationList,
+    @SerialName("automation.toggle") AutomationToggle,
+    @SerialName("automation.run") AutomationRun,
+    @SerialName("automation.create") AutomationCreate,
+    @SerialName("automation.delete") AutomationDelete,
+    @SerialName("memory.read") MemoryRead,
+    @SerialName("memory.write") MemoryWrite,
 }
 
 @Serializable

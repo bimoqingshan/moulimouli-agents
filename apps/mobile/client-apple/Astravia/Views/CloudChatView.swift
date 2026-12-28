@@ -1,7 +1,9 @@
+import AVKit
 import PhotosUI
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
+import WebKit
 import AstraviaKit
 
 struct CloudChatView: View {
@@ -18,6 +20,9 @@ struct CloudChatView: View {
 	@State private var editingMessage: CloudMessage?
 	@State private var editDraft = ""
 	@State private var previewImage: UIImage?
+	@State private var previewImageURL: URL?
+	@State private var previewVideoURL: URL?
+	@State private var previewArtifact: CloudAttachment?
 	@State private var followBottom = true
 	@State private var dictation = SpeechDictation()
 
@@ -42,8 +47,11 @@ struct CloudChatView: View {
 									CloudMessageRow(
 										message: msg,
 										autoExpandThinking: cloud.autoExpandThinking,
-										isImageModel: cloud.activeModel?.category == "image",
+										isImageModel: cloud.activeModel?.category == "image" || cloud.agentMode == .image,
 										onPreviewImage: { previewImage = $0 },
+										onPreviewImageURL: { previewImageURL = $0 },
+										onPreviewVideo: { previewVideoURL = $0 },
+										onPreviewArtifact: { previewArtifact = $0 },
 										onEdit: {
 											editingMessage = msg
 											editDraft = msg.content
@@ -188,6 +196,8 @@ struct CloudChatView: View {
 				}
 			}
 
+			quickActionStrip
+
 			composer
 		}
 		.background(Theme.page.ignoresSafeArea())
@@ -327,6 +337,60 @@ struct CloudChatView: View {
 				}
 			}
 		}
+		.sheet(isPresented: Binding(get: { previewImageURL != nil }, set: { if !$0 { previewImageURL = nil } })) {
+			if let url = previewImageURL {
+				NavigationStack {
+					ZStack {
+						Color.black.ignoresSafeArea()
+						AsyncImage(url: url) { phase in
+							if let image = phase.image {
+								image.resizable().scaledToFit().padding()
+							} else {
+								ProgressView().tint(.white)
+							}
+						}
+					}
+					.toolbar {
+						ToolbarItem(placement: .topBarLeading) {
+							ShareLink(item: url) {
+								Image(systemName: "square.and.arrow.up").foregroundStyle(.white)
+							}
+						}
+						ToolbarItem(placement: .topBarTrailing) {
+							Button(L10n.Common.close) { previewImageURL = nil }
+								.foregroundStyle(.white)
+						}
+					}
+				}
+			}
+		}
+		.sheet(isPresented: Binding(get: { previewVideoURL != nil }, set: { if !$0 { previewVideoURL = nil } })) {
+			if let url = previewVideoURL {
+				NavigationStack {
+					ZStack {
+						Color.black.ignoresSafeArea()
+						VideoPlayer(player: AVPlayer(url: url))
+							.ignoresSafeArea(edges: .bottom)
+					}
+					.toolbar {
+						ToolbarItem(placement: .topBarLeading) {
+							ShareLink(item: url) {
+								Image(systemName: "square.and.arrow.up").foregroundStyle(.white)
+							}
+						}
+						ToolbarItem(placement: .topBarTrailing) {
+							Button(L10n.Common.close) { previewVideoURL = nil }
+								.foregroundStyle(.white)
+						}
+					}
+				}
+			}
+		}
+		.sheet(item: $previewArtifact) { artifact in
+			CloudArtifactPreviewSheet(artifact: artifact) {
+				previewArtifact = nil
+			}
+		}
 		.alert(L10n.Cloud.editTitle, isPresented: Binding(get: { editingMessage != nil }, set: { if !$0 { editingMessage = nil } })) {
 			TextField(L10n.Cloud.placeholder, text: $editDraft)
 			Button(L10n.Common.cancel, role: .cancel) { editingMessage = nil }
@@ -346,7 +410,7 @@ struct CloudChatView: View {
 		ScrollView {
 			VStack(spacing: 18) {
 				Spacer(minLength: 40)
-				BotAvatar(size: 52, asleep: false)
+				MouliBrandAvatar(size: 112, showBackdrop: true)
 				Text(L10n.Cloud.greeting)
 					.font(.title2.weight(.semibold))
 					.foregroundStyle(Theme.ink)
@@ -472,6 +536,127 @@ struct CloudChatView: View {
 		.padding(.vertical, 8)
 	}
 
+	private var quickActionStrip: some View {
+		VStack(spacing: 6) {
+			ScrollView(.horizontal, showsIndicators: false) {
+				HStack(spacing: 8) {
+					quickModePill(mode: .image, icon: "photo.badge.plus", title: L10n.Cloud.modeQuickImage)
+					quickModePill(mode: .video, icon: "film", title: L10n.Cloud.modeQuickVideo)
+					quickModePill(mode: .slides, icon: "rectangle.stack", title: L10n.Cloud.modeQuickSlides)
+					Button {
+						cloud.setWebSearchEnabled(!cloud.webSearchEnabled)
+					} label: {
+						HStack(spacing: 4) {
+							Image(systemName: "globe")
+								.font(.caption.weight(.semibold))
+							Text(L10n.Cloud.modeWebSearch)
+								.font(.caption.weight(.medium))
+						}
+						.foregroundStyle(cloud.webSearchEnabled ? Theme.pillInk : Theme.ink)
+						.padding(.horizontal, 10)
+						.padding(.vertical, 6)
+						.background(cloud.webSearchEnabled ? Theme.pill : Theme.card2, in: .capsule)
+					}
+					.buttonStyle(.plain)
+				}
+				.padding(.horizontal, 14)
+			}
+
+			if cloud.agentMode == .image || cloud.agentMode == .video {
+				ScrollView(.horizontal, showsIndicators: false) {
+					HStack(spacing: 8) {
+						let ratios = cloud.agentMode == .video ? ["16:9", "9:16", "1:1"] : ["1:1", "16:9", "9:16", "4:3", "3:4"]
+						Menu {
+							ForEach(ratios, id: \.self) { ratio in
+								Button(ratio) {
+									var opts = cloud.mediaOptions
+									opts.aspectRatio = ratio
+									cloud.setMediaOptions(opts)
+								}
+							}
+						} label: {
+							Label("\(L10n.Cloud.mediaAspectRatio): \(cloud.mediaOptions.aspectRatio)", systemImage: "aspectratio")
+								.font(.caption2.weight(.medium))
+								.foregroundStyle(Theme.ink)
+								.padding(.horizontal, 9)
+								.padding(.vertical, 5)
+								.background(Theme.card2, in: .capsule)
+						}
+
+						if cloud.agentMode == .video {
+							Menu {
+								ForEach([5, 10], id: \.self) { sec in
+									Button("\(sec)s") {
+										var opts = cloud.mediaOptions
+										opts.durationSeconds = sec
+										cloud.setMediaOptions(opts)
+									}
+								}
+							} label: {
+								Label("\(L10n.Cloud.mediaDuration): \(cloud.mediaOptions.durationSeconds)s", systemImage: "clock")
+									.font(.caption2.weight(.medium))
+									.foregroundStyle(Theme.ink)
+									.padding(.horizontal, 9)
+									.padding(.vertical, 5)
+									.background(Theme.card2, in: .capsule)
+							}
+						}
+
+						let pool = cloud.agentMode == .video ? cloud.videoModels : cloud.imageModels
+						if !pool.isEmpty {
+							let current = cloud.agentMode == .video ? cloud.mediaOptions.videoModel : cloud.mediaOptions.imageModel
+							let label = pool.first(where: { $0.modelId == current })?.displayName ?? pool[0].displayName
+							Menu {
+								ForEach(pool) { m in
+									Button(m.displayName) {
+										var opts = cloud.mediaOptions
+										if cloud.agentMode == .video { opts.videoModel = m.modelId } else { opts.imageModel = m.modelId }
+										cloud.setMediaOptions(opts)
+									}
+								}
+							} label: {
+								Label(label, systemImage: "sparkles")
+									.font(.caption2.weight(.medium))
+									.foregroundStyle(Theme.ink)
+									.lineLimit(1)
+									.padding(.horizontal, 9)
+									.padding(.vertical, 5)
+									.background(Theme.card2, in: .capsule)
+							}
+						}
+
+						if attachments.contains(where: { $0.kind == "image" }) {
+							Text(L10n.Cloud.mediaRefHint)
+								.font(.caption2)
+								.foregroundStyle(Theme.dim)
+						}
+					}
+					.padding(.horizontal, 14)
+				}
+			}
+		}
+		.padding(.top, 2)
+	}
+
+	private func quickModePill(mode: CloudAgentMode, icon: String, title: String) -> some View {
+		let active = cloud.agentMode == mode
+		return Button {
+			cloud.setAgentMode(active ? .agent : mode)
+		} label: {
+			HStack(spacing: 4) {
+				Image(systemName: icon)
+					.font(.caption.weight(.semibold))
+				Text(title)
+					.font(.caption.weight(.medium))
+			}
+			.foregroundStyle(active ? Theme.pillInk : Theme.ink)
+			.padding(.horizontal, 10)
+			.padding(.vertical, 6)
+			.background(active ? Theme.pill : Theme.card2, in: .capsule)
+		}
+		.buttonStyle(.plain)
+	}
+
 	private func effortLabel(_ effort: CloudReasoningEffort) -> String {
 		switch effort {
 		case .auto: L10n.Cloud.agentEffortAuto
@@ -490,10 +675,14 @@ private func decodeDataURLImage(_ dataUrl: String) -> UIImage? {
 }
 
 private struct CloudMessageRow: View {
+	@Environment(\.chatFontScale) private var chatFontScale
 	var message: CloudMessage
 	var autoExpandThinking: Bool
 	var isImageModel: Bool
 	var onPreviewImage: (UIImage) -> Void
+	var onPreviewImageURL: (URL) -> Void
+	var onPreviewVideo: (URL) -> Void
+	var onPreviewArtifact: (CloudAttachment) -> Void
 	var onEdit: () -> Void
 	var onRegenerate: () -> Void
 	@State private var showReasoning = false
@@ -524,7 +713,7 @@ private struct CloudMessageRow: View {
 				}
 				if !message.content.isEmpty {
 					Text(message.content)
-						.font(.body)
+						.font(.system(size: 16 * chatFontScale))
 						.foregroundStyle(Theme.pillInk)
 						.padding(.horizontal, 16)
 						.padding(.vertical, 10)
@@ -574,22 +763,91 @@ private struct CloudMessageRow: View {
 					}
 				}
 
+				if !message.toolCalls.isEmpty {
+					VStack(alignment: .leading, spacing: 6) {
+						ForEach(message.toolCalls) { tc in
+							HStack(spacing: 8) {
+								if tc.status == "running" {
+									ProgressView().controlSize(.mini)
+								} else {
+									Image(systemName: tc.status == "failed" ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+										.font(.caption)
+										.foregroundStyle(tc.status == "failed" ? Theme.red : Theme.green)
+								}
+								Text(toolCallLabel(tc.name))
+									.font(.caption.weight(.medium))
+									.foregroundStyle(Theme.ink)
+								if tc.status == "running" && tc.progress > 0 {
+									Text("\(Int((tc.progress * 100).rounded()))%")
+										.font(.caption2.monospacedDigit())
+										.foregroundStyle(.secondary)
+								} else if !tc.summary.isEmpty {
+									Text(tc.summary)
+										.font(.caption2)
+										.foregroundStyle(.secondary)
+										.lineLimit(1)
+								} else if tc.status == "failed" {
+									Text(tc.error.isEmpty ? L10n.Cloud.toolFailed : tc.error)
+										.font(.caption2)
+										.foregroundStyle(Theme.red)
+										.lineLimit(1)
+								}
+							}
+							.padding(.horizontal, 10)
+							.padding(.vertical, 6)
+							.background(Theme.card2, in: .capsule)
+						}
+					}
+				}
+
 				if !message.attachments.isEmpty {
 					ForEach(message.attachments) { att in
-						if let img = decodeDataURLImage(att.dataUrl) {
-							Image(uiImage: img)
-								.resizable()
-								.scaledToFit()
-								.frame(maxWidth: 260, maxHeight: 260)
-								.clipShape(.rect(cornerRadius: 16))
-								.onTapGesture { onPreviewImage(img) }
+						if att.kind == "image" {
+							if let img = decodeDataURLImage(att.dataUrl) {
+								Image(uiImage: img)
+									.resizable()
+									.scaledToFit()
+									.frame(maxWidth: 260, maxHeight: 260)
+									.clipShape(.rect(cornerRadius: 16))
+									.onTapGesture { onPreviewImage(img) }
+							} else if let url = URL(string: att.assetUrl), !att.assetUrl.isEmpty {
+								AsyncImage(url: url) { phase in
+									if let image = phase.image {
+										image
+											.resizable()
+											.scaledToFit()
+											.frame(maxWidth: 260, maxHeight: 260)
+											.clipShape(.rect(cornerRadius: 16))
+											.onTapGesture { onPreviewImageURL(url) }
+									} else if phase.error != nil {
+										Label(att.name, systemImage: "photo")
+											.font(.caption)
+											.padding(10)
+											.background(Theme.card2, in: .rect(cornerRadius: 12))
+									} else {
+										ProgressView()
+											.frame(width: 180, height: 120)
+											.background(Theme.card2, in: .rect(cornerRadius: 16))
+									}
+								}
+							}
+						} else if att.kind == "video" {
+							CloudVideoCard(attachment: att, onPlay: {
+								if let url = URL(string: att.assetUrl), !att.assetUrl.isEmpty {
+									onPreviewVideo(url)
+								}
+							})
+						} else if att.kind == "pptx" || att.kind == "docx" || att.kind == "xlsx" || att.kind == "pdf" {
+							CloudDocumentCard(attachment: att, onOpen: { onPreviewArtifact(att) })
+						} else if att.kind == "slides" || att.kind == "html" || att.kind == "svg" || att.kind == "chart" {
+							CloudArtifactCard(attachment: att, onOpen: { onPreviewArtifact(att) })
 						}
 					}
 				}
 
 				if !message.content.isEmpty {
 					MarkdownView(text: message.content)
-				} else if message.streaming {
+				} else if message.streaming && message.toolCalls.isEmpty && message.attachments.isEmpty {
 					HStack(spacing: 8) {
 						ProgressView().controlSize(.small)
 						Text(isImageModel ? L10n.Cloud.generatingImage : L10n.Cloud.streaming)
@@ -736,6 +994,17 @@ private struct CloudModelPickerSheet: View {
 	var selectedModelId: String
 	var onSelect: (String) -> Void
 
+	private var groupedModels: [(title: String, items: [CloudModelOption])] {
+		let text = models.filter { $0.category == "text" }
+		let image = models.filter { $0.category == "image" }
+		let video = models.filter { $0.category == "video" }
+		return [
+			(L10n.Cloud.modelGroupText, text),
+			(L10n.Cloud.modelGroupImage, image),
+			(L10n.Cloud.modelGroupVideo, video),
+		].filter { !$0.items.isEmpty }
+	}
+
 	var body: some View {
 		NavigationStack {
 			List {
@@ -743,26 +1012,30 @@ private struct CloudModelPickerSheet: View {
 					Text(L10n.Cloud.noModels)
 						.foregroundStyle(.secondary)
 				} else {
-					ForEach(models) { item in
-						Button {
-							onSelect(item.modelId)
-						} label: {
-							HStack {
-								VStack(alignment: .leading, spacing: 2) {
-									Text(item.displayName).foregroundStyle(Theme.ink)
-									let meta = [
-										item.vendor.isEmpty ? nil : item.vendor,
-										item.category == "image" ? L10n.Cloud.imageTag : nil,
-										item.reasoning ? L10n.Cloud.agentReasoningHeader : nil,
-										item.contextWindow > 0 ? "\(item.contextWindow / 1000)K" : nil,
-									].compactMap { $0 }.joined(separator: " · ")
-									if !meta.isEmpty {
-										Text(meta).font(.caption).foregroundStyle(.secondary)
+					ForEach(groupedModels, id: \.title) { group in
+						Section(group.title) {
+							ForEach(group.items) { item in
+								Button {
+									onSelect(item.modelId)
+								} label: {
+									HStack {
+										VStack(alignment: .leading, spacing: 2) {
+											Text(item.displayName).foregroundStyle(Theme.ink)
+											let meta = [
+												item.vendor.isEmpty ? nil : item.vendor,
+												item.category == "image" ? L10n.Cloud.imageTag : (item.category == "video" ? L10n.Cloud.videoTag : nil),
+												item.reasoning ? L10n.Cloud.agentReasoningHeader : nil,
+												item.contextWindow > 0 ? "\(item.contextWindow / 1000)K" : nil,
+											].compactMap { $0 }.joined(separator: " · ")
+											if !meta.isEmpty {
+												Text(meta).font(.caption).foregroundStyle(.secondary)
+											}
+										}
+										Spacer()
+										if item.modelId == selectedModelId {
+											Image(systemName: "checkmark").foregroundStyle(Theme.green)
+										}
 									}
-								}
-								Spacer()
-								if item.modelId == selectedModelId {
-									Image(systemName: "checkmark").foregroundStyle(Theme.green)
 								}
 							}
 						}
@@ -778,5 +1051,302 @@ private struct CloudModelPickerSheet: View {
 			}
 		}
 		.presentationDetents([.medium, .large])
+	}
+}
+
+private func toolCallLabel(_ name: String) -> String {
+	switch name {
+	case "web_search": L10n.Cloud.toolWebSearch
+	case "web_fetch": L10n.Cloud.toolWebFetch
+	case "generate_image": L10n.Cloud.toolImageGen
+	case "edit_image": L10n.Cloud.toolImageEdit
+	case "generate_video": L10n.Cloud.toolVideoGen
+	case "render_artifact": L10n.Cloud.toolRenderArtifact
+	case "create_pptx": L10n.Cloud.toolCreatePptx
+	case "create_docx": L10n.Cloud.toolCreateDocx
+	case "create_xlsx": L10n.Cloud.toolCreateXlsx
+	case "create_pdf": L10n.Cloud.toolCreatePdf
+	default: name
+	}
+}
+
+private struct CloudVideoCard: View {
+	let attachment: CloudAttachment
+	let onPlay: () -> Void
+
+	var body: some View {
+		Button(action: onPlay) {
+			HStack(spacing: 12) {
+				ZStack {
+					RoundedRectangle(cornerRadius: 12)
+						.fill(Theme.card)
+						.frame(width: 56, height: 56)
+					if attachment.status == "running" {
+						ProgressView()
+					} else if attachment.status == "failed" {
+						Image(systemName: "exclamationmark.triangle.fill")
+							.foregroundStyle(Theme.red)
+					} else {
+						Image(systemName: "play.fill")
+							.font(.title3)
+							.foregroundStyle(Theme.ink)
+					}
+				}
+				VStack(alignment: .leading, spacing: 4) {
+					Text(attachment.title.isEmpty ? attachment.name : attachment.title)
+						.font(.subheadline.weight(.medium))
+						.foregroundStyle(Theme.ink)
+						.lineLimit(2)
+					let subtitle: String = {
+						if attachment.status == "running" { return L10n.Cloud.videoGenerating }
+						if attachment.status == "failed" { return L10n.Cloud.videoFailed }
+						if attachment.durationSeconds > 0 { return "\(L10n.Cloud.videoReady) · \(attachment.durationSeconds)s" }
+						return L10n.Cloud.videoReady
+					}()
+					Text(subtitle)
+						.font(.caption)
+						.foregroundStyle(attachment.status == "failed" ? Theme.red : Theme.dim)
+				}
+				Spacer()
+				if attachment.status != "running" && !attachment.assetUrl.isEmpty {
+					Text(L10n.Cloud.videoPlay)
+						.font(.caption.weight(.semibold))
+						.foregroundStyle(Theme.pillInk)
+						.padding(.horizontal, 10)
+						.padding(.vertical, 6)
+						.background(Theme.pill, in: .capsule)
+				}
+			}
+			.padding(12)
+			.background(Theme.card2, in: .rect(cornerRadius: 16))
+		}
+		.buttonStyle(.plain)
+		.disabled(attachment.status == "running" || attachment.assetUrl.isEmpty)
+	}
+}
+
+private struct CloudDocumentCard: View {
+	let attachment: CloudAttachment
+	let onOpen: () -> Void
+
+	private var badgeText: String { attachment.kind.uppercased() }
+
+	private var typeLabel: String {
+		switch attachment.kind {
+		case "pptx": L10n.Cloud.docPptx
+		case "docx": L10n.Cloud.docDocx
+		case "xlsx": L10n.Cloud.docXlsx
+		case "pdf": L10n.Cloud.docPdf
+		default: attachment.kind.uppercased()
+		}
+	}
+
+	private var badgeColor: Color {
+		switch attachment.kind {
+		case "pptx": .orange
+		case "docx": .blue
+		case "xlsx": .green
+		case "pdf": .red
+		default: Theme.dim
+		}
+	}
+
+	private var metaLine: String {
+		var parts: [String] = [typeLabel]
+		if attachment.pageCount > 0 { parts.append(L10n.Cloud.docPages(attachment.pageCount)) }
+		if attachment.sizeBytes > 0 {
+			let kb = max(1, attachment.sizeBytes / 1024)
+			parts.append(kb >= 1024 ? String(format: "%.1f MB", Double(kb) / 1024.0) : "\(kb) KB")
+		}
+		return parts.joined(separator: " · ")
+	}
+
+	var body: some View {
+		Button(action: onOpen) {
+			HStack(spacing: 12) {
+				Text(badgeText)
+					.font(.system(size: 11, weight: .bold))
+					.foregroundStyle(.white)
+					.frame(width: 48, height: 48)
+					.background(badgeColor, in: .rect(cornerRadius: 12))
+				VStack(alignment: .leading, spacing: 3) {
+					Text(attachment.title.isEmpty ? attachment.name : attachment.title)
+						.font(.subheadline.weight(.semibold))
+						.foregroundStyle(Theme.ink)
+						.lineLimit(2)
+					Text(metaLine)
+						.font(.caption)
+						.foregroundStyle(Theme.dim)
+				}
+				Spacer()
+				Text(L10n.Cloud.docPreview)
+					.font(.caption.weight(.semibold))
+					.foregroundStyle(Theme.pillInk)
+					.padding(.horizontal, 12)
+					.padding(.vertical, 6)
+					.background(Theme.pill, in: .capsule)
+			}
+			.padding(12)
+			.background(Theme.card2, in: .rect(cornerRadius: 16))
+		}
+		.buttonStyle(.plain)
+	}
+}
+
+private struct CloudArtifactPreviewSheet: View {
+	let artifact: CloudAttachment
+	let onClose: () -> Void
+	@State private var downloadedURL: URL?
+	@State private var downloading = false
+
+	private var previewUrlString: String {
+		if !artifact.previewUrl.isEmpty { return artifact.previewUrl }
+		return artifact.assetUrl
+	}
+
+	private var isOfficeOrPdf: Bool {
+		["pptx", "docx", "xlsx", "pdf"].contains(artifact.kind)
+	}
+
+	var body: some View {
+		NavigationStack {
+			CloudArtifactWebView(html: artifact.textContent, urlString: previewUrlString)
+				.navigationTitle(artifact.title.isEmpty ? artifact.name : artifact.title)
+				.navigationBarTitleDisplayMode(.inline)
+				.toolbar {
+					ToolbarItem(placement: .topBarLeading) {
+						if let downloadedURL {
+							ShareLink(item: downloadedURL) {
+								Label(L10n.Cloud.docDownloadShare, systemImage: "square.and.arrow.up")
+							}
+						} else if isOfficeOrPdf, let rawURL = URL(string: artifact.assetUrl), !artifact.assetUrl.isEmpty {
+							Button {
+								Task { await downloadOriginal(from: rawURL) }
+							} label: {
+								if downloading {
+									ProgressView().controlSize(.small)
+								} else {
+									Image(systemName: "arrow.down.circle")
+								}
+							}
+							.disabled(downloading)
+							.accessibilityLabel(L10n.Cloud.docDownloadShare)
+						} else if !artifact.textContent.isEmpty {
+							ShareLink(item: artifact.textContent) {
+								Image(systemName: "square.and.arrow.up")
+							}
+							.accessibilityLabel(L10n.Cloud.artifactExport)
+						} else if let url = URL(string: artifact.assetUrl) {
+							ShareLink(item: url) {
+								Image(systemName: "square.and.arrow.up")
+							}
+						}
+					}
+					ToolbarItem(placement: .topBarTrailing) {
+						Button(L10n.Common.close, action: onClose)
+					}
+				}
+		}
+	}
+
+	private func downloadOriginal(from url: URL) async {
+		downloading = true
+		defer { downloading = false }
+		guard let (data, _) = try? await URLSession.shared.data(from: url) else { return }
+		let dest = FileManager.default.temporaryDirectory.appendingPathComponent(artifact.name.isEmpty ? "document.\(artifact.kind)" : artifact.name)
+		try? data.write(to: dest, options: .atomic)
+		downloadedURL = dest
+	}
+}
+
+private struct CloudArtifactCard: View {
+	let attachment: CloudAttachment
+	let onOpen: () -> Void
+
+	private var kindLabel: String {
+		switch attachment.kind {
+		case "slides": L10n.Cloud.artifactSlides
+		case "chart": L10n.Cloud.artifactChart
+		case "svg": L10n.Cloud.artifactSvg
+		default: L10n.Cloud.artifactHtml
+		}
+	}
+
+	private var kindIcon: String {
+		switch attachment.kind {
+		case "slides": "rectangle.stack.fill"
+		case "chart": "chart.bar.fill"
+		case "svg": "scribble.variable"
+		default: "globe"
+		}
+	}
+
+	var body: some View {
+		Button(action: onOpen) {
+			HStack(spacing: 12) {
+				Image(systemName: kindIcon)
+					.font(.title3)
+					.foregroundStyle(Theme.ink)
+					.frame(width: 44, height: 44)
+					.background(Theme.card, in: .rect(cornerRadius: 12))
+				VStack(alignment: .leading, spacing: 3) {
+					Text(kindLabel)
+						.font(.caption2.weight(.semibold))
+						.foregroundStyle(Theme.dim)
+					Text(attachment.title.isEmpty ? attachment.name : attachment.title)
+						.font(.subheadline.weight(.medium))
+						.foregroundStyle(Theme.ink)
+						.lineLimit(2)
+				}
+				Spacer()
+				Text(L10n.Cloud.artifactPreview)
+					.font(.caption.weight(.semibold))
+					.foregroundStyle(Theme.pillInk)
+					.padding(.horizontal, 10)
+					.padding(.vertical, 6)
+					.background(Theme.pill, in: .capsule)
+			}
+			.padding(12)
+			.background(Theme.card2, in: .rect(cornerRadius: 16))
+		}
+		.buttonStyle(.plain)
+	}
+}
+
+private struct CloudArtifactWebView: UIViewRepresentable {
+	let html: String
+	let urlString: String
+
+	func makeCoordinator() -> Coordinator { Coordinator() }
+
+	func makeUIView(context: Context) -> WKWebView {
+		let cfg = WKWebViewConfiguration()
+		cfg.websiteDataStore = .nonPersistent()
+		let web = WKWebView(frame: .zero, configuration: cfg)
+		web.navigationDelegate = context.coordinator
+		return web
+	}
+
+	func updateUIView(_ web: WKWebView, context: Context) {
+		let key = html.isEmpty ? urlString : html
+		guard context.coordinator.loadedKey != key else { return }
+		context.coordinator.loadedKey = key
+		if !html.isEmpty {
+			web.loadHTMLString(html, baseURL: nil)
+		} else if let url = URL(string: urlString) {
+			web.load(URLRequest(url: url))
+		}
+	}
+
+	final class Coordinator: NSObject, WKNavigationDelegate {
+		var loadedKey: String?
+
+		func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
+			guard action.navigationType == .linkActivated else { return .allow }
+			if let url = action.request.url, let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" {
+				await UIApplication.shared.open(url)
+			}
+			return .cancel
+		}
 	}
 }

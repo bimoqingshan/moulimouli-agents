@@ -29,8 +29,20 @@ public struct RemoteCapabilities: Equatable, Sendable {
 	public var terminal: Bool?
 	public var screen: Bool?
 	public var input: Bool?
+	public var automations: Bool?
+	public var memory: Bool?
 
-	public init(chat: Bool, sessionRead: Bool, fileRead: Bool? = nil, fileWrite: Bool? = nil, terminal: Bool? = nil, screen: Bool? = nil, input: Bool? = nil) {
+	public init(
+		chat: Bool,
+		sessionRead: Bool,
+		fileRead: Bool? = nil,
+		fileWrite: Bool? = nil,
+		terminal: Bool? = nil,
+		screen: Bool? = nil,
+		input: Bool? = nil,
+		automations: Bool? = nil,
+		memory: Bool? = nil
+	) {
 		self.chat = chat
 		self.sessionRead = sessionRead
 		self.fileRead = fileRead
@@ -38,6 +50,8 @@ public struct RemoteCapabilities: Equatable, Sendable {
 		self.terminal = terminal
 		self.screen = screen
 		self.input = input
+		self.automations = automations
+		self.memory = memory
 	}
 }
 
@@ -96,6 +110,13 @@ public enum RemoteRequestMethod: String, Sendable, CaseIterable {
 	case pluginAsset = "plugin.asset"
 	case toolCall = "tool.call"
 	case pluginCall = "plugin.call"
+	case automationList = "automation.list"
+	case automationToggle = "automation.toggle"
+	case automationRun = "automation.run"
+	case automationCreate = "automation.create"
+	case automationDelete = "automation.delete"
+	case memoryRead = "memory.read"
+	case memoryWrite = "memory.write"
 }
 
 public struct RemoteRequest: Equatable, Sendable {
@@ -291,7 +312,9 @@ private func capabilities(_ value: JSONValue?) throws -> RemoteCapabilities {
 		fileWrite: try optionalBoolean(input["fileWrite"], "capabilities.fileWrite"),
 		terminal: try optionalBoolean(input["terminal"], "capabilities.terminal"),
 		screen: try optionalBoolean(input["screen"], "capabilities.screen"),
-		input: try optionalBoolean(input["input"], "capabilities.input")
+		input: try optionalBoolean(input["input"], "capabilities.input"),
+		automations: try optionalBoolean(input["automations"], "capabilities.automations"),
+		memory: try optionalBoolean(input["memory"], "capabilities.memory")
 	)
 }
 
@@ -422,6 +445,8 @@ extension RemoteFrame {
 			if let value = hello.capabilities.terminal { caps["terminal"] = .bool(value) }
 			if let value = hello.capabilities.screen { caps["screen"] = .bool(value) }
 			if let value = hello.capabilities.input { caps["input"] = .bool(value) }
+			if let value = hello.capabilities.automations { caps["automations"] = .bool(value) }
+			if let value = hello.capabilities.memory { caps["memory"] = .bool(value) }
 			fields["capabilities"] = .object(caps)
 			fields["connectionId"] = .string(hello.connectionId)
 			fields["identityKey"] = .string(hello.identityKey)

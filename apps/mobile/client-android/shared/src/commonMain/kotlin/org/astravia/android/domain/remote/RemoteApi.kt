@@ -184,6 +184,18 @@ enum class RemoteToolPhase {
     }
 }
 
+@Serializable
+data class RemoteToolMedia(
+    val kind: String,
+    val path: String,
+    val name: String,
+    val mimeType: String = "application/octet-stream",
+    val title: String? = null,
+    val width: Double? = null,
+    val height: Double? = null,
+    val durationSeconds: Double? = null,
+)
+
 data class RemoteToolEvent(
     val toolCallId: String,
     val toolName: String,
@@ -192,6 +204,7 @@ data class RemoteToolEvent(
     val result: String? = null,
     val label: String? = null,
     val durationMs: Double? = null,
+    val media: List<RemoteToolMedia> = emptyList(),
 )
 
 sealed interface RemoteMessageEvent {
@@ -211,6 +224,7 @@ data class RemoteToolCallSummary(
     val result: String? = null,
     val isError: Boolean = false,
     val durationMs: Double? = null,
+    val media: List<RemoteToolMedia> = emptyList(),
 )
 
 sealed interface RemoteTranscriptEntry {
@@ -249,6 +263,75 @@ data class RemoteDeviceStatus(
     val fileRead: Boolean = false,
     /** Whether the desktop answers `plugin.views`, `plugin.asset`, `tool.call` and `plugin.call` (ADR-0173). */
     val pluginViews: Boolean = false,
+    /** Whether the desktop answers `automation.*` scheduled task requests. */
+    val automations: Boolean = false,
+    /** Whether the desktop answers `memory.read` and `memory.write` requests. */
+    val memory: Boolean = false,
+)
+
+@Serializable
+data class RemoteAutomationTask(
+    val id: String,
+    val name: String,
+    val prompt: String = "",
+    val enabled: Boolean = false,
+    val scheduleKind: String = "custom",
+    val scheduleSummary: String = "",
+    val projectCwd: String = "",
+    val projectName: String = "",
+    val running: Boolean = false,
+    val lastRunAt: Long? = null,
+    val lastStatus: String? = null,
+    val nextRunAt: Long? = null,
+    val suspendedReason: String? = null,
+)
+
+data class RemoteAutomationCreateRequest(
+    val name: String,
+    val prompt: String,
+    val scheduleKind: String = "daily",
+    val hour: Int = 9,
+    val minute: Int = 0,
+    val weekdays: List<Int> = listOf(1),
+    val everyMinutes: Int = 60,
+    val at: Long? = null,
+    val projectCwd: String? = null,
+    val enabled: Boolean = true,
+) {
+    fun toJson(): JsonObject =
+        buildJsonObject {
+            put("name", name)
+            put("prompt", prompt)
+            put("scheduleKind", scheduleKind)
+            put("hour", hour)
+            put("minute", minute)
+            if (scheduleKind == "weekly") {
+                put("weekdays", buildJsonArray { weekdays.forEach { add(JsonPrimitive(it)) } })
+            }
+            if (scheduleKind == "interval") {
+                put("everyMinutes", everyMinutes)
+            }
+            if (at != null) {
+                put("at", at)
+            }
+            if (!projectCwd.isNullOrBlank()) {
+                put("projectCwd", projectCwd)
+            }
+            put("enabled", enabled)
+        }
+}
+
+@Serializable
+data class RemoteMemoryFile(
+    val content: String = "",
+    val exists: Boolean = false,
+    val label: String? = null,
+)
+
+@Serializable
+data class RemoteMemorySnapshot(
+    val user: RemoteMemoryFile,
+    val project: RemoteMemoryFile? = null,
 )
 
 /**
@@ -435,6 +518,24 @@ object RemoteApi {
         )
     }
 
+    fun readToolMedia(value: JsonElement?): List<RemoteToolMedia> =
+        (value as? JsonArray).orEmpty().mapNotNull { el ->
+            val obj = el as? JsonObject ?: return@mapNotNull null
+            val path = obj.text("path") ?: return@mapNotNull null
+            val name = obj.text("name") ?: return@mapNotNull null
+            val kind = obj.string("kind")?.takeIf { it == "image" || it == "video" } ?: "file"
+            RemoteToolMedia(
+                kind = kind,
+                path = path,
+                name = name,
+                mimeType = obj.string("mimeType")?.takeIf(String::isNotBlank) ?: "application/octet-stream",
+                title = obj.text("title"),
+                width = obj.double("width"),
+                height = obj.double("height"),
+                durationSeconds = obj.double("durationSeconds"),
+            )
+        }
+
     fun readToolEvent(value: JsonElement?): RemoteToolEvent? {
         val obj = value as? JsonObject ?: return null
         return RemoteToolEvent(
@@ -445,6 +546,7 @@ object RemoteApi {
             result = obj.string("result"),
             label = obj.string("label"),
             durationMs = obj.double("durationMs"),
+            media = readToolMedia(obj["media"]),
         )
     }
 
@@ -480,6 +582,7 @@ object RemoteApi {
                                     result = call.string("result"),
                                     isError = call.bool("isError") == true,
                                     durationMs = call.double("durationMs"),
+                                    media = readToolMedia(call["media"]),
                                 )
                             },
                         at = entry.long("at"),
@@ -503,6 +606,8 @@ object RemoteApi {
             screen = obj.bool("screen") == true,
             fileRead = obj.bool("fileRead") == true,
             pluginViews = obj.bool("pluginViews") == true,
+            automations = obj.bool("automations") == true,
+            memory = obj.bool("memory") == true,
         )
     }
 
@@ -640,6 +745,46 @@ object RemoteApi {
                 supportsImage = entry.bool("supportsImage") == true,
             )
         }
+
+    fun readAutomationTask(value: JsonElement?): RemoteAutomationTask? {
+        val obj = value as? JsonObject ?: return null
+        val id = obj.text("id") ?: return null
+        val name = obj.text("name") ?: return null
+        return RemoteAutomationTask(
+            id = id,
+            name = name,
+            prompt = obj.string("prompt").orEmpty(),
+            enabled = obj.bool("enabled") == true,
+            scheduleKind = obj.string("scheduleKind") ?: "custom",
+            scheduleSummary = obj.string("scheduleSummary").orEmpty(),
+            projectCwd = obj.string("projectCwd").orEmpty(),
+            projectName = obj.string("projectName").orEmpty(),
+            running = obj.bool("running") == true,
+            lastRunAt = obj.long("lastRunAt"),
+            lastStatus = obj.string("lastStatus"),
+            nextRunAt = obj.long("nextRunAt"),
+            suspendedReason = obj.string("suspendedReason"),
+        )
+    }
+
+    fun readAutomationTasks(value: JsonElement?): List<RemoteAutomationTask> =
+        (value as? JsonObject).array("tasks").mapNotNull(::readAutomationTask)
+
+    private fun readMemoryFile(value: JsonElement?): RemoteMemoryFile? {
+        val obj = value as? JsonObject ?: return null
+        return RemoteMemoryFile(
+            content = obj.string("content").orEmpty(),
+            exists = obj.bool("exists") == true,
+            label = obj.string("label"),
+        )
+    }
+
+    fun readMemorySnapshot(value: JsonElement?): RemoteMemorySnapshot? {
+        val obj = value as? JsonObject ?: return null
+        val user = readMemoryFile(obj["user"]) ?: return null
+        val project = readMemoryFile(obj["project"])
+        return RemoteMemorySnapshot(user = user, project = project)
+    }
 }
 
 private fun JsonObject.string(key: String): String? = (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content

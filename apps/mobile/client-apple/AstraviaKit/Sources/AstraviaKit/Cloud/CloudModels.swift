@@ -7,6 +7,32 @@ public enum AppMode: String, Codable, Sendable, Equatable {
 	case computer
 }
 
+public enum AppThemeMode: String, CaseIterable, Codable, Sendable, Equatable, Identifiable {
+	case system
+	case light
+	case dark
+
+	public var id: String { rawValue }
+}
+
+public enum ChatTextScale: String, CaseIterable, Codable, Sendable, Equatable, Identifiable {
+	case small
+	case standard
+	case large
+	case extraLarge
+
+	public var id: String { rawValue }
+
+	public var factor: Double {
+		switch self {
+		case .small: 0.9
+		case .standard: 1.0
+		case .large: 1.15
+		case .extraLarge: 1.3
+		}
+	}
+}
+
 public struct CloudUser: Equatable, Sendable {
 	public var id: Int
 	public var username: String
@@ -141,6 +167,7 @@ public struct CloudModelOption: Equatable, Sendable, Identifiable {
 	public var category: String
 	public var reasoning: Bool
 	public var contextWindow: Int
+	public var mediaModes: [String]
 
 	public var displayName: String {
 		name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? modelId : name
@@ -153,7 +180,8 @@ public struct CloudModelOption: Equatable, Sendable, Identifiable {
 		vendor: String = "",
 		category: String = "text",
 		reasoning: Bool = false,
-		contextWindow: Int = 0
+		contextWindow: Int = 0,
+		mediaModes: [String] = []
 	) {
 		self.id = id
 		self.modelId = modelId
@@ -162,6 +190,7 @@ public struct CloudModelOption: Equatable, Sendable, Identifiable {
 		self.category = category
 		self.reasoning = reasoning
 		self.contextWindow = contextWindow
+		self.mediaModes = mediaModes
 	}
 }
 
@@ -199,20 +228,133 @@ public struct CloudConversationSummary: Codable, Equatable, Sendable, Identifiab
 	}
 }
 
+public enum CloudAgentMode: String, CaseIterable, Codable, Sendable, Equatable, Identifiable {
+	case agent
+	case image
+	case video
+	case slides
+
+	public var id: String { rawValue }
+}
+
+public struct CloudMediaOptions: Equatable, Sendable {
+	public var imageModel: String
+	public var videoModel: String
+	public var aspectRatio: String
+	public var durationSeconds: Int
+
+	public init(
+		imageModel: String = "",
+		videoModel: String = "",
+		aspectRatio: String = "1:1",
+		durationSeconds: Int = 5
+	) {
+		self.imageModel = imageModel
+		self.videoModel = videoModel
+		self.aspectRatio = aspectRatio
+		self.durationSeconds = durationSeconds
+	}
+}
+
+public struct CloudToolCallRecord: Equatable, Sendable, Identifiable {
+	public var id: String
+	public var name: String
+	public var status: String
+	public var summary: String
+	public var progress: Double
+	public var taskId: String
+	public var error: String
+
+	public init(
+		id: String,
+		name: String,
+		status: String = "running",
+		summary: String = "",
+		progress: Double = 0,
+		taskId: String = "",
+		error: String = ""
+	) {
+		self.id = id
+		self.name = name
+		self.status = status
+		self.summary = summary
+		self.progress = progress
+		self.taskId = taskId
+		self.error = error
+	}
+}
+
+public struct CloudMediaTaskPollResult: Equatable, Sendable {
+	public var status: String
+	public var progress: Double
+	public var attachment: CloudAttachment?
+	public var error: String
+
+	public init(status: String, progress: Double = 0, attachment: CloudAttachment? = nil, error: String = "") {
+		self.status = status
+		self.progress = progress
+		self.attachment = attachment
+		self.error = error
+	}
+}
+
 public struct CloudAttachment: Equatable, Sendable, Identifiable {
-	public var id: String { "\(kind)-\(name)-\(mimeType)" }
+	public var id: String {
+		if !assetId.isEmpty { return "asset-\(assetId)" }
+		if !taskId.isEmpty { return "task-\(taskId)" }
+		return "\(kind)-\(name)-\(mimeType)-\(title)"
+	}
 	public var kind: String
 	public var name: String
 	public var mimeType: String
 	public var dataUrl: String
 	public var textContent: String
+	public var assetId: String
+	public var assetUrl: String
+	public var title: String
+	public var taskId: String
+	public var protocolName: String
+	public var status: String
+	public var durationSeconds: Int
+	public var pageCount: Int
+	public var previewAssetId: String
+	public var previewUrl: String
+	public var sizeBytes: Int64
 
-	public init(kind: String, name: String, mimeType: String = "application/octet-stream", dataUrl: String = "", textContent: String = "") {
+	public init(
+		kind: String,
+		name: String,
+		mimeType: String = "application/octet-stream",
+		dataUrl: String = "",
+		textContent: String = "",
+		assetId: String = "",
+		assetUrl: String = "",
+		title: String = "",
+		taskId: String = "",
+		protocolName: String = "",
+		status: String = "",
+		durationSeconds: Int = 0,
+		pageCount: Int = 0,
+		previewAssetId: String = "",
+		previewUrl: String = "",
+		sizeBytes: Int64 = 0
+	) {
 		self.kind = kind
 		self.name = name
 		self.mimeType = mimeType
 		self.dataUrl = dataUrl
 		self.textContent = textContent
+		self.assetId = assetId
+		self.assetUrl = assetUrl
+		self.title = title
+		self.taskId = taskId
+		self.protocolName = protocolName
+		self.status = status
+		self.durationSeconds = durationSeconds
+		self.pageCount = pageCount
+		self.previewAssetId = previewAssetId
+		self.previewUrl = previewUrl
+		self.sizeBytes = sizeBytes
 	}
 }
 
@@ -224,6 +366,7 @@ public struct CloudMessage: Equatable, Sendable, Identifiable {
 	public var reasoning: String
 	public var model: String
 	public var attachments: [CloudAttachment]
+	public var toolCalls: [CloudToolCallRecord]
 	public var createdAt: Int64
 	public var streaming: Bool
 	public var error: String?
@@ -236,6 +379,7 @@ public struct CloudMessage: Equatable, Sendable, Identifiable {
 		reasoning: String = "",
 		model: String = "",
 		attachments: [CloudAttachment] = [],
+		toolCalls: [CloudToolCallRecord] = [],
 		createdAt: Int64 = 0,
 		streaming: Bool = false,
 		error: String? = nil
@@ -247,6 +391,7 @@ public struct CloudMessage: Equatable, Sendable, Identifiable {
 		self.reasoning = reasoning
 		self.model = model
 		self.attachments = attachments
+		self.toolCalls = toolCalls
 		self.createdAt = createdAt
 		self.streaming = streaming
 		self.error = error
@@ -395,16 +540,39 @@ public struct CloudRedeemResult: Equatable, Sendable {
 }
 
 public struct CloudMarketSkill: Codable, Equatable, Sendable, Identifiable {
-	public var id: String { slug }
+	public var id: String { "\(type):\(slug)" }
 	public var slug: String
 	public var name: String
+	public var type: String
 	public var description: String
 	public var prompt: String
+	public var category: String
+	public var author: String
+	public var version: String
+	public var tags: [String]
+	public var downloadCount: Int
 
-	public init(slug: String, name: String, description: String = "", prompt: String = "") {
+	public init(
+		slug: String,
+		name: String,
+		type: String = "skill",
+		description: String = "",
+		prompt: String = "",
+		category: String = "",
+		author: String = "",
+		version: String = "",
+		tags: [String] = [],
+		downloadCount: Int = 0
+	) {
 		self.slug = slug
 		self.name = name
+		self.type = type
 		self.description = description
 		self.prompt = prompt
+		self.category = category
+		self.author = author
+		self.version = version
+		self.tags = tags
+		self.downloadCount = downloadCount
 	}
 }

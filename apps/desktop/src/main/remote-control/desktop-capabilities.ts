@@ -19,4 +19,6 @@ export const DESKTOP_REMOTE_CAPABILITIES: RemoteCapabilities = {
 	toolResult: true,
 	actions: true,
 	pluginViews: true,
+	automations: true,
+	memory: true,
 };

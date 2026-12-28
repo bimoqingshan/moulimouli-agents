@@ -6,6 +6,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
@@ -26,6 +28,7 @@ import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
@@ -37,7 +40,15 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalUriHandler
+import org.astravia.android.domain.remote.RemoteToolMedia
+import org.astravia.android.resources.chat_media_document
+import org.astravia.android.resources.chat_media_image
+import org.astravia.android.resources.chat_media_open
+import org.astravia.android.resources.chat_media_video
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -457,6 +468,80 @@ fun ToolCardView(tool: ToolCard, note: String? = null, onRetry: (() -> Unit)? = 
                         color = colors.faint,
                     )
                 }
+            }
+        }
+    }
+    if (tool.media.isNotEmpty()) {
+        val uriHandler = LocalUriHandler.current
+        Column(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            tool.media.forEach { item ->
+                ToolMediaCard(item = item, onOpen = { uriHandler.openUri(item.path) })
+            }
+        }
+    }
+}
+
+@Composable
+private fun ToolMediaCard(item: RemoteToolMedia, onOpen: () -> Unit) {
+    val ext = item.name.substringAfterLast('.', "").lowercase()
+    val badgeText =
+        when (item.kind) {
+            "image" -> stringResource(Res.string.chat_media_image)
+            "video" -> stringResource(Res.string.chat_media_video)
+            else -> if (ext.isNotEmpty()) ext.uppercase() else stringResource(Res.string.chat_media_document)
+        }
+    val tint =
+        when (item.kind) {
+            "image" -> Color(0xFF4F46E5)
+            "video" -> Color(0xFF9333EA)
+            else ->
+                when (ext) {
+                    "pptx", "ppt" -> Color(0xFFEA580C)
+                    "docx", "doc" -> Color(0xFF2563EB)
+                    "xlsx", "xls" -> Color(0xFF16A34A)
+                    "pdf" -> Color(0xFFDC2626)
+                    else -> MaterialTheme.colorScheme.primary
+                }
+        }
+    val icon =
+        when (item.kind) {
+            "image" -> Icons.Filled.Image
+            "video" -> Icons.Filled.PlayArrow
+            else -> Icons.Filled.Description
+        }
+    val meta =
+        when {
+            item.durationSeconds != null && item.durationSeconds > 0.0 -> "$badgeText · ${item.durationSeconds.toInt()}s"
+            item.width != null && item.height != null && item.width > 0.0 && item.height > 0.0 -> "$badgeText · ${item.width.toInt()}×${item.height.toInt()}"
+            else -> badgeText
+        }
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surface,
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onOpen),
+    ) {
+        Row(
+            Modifier.padding(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(
+                Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).background(tint),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(item.title ?: item.name, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(meta, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.astraviaExtra.secondaryText)
+            }
+            Surface(shape = CircleShape, color = MaterialTheme.workColors.pill) {
+                Text(
+                    stringResource(Res.string.chat_media_open),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.workColors.pillInk,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                )
             }
         }
     }

@@ -99,6 +99,19 @@ export interface RemoteQuestionAnswer {
 
 export type RemoteToolPhase = "generating" | "started" | "updated" | "phase" | "completed" | "failed";
 
+/** A rich image, video, or Office/PDF output extracted from a tool call result. */
+export interface RemoteToolMedia {
+	readonly kind: "image" | "video" | "file";
+	/** Path the phone passes to `file.stat` / `file.read` (desktop resolves and enforces preview sandboxing). */
+	readonly path: string;
+	readonly name: string;
+	readonly mimeType: string;
+	readonly title?: string;
+	readonly width?: number;
+	readonly height?: number;
+	readonly durationSeconds?: number;
+}
+
 export interface RemoteToolEvent {
 	readonly toolCallId: string;
 	readonly toolName: string;
@@ -107,6 +120,7 @@ export interface RemoteToolEvent {
 	readonly result?: string;
 	readonly label?: string;
 	readonly durationMs?: number;
+	readonly media?: readonly RemoteToolMedia[];
 }
 
 export type RemoteMessageEvent =
@@ -122,6 +136,7 @@ export interface RemoteToolCallSummary {
 	readonly result?: string;
 	readonly isError?: boolean;
 	readonly durationMs?: number;
+	readonly media?: readonly RemoteToolMedia[];
 }
 
 /**
@@ -306,6 +321,9 @@ export const REMOTE_FILE_CHUNK_BYTES = 700 * 1024;
 /** Largest file the phone may preview, the desktop's own preview limit. */
 export const REMOTE_MAX_FILE_BYTES = 10 * 1024 * 1024;
 
+/** Largest video, audio, or Office/PDF document the phone may stream chunk-by-chunk. */
+export const REMOTE_MAX_MEDIA_FILE_BYTES = 64 * 1024 * 1024;
+
 /**
  * The desktop's screen as the phone may see it. `stopped` while no phone
  * subscribes; `permission_denied` when macOS withholds Screen Recording, so the phone
@@ -387,6 +405,52 @@ export interface RemoteDeviceStatus {
 	 * it out and drop the link on those methods.
 	 */
 	readonly pluginViews?: boolean;
+	/** Whether the desktop answers `automation.*` scheduled task requests. */
+	readonly automations?: boolean;
+	/** Whether the desktop answers `memory.read` and `memory.write` requests. */
+	readonly memory?: boolean;
+}
+
+export type RemoteAutomationScheduleKind = "once" | "hourly" | "daily" | "weekly" | "monthly" | "interval" | "custom";
+
+export interface RemoteAutomationTask {
+	readonly id: string;
+	readonly name: string;
+	readonly prompt: string;
+	readonly enabled: boolean;
+	readonly scheduleKind: RemoteAutomationScheduleKind;
+	readonly scheduleSummary: string;
+	readonly projectCwd: string;
+	readonly projectName: string;
+	readonly running: boolean;
+	readonly lastRunAt?: number;
+	readonly lastStatus?: string;
+	readonly nextRunAt?: number;
+	readonly suspendedReason?: string;
+}
+
+export interface RemoteAutomationCreateRequest {
+	readonly name: string;
+	readonly prompt: string;
+	readonly scheduleKind: "daily" | "weekly" | "interval" | "once";
+	readonly hour?: number;
+	readonly minute?: number;
+	readonly weekdays?: readonly number[];
+	readonly everyMinutes?: number;
+	readonly at?: number;
+	readonly projectCwd?: string;
+	readonly enabled?: boolean;
+}
+
+export interface RemoteMemoryFile {
+	readonly content: string;
+	readonly exists: boolean;
+	readonly label?: string;
+}
+
+export interface RemoteMemorySnapshot {
+	readonly user: RemoteMemoryFile;
+	readonly project?: RemoteMemoryFile;
 }
 
 /** Sealed follow-up to a manual pairing approval; carries the long-lived credential. */
@@ -475,6 +539,13 @@ export interface RemoteRequestPayloads {
 	/** One tool call of the session, with its full arguments and result. */
 	readonly "tool.call": { readonly toolCallId: string };
 	readonly "plugin.call": RemotePluginCallRequest;
+	readonly "automation.list": undefined;
+	readonly "automation.toggle": { readonly id: string; readonly enabled: boolean };
+	readonly "automation.run": { readonly id: string };
+	readonly "automation.create": RemoteAutomationCreateRequest;
+	readonly "automation.delete": { readonly id: string };
+	readonly "memory.read": { readonly cwd?: string } | undefined;
+	readonly "memory.write": { readonly scope: "user" | "project"; readonly content: string; readonly cwd?: string };
 }
 
 export interface RemoteResponsePayloads {
@@ -514,6 +585,13 @@ export interface RemoteResponsePayloads {
 	readonly "plugin.asset": RemotePluginAssetChunk;
 	readonly "tool.call": RemoteToolCall;
 	readonly "plugin.call": { readonly result: unknown };
+	readonly "automation.list": { readonly tasks: readonly RemoteAutomationTask[] };
+	readonly "automation.toggle": { readonly task: RemoteAutomationTask };
+	readonly "automation.run": { readonly accepted: true };
+	readonly "automation.create": { readonly task: RemoteAutomationTask };
+	readonly "automation.delete": { readonly deleted: true };
+	readonly "memory.read": RemoteMemorySnapshot;
+	readonly "memory.write": { readonly saved: true };
 }
 
 export interface RemoteEventPayloads {
@@ -629,12 +707,36 @@ export function readSessionState(value: unknown): RemoteSessionState {
 	};
 }
 
+export function readToolMedia(value: unknown): RemoteToolMedia[] {
+	if (!Array.isArray(value)) return [];
+	return value.filter(isRecord).flatMap((item): RemoteToolMedia[] => {
+		const rawKind = str(item.kind);
+		const kind: RemoteToolMedia["kind"] = rawKind === "image" || rawKind === "video" ? rawKind : "file";
+		const path = str(item.path);
+		const name = str(item.name);
+		if (!path || !name) return [];
+		return [
+			{
+				kind,
+				path,
+				name,
+				mimeType: str(item.mimeType) ?? "application/octet-stream",
+				...(str(item.title) ? { title: str(item.title) } : {}),
+				...(num(item.width) !== undefined ? { width: num(item.width) } : {}),
+				...(num(item.height) !== undefined ? { height: num(item.height) } : {}),
+				...(num(item.durationSeconds) !== undefined ? { durationSeconds: num(item.durationSeconds) } : {}),
+			},
+		];
+	});
+}
+
 export function readToolEvent(value: unknown): RemoteToolEvent | undefined {
 	if (!isRecord(value)) return undefined;
 	const toolCallId = str(value.toolCallId);
 	const toolName = str(value.toolName);
 	const phase = str(value.phase) as RemoteToolPhase | undefined;
 	if (!toolCallId || !toolName || !phase) return undefined;
+	const media = readToolMedia(value.media);
 	return {
 		toolCallId,
 		toolName,
@@ -643,6 +745,7 @@ export function readToolEvent(value: unknown): RemoteToolEvent | undefined {
 		result: str(value.result),
 		label: str(value.label),
 		durationMs: num(value.durationMs),
+		...(media.length > 0 ? { media } : {}),
 	};
 }
 
@@ -686,6 +789,7 @@ export function readTranscriptEntries(value: unknown): RemoteTranscriptEntry[] {
 									const toolCallId = str(call.toolCallId);
 									const toolName = str(call.toolName);
 									if (!toolCallId || !toolName) return [];
+									const media = readToolMedia(call.media);
 									return [
 										{
 											toolCallId,
@@ -694,6 +798,7 @@ export function readTranscriptEntries(value: unknown): RemoteTranscriptEntry[] {
 											result: str(call.result),
 											isError: call.isError === true,
 											durationMs: num(call.durationMs),
+											...(media.length > 0 ? { media } : {}),
 										},
 									];
 								})
@@ -729,6 +834,8 @@ export function readDeviceStatus(value: unknown): RemoteDeviceStatus | undefined
 		toolResult: value.toolResult === true,
 		actions: value.actions === true,
 		pluginViews: value.pluginViews === true,
+		automations: value.automations === true,
+		memory: value.memory === true,
 	};
 }
 
@@ -878,4 +985,64 @@ export function readScreenCursor(value: unknown): RemoteScreenCursor | undefined
 		hotspotY: Math.min(Math.max(num(value.hotspotY) ?? 0, 0), height),
 		screenWidth,
 	};
+}
+
+const automationScheduleKinds = new Set<RemoteAutomationScheduleKind>([
+	"once",
+	"hourly",
+	"daily",
+	"weekly",
+	"monthly",
+	"interval",
+	"custom",
+]);
+
+export function readAutomationTask(value: unknown): RemoteAutomationTask | undefined {
+	if (!isRecord(value)) return undefined;
+	const id = str(value.id);
+	const name = str(value.name);
+	if (!id || !name) return undefined;
+	const rawKind = str(value.scheduleKind) ?? "custom";
+	const scheduleKind: RemoteAutomationScheduleKind = automationScheduleKinds.has(
+		rawKind as RemoteAutomationScheduleKind,
+	)
+		? (rawKind as RemoteAutomationScheduleKind)
+		: "custom";
+	return {
+		id,
+		name,
+		prompt: str(value.prompt) ?? "",
+		enabled: value.enabled === true,
+		scheduleKind,
+		scheduleSummary: str(value.scheduleSummary) ?? "",
+		projectCwd: str(value.projectCwd) ?? "",
+		projectName: str(value.projectName) ?? "",
+		running: value.running === true,
+		lastRunAt: num(value.lastRunAt),
+		lastStatus: str(value.lastStatus),
+		nextRunAt: num(value.nextRunAt),
+		suspendedReason: str(value.suspendedReason),
+	};
+}
+
+export function readAutomationTasks(value: unknown): RemoteAutomationTask[] {
+	const list = isRecord(value) && Array.isArray(value.tasks) ? value.tasks : [];
+	return list.map(readAutomationTask).filter((entry): entry is RemoteAutomationTask => entry !== undefined);
+}
+
+function readMemoryFile(value: unknown): RemoteMemoryFile | undefined {
+	if (!isRecord(value)) return undefined;
+	return {
+		content: str(value.content) ?? "",
+		exists: value.exists === true,
+		label: str(value.label),
+	};
+}
+
+export function readMemorySnapshot(value: unknown): RemoteMemorySnapshot | undefined {
+	if (!isRecord(value)) return undefined;
+	const user = readMemoryFile(value.user);
+	if (!user) return undefined;
+	const project = value.project === undefined ? undefined : readMemoryFile(value.project);
+	return { user, ...(project ? { project } : {}) };
 }

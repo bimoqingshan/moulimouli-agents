@@ -25,4 +25,28 @@ sealed interface HomePage {
 
     /** Which session news becomes a notification; opened from Settings. */
     data object Notifications : HomePage
+
+    /** Desktop scheduled tasks (automations). */
+    data object Automations : HomePage
+
+    /** Marketplace abilities & desktop skills. */
+    data object Abilities : HomePage
+
+    /** Cloud user memory & desktop MEMORY.md editor. */
+    data object Memory : HomePage
+
+    /** Global search across cloud chats, desktop sessions, and projects. */
+    data object GlobalSearch : HomePage
+
+    /** Font size & theme mode settings with live preview. */
+    data object Appearance : HomePage
+
+    /** Read-aloud voice rate & auto-read settings. */
+    data object VoiceSettings : HomePage
+
+    /** Paired computer, remote control, online computers, and pairing actions. */
+    data object ComputerSettings : HomePage
+
+    /** Announcements and notifications center. */
+    data object Announcements : HomePage
 }

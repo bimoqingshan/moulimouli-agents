@@ -175,7 +175,7 @@ public enum RemoteFileReader {
 				throw FileViewError.failed
 			}
 			if first == nil {
-				guard chunk.totalSize <= RemoteAPI.maxFileBytes else { throw FileViewError.tooLarge }
+				guard chunk.totalSize <= RemoteAPI.maxMediaFileBytes else { throw FileViewError.tooLarge }
 				first = chunk
 				data.reserveCapacity(chunk.totalSize)
 			}

@@ -20,6 +20,7 @@ data class ToolCard(
     val result: String? = null,
     val label: String? = null,
     val durationMs: Double? = null,
+    val media: List<RemoteToolMedia> = emptyList(),
 )
 
 @Serializable
@@ -238,6 +239,7 @@ class TranscriptReducer(private val now: () -> Long) {
                                     args = call.args,
                                     result = call.result,
                                     durationMs = call.durationMs,
+                                    media = call.media,
                                 )
                             },
                         streaming = false,
@@ -274,6 +276,7 @@ class TranscriptReducer(private val now: () -> Long) {
                     result = event.result ?: existing?.result,
                     label = event.label ?: existing?.label,
                     durationMs = event.durationMs ?: existing?.durationMs,
+                    media = event.media.ifEmpty { existing?.media.orEmpty() },
                 )
             turn.copy(tools = if (index >= 0) turn.tools.toMutableList().also { it[index] = merged } else turn.tools + merged)
         }

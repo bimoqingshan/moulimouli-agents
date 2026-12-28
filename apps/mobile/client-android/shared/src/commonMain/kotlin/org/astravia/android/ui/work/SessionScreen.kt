@@ -64,6 +64,19 @@ import org.astravia.android.domain.work.PromptDraft
 import org.astravia.android.domain.work.ReplyLink
 import org.astravia.android.resources.Res
 import org.astravia.android.resources.chat_compacted
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Slideshow
+import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Surface
+import org.astravia.android.resources.chat_quick_image
+import org.astravia.android.resources.chat_quick_image_draft
+import org.astravia.android.resources.chat_quick_ppt
+import org.astravia.android.resources.chat_quick_ppt_draft
+import org.astravia.android.resources.chat_quick_video
+import org.astravia.android.resources.chat_quick_video_draft
 import org.astravia.android.resources.chat_composer_placeholder
 import org.astravia.android.resources.chat_loading_history
 import org.astravia.android.resources.chat_scroll_to_bottom
@@ -257,19 +270,53 @@ fun SessionScreen(
                     onCancel = { actions.respond(id, question.requestId, emptyList(), cancelled = true) },
                 )
             } else {
-                Composer(
-                    draft = draft,
-                    onDraftChange = { actions.setDraft(sessionId, it) },
-                    placeholder = stringResource(Res.string.chat_composer_placeholder),
-                    onSend = {
-                        following = true
-                        actions.send(sessionId, it)
-                    },
-                    enabled = state.online && !starting,
-                    busy = active,
-                    onStop = { if (!starting) actions.stop(id) },
-                    skills = state.session(id)?.projectCwd.let { cwd -> ComposerSkills(state.skillCatalog(cwd), { actions.loadSkills(cwd) }, state::skillName) },
-                )
+                val imgPrefix = stringResource(Res.string.chat_quick_image_draft)
+                val vidPrefix = stringResource(Res.string.chat_quick_video_draft)
+                val pptPrefix = stringResource(Res.string.chat_quick_ppt_draft)
+                Column(Modifier.fillMaxWidth()) {
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        listOf(
+                            Triple(Icons.Filled.Image, stringResource(Res.string.chat_quick_image), imgPrefix),
+                            Triple(Icons.Filled.Videocam, stringResource(Res.string.chat_quick_video), vidPrefix),
+                            Triple(Icons.Filled.Slideshow, stringResource(Res.string.chat_quick_ppt), pptPrefix),
+                        ).forEach { (icon, label, prefix) ->
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.workColors.card2,
+                                modifier =
+                                    Modifier.clickable {
+                                        val nextText = if (draft.text.isBlank()) prefix else "$prefix${draft.text.trim()}"
+                                        actions.setDraft(sessionId, draft.copy(text = nextText))
+                                    },
+                            ) {
+                                Row(
+                                    Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Icon(icon, contentDescription = null, modifier = Modifier.size(14.dp))
+                                    Text(label, style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                        }
+                    }
+                    Composer(
+                        draft = draft,
+                        onDraftChange = { actions.setDraft(sessionId, it) },
+                        placeholder = stringResource(Res.string.chat_composer_placeholder),
+                        onSend = {
+                            following = true
+                            actions.send(sessionId, it)
+                        },
+                        enabled = state.online && !starting,
+                        busy = active,
+                        onStop = { if (!starting) actions.stop(id) },
+                        skills = state.session(id)?.projectCwd.let { cwd -> ComposerSkills(state.skillCatalog(cwd), { actions.loadSkills(cwd) }, state::skillName) },
+                    )
+                }
             }
         }
     }

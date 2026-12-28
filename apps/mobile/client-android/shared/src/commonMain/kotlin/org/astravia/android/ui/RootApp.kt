@@ -65,6 +65,7 @@ import org.astravia.android.ui.board.TaskBoardSheet
 import org.astravia.android.ui.cloud.CloudAuthSheet
 import org.astravia.android.ui.cloud.CloudChatScreen
 import org.astravia.android.ui.cloud.CloudDrawerContent
+import org.astravia.android.ui.cloud.rememberExternalBrowserLauncher
 import org.astravia.android.ui.components.AstraviaInfoDialog
 import org.astravia.android.ui.design.AstraviaMotion
 import org.astravia.android.ui.home.HomeScreen
@@ -78,10 +79,19 @@ import org.astravia.android.ui.pairing.PairingSheet
 import org.astravia.android.ui.pairing.UnlinkedView
 import org.astravia.android.ui.pairing.UnpairedView
 import org.astravia.android.ui.remote.RemoteDesktopScreen
+import org.astravia.android.ui.settings.AbilitiesScreen
 import org.astravia.android.ui.settings.AccountSettingsScreen
+import org.astravia.android.ui.settings.AppearanceSettingsScreen
+import org.astravia.android.ui.settings.AutomationsScreen
 import org.astravia.android.ui.settings.CloudAgentSettingsScreen
+import org.astravia.android.ui.settings.ComputerSettingsScreen
+import org.astravia.android.ui.settings.GlobalSearchScreen
+import org.astravia.android.ui.settings.MemoryScreen
 import org.astravia.android.ui.settings.NotificationSettingsScreen
 import org.astravia.android.ui.settings.SettingsScreen
+import org.astravia.android.ui.settings.VoiceSettingsScreen
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
 import org.astravia.android.ui.shell.HomeBesideMinWidth
 import org.astravia.android.ui.shell.HomeBesideWidth
 import org.astravia.android.ui.shell.HomeDrawer
@@ -250,7 +260,7 @@ fun RootApp(
         knownIds = sessionIds
     }
 
-    AstraviaTheme(themeMode = state.themeMode) {
+    AstraviaTheme(themeMode = state.themeMode, textScale = state.textScale.factor) {
         BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.astraviaExtra.pageBackground)) {
             val isCloudMode = state.mode == AppMode.Cloud
             val showCloudChat = isCloudMode && cloudState.authenticated
@@ -264,11 +274,7 @@ fun RootApp(
                     // Wide enough for both: Home keeps its place on the left, the slot fills the rest.
                     Row(Modifier.fillMaxSize()) {
                         Box(Modifier.width(HomeBesideWidth).fillMaxHeight()) {
-                            if (useCloudDrawer) {
-                                CloudDrawer(cloudState, state.mode, container, vm)
-                            } else {
-                                HomeStack(state, workState, cloudState, container, vm, work, viewerUrl)
-                            }
+                            CloudDrawer(cloudState, workState, state.mode, container, vm, viewerUrl)
                         }
                         VerticalDivider(color = MaterialTheme.astraviaExtra.border)
                         Box(Modifier.weight(1f).fillMaxHeight()) {
@@ -287,11 +293,17 @@ fun RootApp(
                                     onUpdateConversationSystemPrompt = container.cloud::updateConversationSystemPrompt,
                                     onExportMarkdown = container.cloud::exportConversationMarkdown,
                                     onDraftTextChange = container.cloud::setDraftText,
+                                    onAgentModeChange = container.cloud::setAgentMode,
+                                    onMediaOptionsChange = container.cloud::setMediaOptions,
+                                    onWebSearchChange = container.cloud::setWebSearchEnabled,
+                                    onLoadAssetBytes = container.cloud::downloadAssetBytes,
                                     onOpenAccount = { vm.pushCloudSettings(HomePage.Account) },
                                     pendingShare = cloudPendingShare,
                                     onConsumePendingShare = { container.cloud.consumePendingShare() },
                                     onSwitchToComputer = { vm.setMode(AppMode.Computer) },
                                     onClearError = container.cloud::clearError,
+                                    voiceRate = state.voiceRate,
+                                    voiceAutoRead = state.voiceAutoRead,
                                 )
                             } else {
                                 SlotContent(state.slot, workState, cloudState, container, vm, work)
@@ -303,7 +315,7 @@ fun RootApp(
                         open = state.drawerOpen,
                         enabled = hasSessions,
                         onOpenChange = { if (it) vm.openDrawer() else vm.closeDrawer() },
-                        closableByDrag = if (useCloudDrawer) true else state.homePath.isEmpty(),
+                        closableByDrag = true,
                         backProgress = backProgress,
                         content = {
                             if (showCloudChat) {
@@ -321,22 +333,24 @@ fun RootApp(
                                     onUpdateConversationSystemPrompt = container.cloud::updateConversationSystemPrompt,
                                     onExportMarkdown = container.cloud::exportConversationMarkdown,
                                     onDraftTextChange = container.cloud::setDraftText,
+                                    onAgentModeChange = container.cloud::setAgentMode,
+                                    onMediaOptionsChange = container.cloud::setMediaOptions,
+                                    onWebSearchChange = container.cloud::setWebSearchEnabled,
+                                    onLoadAssetBytes = container.cloud::downloadAssetBytes,
                                     onOpenAccount = { vm.pushCloudSettings(HomePage.Account) },
                                     pendingShare = cloudPendingShare,
                                     onConsumePendingShare = { container.cloud.consumePendingShare() },
                                     onSwitchToComputer = { vm.setMode(AppMode.Computer) },
                                     onClearError = container.cloud::clearError,
+                                    voiceRate = state.voiceRate,
+                                    voiceAutoRead = state.voiceAutoRead,
                                 )
                             } else {
                                 SlotContent(state.slot, workState, cloudState, container, vm, work)
                             }
                         },
                         drawer = {
-                            if (useCloudDrawer) {
-                                CloudDrawer(cloudState, state.mode, container, vm)
-                            } else {
-                                HomeStack(state, workState, cloudState, container, vm, work, viewerUrl)
-                            }
+                            CloudDrawer(cloudState, workState, state.mode, container, vm, viewerUrl)
                         },
                     )
                 }
@@ -514,15 +528,18 @@ private fun SlotContent(
 @Composable
 private fun CloudDrawer(
     cloudState: CloudState,
+    workState: MirrorState,
     currentMode: AppMode,
     container: AppContainer,
     vm: AppViewModel,
+    viewerUrl: String?,
 ) {
     CloudDrawerContent(
         state = cloudState,
         currentMode = currentMode,
         onModeChange = vm::setMode,
         onNewChat = {
+            vm.setMode(AppMode.Cloud)
             container.cloud.newConversation()
             vm.closeDrawer()
         },
@@ -545,6 +562,64 @@ private fun CloudDrawer(
             vm.closeDrawer()
         },
         onClose = vm::closeDrawer,
+        workState = workState,
+        onMainChat = {
+            vm.setMode(AppMode.Cloud)
+            vm.closeDrawer()
+        },
+        onOpenComputerWorkspace = {
+            vm.setMode(AppMode.Computer)
+            if (workState.paired) vm.startNewSession()
+            vm.closeDrawer()
+        },
+        onOpenDesktopSession = { sessionId ->
+            vm.setMode(AppMode.Computer)
+            vm.show(sessionId)
+            vm.closeDrawer()
+        },
+        onOpenAutomations = {
+            vm.closeDrawer()
+            vm.pushCloudSettings(HomePage.Automations)
+        },
+        onOpenAbilities = {
+            vm.closeDrawer()
+            vm.pushCloudSettings(HomePage.Abilities)
+        },
+        onOpenMemory = {
+            vm.closeDrawer()
+            vm.pushCloudSettings(HomePage.Memory)
+        },
+        onOpenSearch = {
+            vm.closeDrawer()
+            vm.pushCloudSettings(HomePage.GlobalSearch)
+        },
+        onOpenBoard = {
+            vm.closeDrawer()
+            vm.openBoard()
+        },
+        onOpenRemote =
+            viewerUrl?.let {
+                {
+                    vm.closeDrawer()
+                    vm.openRemote()
+                }
+            },
+        onOpenAccountOrSignIn = {
+            vm.closeDrawer()
+            if (cloudState.authenticated) {
+                vm.pushCloudSettings(HomePage.Account)
+            } else {
+                vm.openCloudAuth()
+            }
+        },
+        onOpenAnnouncements = {
+            vm.closeDrawer()
+            if (cloudState.authenticated) {
+                vm.pushCloudSettings(HomePage.Account)
+            } else {
+                vm.openCloudAuth()
+            }
+        },
     )
 }
 
@@ -558,6 +633,12 @@ private fun CloudSettingsOverlay(
     work: WorkViewModel,
     viewerUrl: String?,
 ) {
+    val openBrowser = rememberExternalBrowserLauncher()
+    val scope = rememberCoroutineScope()
+    val quotaText =
+        cloudState.subscription?.let { sub ->
+            sub.windows.firstOrNull()?.takeIf { it.limit > 0 }?.let { sub.currency.formatQuota(it.remaining) }
+        }
     AnimatedContent(
         targetState = state.cloudSettingsPath,
         contentKey = { path -> path.size to path.lastOrNull() },
@@ -573,8 +654,8 @@ private fun CloudSettingsOverlay(
         },
         label = "cloud settings stack",
     ) { path ->
-        when (path.lastOrNull()) {
-            HomePage.Account ->
+        when (val page = path.lastOrNull()) {
+            HomePage.Account, HomePage.Announcements ->
                 AccountSettingsScreen(
                     state = cloudState,
                     onBack = vm::popCloudSettings,
@@ -605,6 +686,115 @@ private fun CloudSettingsOverlay(
                     onChange = vm::setNotifications,
                     onBack = vm::popCloudSettings,
                 )
+            HomePage.Automations ->
+                AutomationsScreen(
+                    state = workState,
+                    onBack = vm::popCloudSettings,
+                    onRefresh = work::refreshAutomations,
+                    onToggle = work::toggleAutomation,
+                    onRunNow = work::runAutomation,
+                    onCreate = work::createAutomation,
+                    onDelete = work::deleteAutomation,
+                    onPair = vm::openPairing,
+                )
+            HomePage.Abilities ->
+                AbilitiesScreen(
+                    marketSkills = cloudState.marketSkills,
+                    workState = workState,
+                    onBack = vm::popCloudSettings,
+                    onLoadComputerSkills = { work.loadSkills(null) },
+                    onUseMarketAbility = { skill ->
+                        val prompt = skill.prompt.ifBlank { skill.description }
+                        vm.closeCloudSettings()
+                        vm.setMode(AppMode.Cloud)
+                        container.cloud.newConversation()
+                        if (prompt.isNotBlank()) container.cloud.setDraftText(prompt)
+                    },
+                    onUseComputerSkill = { name ->
+                        vm.closeCloudSettings()
+                        vm.setMode(AppMode.Computer)
+                        work.setDraft(WorkViewModel.NEW_SESSION_DRAFT, PromptDraft(text = "@skill:$name "))
+                        vm.startNewSession()
+                    },
+                )
+            HomePage.Memory ->
+                MemoryScreen(
+                    cloudMemoryEnabled = state.cloudMemoryEnabled,
+                    cloudMemoryText = state.cloudMemoryText,
+                    workState = workState,
+                    onCloudMemoryEnabled = vm::setCloudMemoryEnabled,
+                    onSaveCloudMemory = vm::setCloudMemoryText,
+                    onLoadDesktopMemory = work::loadMemory,
+                    onSaveDesktopMemory = work::saveMemory,
+                    onBack = vm::popCloudSettings,
+                )
+            HomePage.GlobalSearch ->
+                GlobalSearchScreen(
+                    conversations = cloudState.conversations,
+                    sessions = workState.sessions,
+                    projects = workState.projects,
+                    onBack = vm::popCloudSettings,
+                    onOpenCloudConversation = { id ->
+                        vm.closeCloudSettings()
+                        vm.setMode(AppMode.Cloud)
+                        container.cloud.selectConversation(id)
+                    },
+                    onOpenDesktopSession = { id ->
+                        vm.closeCloudSettings()
+                        vm.setMode(AppMode.Computer)
+                        vm.show(id)
+                    },
+                    onOpenProject = { cwd ->
+                        vm.pushCloudSettings(HomePage.Project(cwd))
+                    },
+                )
+            is HomePage.Project ->
+                ProjectScreen(
+                    cwd = page.cwd,
+                    state = workState,
+                    actions = work,
+                    onBack = vm::popCloudSettings,
+                    onOpenSession = { id ->
+                        vm.closeCloudSettings()
+                        vm.setMode(AppMode.Computer)
+                        vm.show(id)
+                    },
+                    onNewSession = {
+                        vm.closeCloudSettings()
+                        vm.setMode(AppMode.Computer)
+                        vm.startNewSession(ProjectScope.Project(page.cwd))
+                    },
+                    onRefresh = work::refresh,
+                )
+            HomePage.Appearance ->
+                AppearanceSettingsScreen(
+                    themeMode = state.themeMode,
+                    textScale = state.textScale,
+                    onThemeMode = vm::setThemeMode,
+                    onTextScale = vm::setTextScale,
+                    onBack = vm::popCloudSettings,
+                )
+            HomePage.VoiceSettings ->
+                VoiceSettingsScreen(
+                    voiceAutoRead = state.voiceAutoRead,
+                    voiceRate = state.voiceRate,
+                    onVoiceAutoRead = vm::setVoiceAutoRead,
+                    onVoiceRate = vm::setVoiceRate,
+                    onBack = vm::popCloudSettings,
+                )
+            HomePage.ComputerSettings ->
+                ComputerSettingsScreen(
+                    state = workState,
+                    backgroundLink = state.backgroundLink,
+                    onBackgroundLink = vm::setBackgroundLink,
+                    onPair = vm::openPairing,
+                    onUnpair = work::unpair,
+                    onOpenRemote = viewerUrl?.let { vm::openRemote },
+                    onlineDesktops = if (cloudState.authenticated) cloudState.onlineDesktops else emptyList(),
+                    pairingDesktopId = cloudState.pairingDesktopId,
+                    onConnectOnlineDesktop = vm::connectOnlineDesktop,
+                    onBack = vm::popCloudSettings,
+                )
             else ->
                 SettingsScreen(
                     state = workState,
@@ -626,6 +816,31 @@ private fun CloudSettingsOverlay(
                     onlineDesktops = if (cloudState.authenticated) cloudState.onlineDesktops else emptyList(),
                     pairingDesktopId = cloudState.pairingDesktopId,
                     onConnectOnlineDesktop = vm::connectOnlineDesktop,
+                    textScale = state.textScale,
+                    openNewChatOnLaunch = state.openNewChatOnLaunch,
+                    onOpenNewChatOnLaunch = vm::setOpenNewChatOnLaunch,
+                    defaultLaunchMode = state.defaultLaunchMode,
+                    onDefaultLaunchMode = vm::setDefaultLaunchMode,
+                    cloudMemoryEnabled = state.cloudMemoryEnabled,
+                    voiceRate = state.voiceRate,
+                    activeModelName = cloudState.activeModel?.displayName,
+                    quotaRemainingText = quotaText,
+                    onOpenSubscribe = {
+                        if (cloudState.authenticated) {
+                            scope.launch {
+                                runCatching { container.cloud.createWebHandoffUrl("/subscriptions") }
+                                    .onSuccess { url -> openBrowser(url) }
+                            }
+                        } else {
+                            vm.openCloudAuth()
+                        }
+                    },
+                    onOpenVoice = { vm.pushCloudSettings(HomePage.VoiceSettings) },
+                    onOpenAppearance = { vm.pushCloudSettings(HomePage.Appearance) },
+                    onOpenMemory = { vm.pushCloudSettings(HomePage.Memory) },
+                    onOpenComputerSettings = { vm.pushCloudSettings(HomePage.ComputerSettings) },
+                    onOpenAutomations = { vm.pushCloudSettings(HomePage.Automations) },
+                    onOpenSearch = { vm.pushCloudSettings(HomePage.GlobalSearch) },
                 )
         }
     }
@@ -753,6 +968,7 @@ private fun HomeStack(
                     onChange = vm::setNotifications,
                     onBack = vm::pop,
                 )
+            else -> Unit
         }
     }
 }

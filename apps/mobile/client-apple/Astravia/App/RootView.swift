@@ -12,6 +12,14 @@ enum Slot: Hashable {
 enum Route: Hashable {
 	case project(String)
 	case settings
+	case account
+	case automations
+	case abilities
+	case memory
+	case globalSearch
+	case appearance
+	case voiceSettings
+	case computerSettings
 }
 
 /// Navigation state shared by every screen: the session in the root slot, and
@@ -34,6 +42,8 @@ final class Router {
 	var showBoard = false
 	/// Settings as a sheet on wide iPad windows, matching the task board.
 	var showSettings = false
+	/// Active modal feature page opened from the unified drawer.
+	var activeFeature: Route?
 	/// The computer's screen, full screen over everything.
 	var showRemote = false
 	/// Deferred presentation triggered from inside the Settings sheet once it finishes dismissing.
@@ -64,12 +74,13 @@ final class Router {
 	func openSettings() {
 		dismissKeyboard()
 		showBoard = false
-		if homeBeside {
-			showSettings = true
-		} else {
-			if path.last != .settings { path.append(.settings) }
-			openDrawer()
-		}
+		showSettings = true
+	}
+
+	func openFeature(_ route: Route) {
+		dismissKeyboard()
+		showBoard = false
+		activeFeature = route
 	}
 
 	func openPairing() {
@@ -155,6 +166,35 @@ final class Router {
 		transaction.disablesAnimations = true
 		withTransaction(transaction, change)
 	}
+
+	private var preferredScheme: ColorScheme? {
+		switch cloud.themeMode {
+		case .system: nil
+		case .light: .light
+		case .dark: .dark
+		}
+	}
+
+	@ViewBuilder
+	private func featureDestination(for route: Route) -> some View {
+		switch route {
+		case .account: AccountSettingsView()
+		case .automations: AutomationsView()
+		case .abilities: AbilitiesView()
+		case .memory: MemoryView()
+		case .globalSearch: GlobalSearchView()
+		case .appearance: AppearanceSettingsView()
+		case .voiceSettings: VoiceSettingsView()
+		case .computerSettings: ComputerSettingsView()
+		case let .project(cwd): ProjectView(cwd: cwd)
+		case .settings: SettingsView()
+		}
+	}
+}
+
+private struct FeatureSheetID: Identifiable {
+	let route: Route
+	var id: String { String(describing: route) }
 }
 
 struct RootView: View {
@@ -181,21 +221,11 @@ struct RootView: View {
 				}
 			}
 		} drawer: {
-			if useCloudDrawer {
-				CloudDrawerView()
-			} else {
-				NavigationStack(path: $router.path) {
-					HomeView()
-						.navigationDestination(for: Route.self) { route in
-							switch route {
-							case let .project(cwd): ProjectView(cwd: cwd)
-							case .settings: SettingsView()
-							}
-						}
-				}
-			}
+			CloudDrawerView()
 		}
 		.tint(Theme.ink)
+		.preferredColorScheme(preferredScheme)
+		.environment(\.chatFontScale, CGFloat(cloud.textScale.factor))
 		.environment(router)
 		.background {
 			if model.paired {
@@ -229,6 +259,22 @@ struct RootView: View {
 		.sheet(isPresented: $router.showSettings, onDismiss: { router.settingsDismissed() }) {
 			SettingsSheet()
 				.environment(router)
+		}
+		.sheet(item: Binding(
+			get: { router.activeFeature.map(FeatureSheetID.init) },
+			set: { router.activeFeature = $0?.route }
+		)) { item in
+			NavigationStack {
+				featureDestination(for: item.route)
+					.toolbar {
+						ToolbarItem(placement: .topBarTrailing) {
+							Button(L10n.Common.close, systemImage: "xmark") { router.activeFeature = nil }
+						}
+					}
+			}
+			.environment(router)
+			.presentationDragIndicator(.visible)
+			.presentationSizing(.page)
 		}
 		.fullScreenCover(isPresented: $router.showRemote) {
 			RemoteDesktopScreen()
@@ -306,4 +352,33 @@ struct RootView: View {
 			}
 		}
 	}
+
+	private var preferredScheme: ColorScheme? {
+		switch cloud.themeMode {
+		case .system: nil
+		case .light: .light
+		case .dark: .dark
+		}
+	}
+
+	@ViewBuilder
+	private func featureDestination(for route: Route) -> some View {
+		switch route {
+		case .account: AccountSettingsView()
+		case .automations: AutomationsView()
+		case .abilities: AbilitiesView()
+		case .memory: MemoryView()
+		case .globalSearch: GlobalSearchView()
+		case .appearance: AppearanceSettingsView()
+		case .voiceSettings: VoiceSettingsView()
+		case .computerSettings: ComputerSettingsView()
+		case let .project(cwd): ProjectView(cwd: cwd)
+		case .settings: SettingsView()
+		}
+	}
+}
+
+private struct FeatureSheetID: Identifiable {
+	let route: Route
+	var id: String { String(describing: route) }
 }

@@ -241,4 +241,30 @@ enum Vectors {
 		journal.remember(RemoteEvent(eventId: "e\(sequence)", sequence: sequence, name: .sessionState))
 		#expect(journal.replay(after: 40) == nil)
 	}
+
+	@Test func readsToolMediaAndDecodesLegacyToolCardCache() throws {
+		let json: JSONValue = [
+			"toolCallId": "tc1",
+			"toolName": "generate_image",
+			"phase": "completed",
+			"media": .array([
+				[
+					"kind": "image",
+					"path": "astravia-file://local/tmp/cat.png",
+					"name": "cat.png",
+					"mimeType": "image/png",
+					"width": 1024,
+					"height": 1024,
+				]
+			]),
+		]
+		let ev = RemoteAPI.readToolEvent(json)
+		#expect(ev?.media.count == 1)
+		#expect(ev?.media.first?.kind == .image)
+		#expect(ev?.media.first?.name == "cat.png")
+
+		let legacy = Data(#"{"toolCallId":"old1","toolName":"read","status":"done"}"#.utf8)
+		let card = try JSONDecoder().decode(ToolCard.self, from: legacy)
+		#expect(card.media.isEmpty)
+	}
 }

@@ -7,6 +7,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		A10000000000000000000004 /* MouliFeatureViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000003 /* MouliFeatureViews.swift */; };
+		A10000000000000000000002 /* MouliVisuals.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000001 /* MouliVisuals.swift */; };
 		0393F50C14A971A367690705 /* AstraviaRTC in Frameworks */ = {isa = PBXBuildFile; productRef = D88286322693256184753828 /* AstraviaRTC */; };
 		04E907506E7CB420DD121F4F /* AstraviaKit in Frameworks */ = {isa = PBXBuildFile; productRef = 25420C5506C7314ED8308A53 /* AstraviaKit */; };
 		0ABAC85E6E6BE1D1861A3B71 /* RemoteScreenUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAAEAC028EC7CA1C559FE80D /* RemoteScreenUITests.swift */; };
@@ -99,6 +101,8 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		A10000000000000000000003 /* MouliFeatureViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MouliFeatureViews.swift; sourceTree = "<group>"; };
+		A10000000000000000000001 /* MouliVisuals.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MouliVisuals.swift; sourceTree = "<group>"; };
 		05331DB6E7D8B79F8052E83F /* ProjectSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectSheet.swift; sourceTree = "<group>"; };
 		0BF093567AF4C2680C838AFF /* BackgroundRefresh.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundRefresh.swift; sourceTree = "<group>"; };
 		0CFB2866246F473451523A83 /* ChatInputBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatInputBar.swift; sourceTree = "<group>"; };
@@ -263,6 +267,7 @@
 				342EA480E26D2E0B33201BA1 /* RemoteDesktopScreen.swift */,
 				7C8327F117474F7D05B90BB8 /* SessionView.swift */,
 				7054933C5A2DF9EED3834619 /* SettingsView.swift */,
+				A10000000000000000000003 /* MouliFeatureViews.swift */,
 				32B301B3696520577F2304A6 /* TaskBoardView.swift */,
 			);
 			path = Views;
@@ -294,6 +299,7 @@
 				350CAF80899CC1CE834A4F9C /* ChatViews.swift */,
 				52BC943DFF1080DC66205F07 /* Common.swift */,
 				8F81F4ADE0053196F1062D47 /* HomeDrawer.swift */,
+				A10000000000000000000001 /* MouliVisuals.swift */,
 				9E2BC60447E9BC3C0A380609 /* MarkdownView.swift */,
 				CB4E32DE5009B1FFD84382B0 /* ModelSheet.swift */,
 				45BC9F3F036E7832C5927499 /* ProjectRow.swift */,
@@ -569,6 +575,7 @@
 				1571066E8D9FA5A0FAD12797 /* FilePreviewScreen.swift in Sources */,
 				8EF4DD9F964E5BD443B5C31D /* FilesPanel.swift in Sources */,
 				39F75A99A4A4D684A3659110 /* HomeDrawer.swift in Sources */,
+				A10000000000000000000002 /* MouliVisuals.swift in Sources */,
 				3173E9C9EFE6024C1848E20C /* HomeView.swift in Sources */,
 				F01CB03A9D990BE947538C21 /* InvitePairView.swift in Sources */,
 				F4964BCF51C2EFC90ED0213E /* KeyboardWarmup.swift in Sources */,
@@ -593,6 +600,7 @@
 				1395D3D1BEF43E268C209317 /* SessionNotifier.swift in Sources */,
 				7F03EEE256E34ACF3E210013 /* SessionView.swift in Sources */,
 				D1511A7D39F8CA919BD4C2FA /* SettingsView.swift in Sources */,
+				A10000000000000000000004 /* MouliFeatureViews.swift in Sources */,
 				C68353958720F2D3A650B797 /* SkillSheet.swift in Sources */,
 				DC0F2297CAF5A88EF35D6255 /* SpeechDictation.swift in Sources */,
 				E7A743327DFB0EB168B74A22 /* TaskBoardView.swift in Sources */,

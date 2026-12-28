@@ -157,6 +157,7 @@ private func computeArgsSummary(_ args: String) -> String {
 struct ToolCardView: View {
 	var tool: ToolCard
 	@State private var open = false
+	@Environment(\.openURL) private var openURL
 
 	private var badge: (label: String, tone: PillTone) {
 		switch tool.status {
@@ -215,7 +216,102 @@ struct ToolCardView: View {
 			}
 		}
 		.glassEffect(.regular, in: .rect(cornerRadius: 16))
-		.padding(.bottom, 8)
+		if !tool.media.isEmpty {
+			VStack(spacing: 8) {
+				ForEach(tool.media) { item in
+					ToolMediaCard(media: item) {
+						if let url = mediaPreviewURL(for: item.path) {
+							openURL(url)
+						}
+					}
+				}
+			}
+			.padding(.top, 6)
+		}
+		Spacer().frame(height: 8)
+	}
+}
+
+private func mediaPreviewURL(for path: String) -> URL? {
+	if let url = URL(string: path), url.scheme != nil { return url }
+	return URL(fileURLWithPath: path)
+}
+
+private struct ToolMediaCard: View {
+	let media: RemoteToolMedia
+	let onOpen: () -> Void
+
+	private var badgeText: String {
+		switch media.kind {
+		case .image: L10n.Chat.mediaImage
+		case .video: L10n.Chat.mediaVideo
+		case .file:
+			let ext = FileNames.extensionOf(media.name)
+			return ext.isEmpty ? L10n.Chat.mediaDocument : ext.uppercased()
+		}
+	}
+
+	private var iconName: String {
+		switch media.kind {
+		case .image: "photo"
+		case .video: "play.fill"
+		case .file: "doc.fill"
+		}
+	}
+
+	private var tint: Color {
+		switch media.kind {
+		case .image: .indigo
+		case .video: .purple
+		case .file:
+			switch FileNames.extensionOf(media.name) {
+			case "pptx", "ppt": .orange
+			case "docx", "doc": .blue
+			case "xlsx", "xls": .green
+			case "pdf": .red
+			default: Theme.dim
+			}
+		}
+	}
+
+	var body: some View {
+		Button(action: onOpen) {
+			HStack(spacing: 12) {
+				Image(systemName: iconName)
+					.font(.system(size: 16, weight: .semibold))
+					.foregroundStyle(.white)
+					.frame(width: 44, height: 44)
+					.background(tint, in: .rect(cornerRadius: 12))
+				VStack(alignment: .leading, spacing: 2) {
+					Text(media.title ?? media.name)
+						.font(.subheadline.weight(.medium))
+						.foregroundStyle(Theme.ink)
+						.lineLimit(2)
+					let detail: String = {
+						if let dur = media.durationSeconds, dur > 0 {
+							return "\(badgeText) · \(Int(dur.rounded()))s"
+						}
+						if let w = media.width, let h = media.height, w > 0, h > 0 {
+							return "\(badgeText) · \(Int(w))×\(Int(h))"
+						}
+						return badgeText
+					}()
+					Text(detail)
+						.font(.caption)
+						.foregroundStyle(Theme.dim)
+				}
+				Spacer()
+				Text(L10n.Chat.mediaOpen)
+					.font(.caption.weight(.semibold))
+					.foregroundStyle(Theme.pillInk)
+					.padding(.horizontal, 10)
+					.padding(.vertical, 6)
+					.background(Theme.pill, in: .capsule)
+			}
+			.padding(10)
+			.glassEffect(.regular, in: .rect(cornerRadius: 14))
+		}
+		.buttonStyle(.plain)
 	}
 }
 

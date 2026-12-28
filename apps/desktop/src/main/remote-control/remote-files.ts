@@ -1,5 +1,5 @@
 import type { RemoteFileChunk, RemoteFileEntry, RemoteFileInfo } from "@astravia/remote-control";
-import { REMOTE_FILE_CHUNK_BYTES, REMOTE_MAX_FILE_BYTES } from "@astravia/remote-control";
+import { REMOTE_FILE_CHUNK_BYTES, REMOTE_MAX_FILE_BYTES, REMOTE_MAX_MEDIA_FILE_BYTES } from "@astravia/remote-control";
 import { isSshProjectUri } from "@astravia/ssh-transport/project-uri";
 import type { FsEntry } from "../../preload/fs-types.js";
 import type { PreviewFileSource } from "../filesystem/preview-file-source.js";
@@ -45,6 +45,26 @@ const CACHE_TTL_MS = 60_000;
 /** Largest image read before scaling; the desktop's own binary preview limit. */
 const MAX_IMAGE_SOURCE_BYTES = 32 * 1024 * 1024;
 const SCALABLE_IMAGES = new Set(["png", "jpg", "jpeg", "heic", "heif", "tif", "tiff", "bmp", "webp"]);
+const LARGE_PREVIEW_EXTENSIONS = new Set([
+	"mp4",
+	"m4v",
+	"mov",
+	"webm",
+	"mp3",
+	"m4a",
+	"wav",
+	"aac",
+	"pptx",
+	"ppt",
+	"pdf",
+	"docx",
+	"doc",
+	"xlsx",
+	"xls",
+	"key",
+	"pages",
+	"numbers",
+]);
 const HIDDEN_FILES = new Set([".DS_Store", "Thumbs.db", "desktop.ini"]);
 
 const MIME_BY_EXTENSION: Readonly<Record<string, string>> = {
@@ -270,13 +290,20 @@ export class RemoteFiles {
 		this.cache.delete(key);
 
 		const name = baseName(target);
-		const scalable = SCALABLE_IMAGES.has(extensionOf(name));
-		const limit = scalable ? MAX_IMAGE_SOURCE_BYTES : REMOTE_MAX_FILE_BYTES;
+		const ext = extensionOf(name);
+		const scalable = SCALABLE_IMAGES.has(ext);
+		const largeMedia = LARGE_PREVIEW_EXTENSIONS.has(ext);
+		const limit = scalable
+			? MAX_IMAGE_SOURCE_BYTES
+			: largeMedia
+				? REMOTE_MAX_MEDIA_FILE_BYTES
+				: REMOTE_MAX_FILE_BYTES;
 		if (stats.size > limit) throw tooLarge();
 		const original = await source.read();
 		const scaled = scalable ? this.options.fs.scaleImage(original) : undefined;
 		const bytes = scaled ?? original;
-		if (bytes.byteLength > REMOTE_MAX_FILE_BYTES) throw tooLarge();
+		const maxPrepared = largeMedia ? REMOTE_MAX_MEDIA_FILE_BYTES : REMOTE_MAX_FILE_BYTES;
+		if (bytes.byteLength > maxPrepared) throw tooLarge();
 		const content: PreparedContent = {
 			bytes,
 			mimeType: scaled ? "image/jpeg" : remoteMimeType(name),

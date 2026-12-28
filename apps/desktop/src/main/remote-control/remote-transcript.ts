@@ -8,6 +8,7 @@ import type {
 	RemoteQuestionRequest,
 	RemoteToolCall,
 	RemoteToolCallSummary,
+	RemoteToolMedia,
 	RemoteToolResult,
 	RemoteTranscriptEntry,
 } from "@astravia/remote-control";
@@ -106,10 +107,13 @@ export function toTranscript(history: readonly HistoryEntry[]): RemoteTranscript
 				if (candidate?.kind !== "assistant") continue;
 				const call = candidate.toolCalls.find((item) => item.toolCallId === message.toolCallId);
 				if (!call) continue;
+				const fullText = textOf(message.content);
+				const media = extractToolMedia(fullText);
 				const updated: RemoteToolCallSummary = {
 					...call,
-					result: preview(textOf(message.content)),
+					result: preview(fullText),
 					isError: message.isError,
+					...(media.length > 0 ? { media } : {}),
 				};
 				entries[index] = {
 					...candidate,
@@ -293,6 +297,190 @@ export function modelLabel(model: unknown): string | undefined {
 	if (typeof record.name === "string" && record.name) return record.name;
 	if (typeof record.id === "string" && record.id) return record.id;
 	return undefined;
+}
+
+export function extractToolMedia(raw: unknown): RemoteToolMedia[] {
+	let text: string;
+	if (typeof raw === "string") {
+		text = raw;
+	} else {
+		try {
+			text = JSON.stringify(raw);
+		} catch {
+			return [];
+		}
+	}
+	if (!text) return [];
+	const out: RemoteToolMedia[] = [];
+	const seen = new Set<string>();
+	const push = (item: RemoteToolMedia) => {
+		if (!item.path || seen.has(item.path) || out.length >= 8) return;
+		seen.add(item.path);
+		out.push(item);
+	};
+
+	const parseTag = (open: string, close: string, kind: "image" | "video", fallbackMime: string) => {
+		let pos = 0;
+		while (pos < text.length) {
+			const start = text.indexOf(open, pos);
+			if (start < 0) break;
+			const end = text.indexOf(close, start + open.length);
+			if (end < 0) break;
+			const rawJson = text.slice(start + open.length, end).trim();
+			pos = end + close.length;
+			try {
+				const parsed: unknown = JSON.parse(rawJson);
+				if (!Array.isArray(parsed)) continue;
+				for (const entry of parsed) {
+					const m = normalizeMediaRecord(entry, kind, fallbackMime);
+					if (m) push(m);
+				}
+			} catch {
+				// Ignore malformed marker blocks.
+			}
+		}
+	};
+
+	parseTag("<astravia-images>", "</astravia-images>", "image", "image/png");
+	parseTag("<astravia-videos>", "</astravia-videos>", "video", "video/mp4");
+
+	if (out.length === 0) {
+		try {
+			const parsed: unknown = JSON.parse(text);
+			if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+				const rec = parsed as Record<string, unknown>;
+				if (Array.isArray(rec.images)) {
+					for (const entry of rec.images) {
+						const m = normalizeMediaRecord(entry, "image", "image/png");
+						if (m) push(m);
+					}
+				}
+				if (Array.isArray(rec.videos)) {
+					for (const entry of rec.videos) {
+						const m = normalizeMediaRecord(entry, "video", "video/mp4");
+						if (m) push(m);
+					}
+				}
+				if (Array.isArray(rec.files)) {
+					for (const entry of rec.files) {
+						const m = normalizeMediaRecord(entry, "file", "application/octet-stream");
+						if (m) push(m);
+					}
+				}
+				for (const key of ["filePath", "outputPath", "path"]) {
+					const val = rec[key];
+					if (typeof val === "string" && isRichMediaPath(val)) {
+						const m = inferMediaFromPath(val);
+						if (m) push(m);
+					}
+				}
+			}
+		} catch {
+			// Plain text tool output.
+		}
+	}
+	return out;
+}
+
+const RICH_IMAGE_EXT = new Set(["png", "jpg", "jpeg", "webp", "gif", "heic", "heif", "svg"]);
+const RICH_VIDEO_EXT = new Set(["mp4", "m4v", "mov", "webm"]);
+const RICH_DOC_EXT = new Set(["pptx", "ppt", "docx", "doc", "xlsx", "xls", "pdf"]);
+
+function pathExt(value: string): string {
+	const clean = value.split("?")[0] ?? value;
+	const dot = clean.lastIndexOf(".");
+	return dot > 0 ? clean.slice(dot + 1).toLowerCase() : "";
+}
+
+function isRichMediaPath(value: string): boolean {
+	const ext = pathExt(value);
+	return RICH_IMAGE_EXT.has(ext) || RICH_VIDEO_EXT.has(ext) || RICH_DOC_EXT.has(ext);
+}
+
+function mediaBaseName(rawPath: string): string {
+	if (/^astravia-media:\/\//i.test(rawPath)) {
+		try {
+			const pathParam = new URL(rawPath).searchParams.get("path");
+			if (pathParam) return basename(decodeURIComponent(pathParam));
+		} catch {
+			// Fall through to normal path parsing.
+		}
+	}
+	return basename(rawPath.split("?")[0] ?? rawPath);
+}
+
+function inferMediaFromPath(rawPath: string): RemoteToolMedia | undefined {
+	const trimmed = rawPath.trim();
+	if (!trimmed) return undefined;
+	const ext = pathExt(trimmed);
+	const cleanName = mediaBaseName(trimmed) || trimmed;
+	if (RICH_IMAGE_EXT.has(ext)) {
+		return { kind: "image", path: trimmed, name: cleanName, mimeType: ext === "jpg" ? "image/jpeg" : `image/${ext}` };
+	}
+	if (RICH_VIDEO_EXT.has(ext)) {
+		return {
+			kind: "video",
+			path: trimmed,
+			name: cleanName,
+			mimeType: ext === "mov" ? "video/quicktime" : `video/${ext}`,
+		};
+	}
+	if (RICH_DOC_EXT.has(ext)) {
+		const mime =
+			ext === "pdf"
+				? "application/pdf"
+				: ext === "pptx"
+					? "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+					: ext === "docx"
+						? "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+						: ext === "xlsx"
+							? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+							: "application/octet-stream";
+		return { kind: "file", path: trimmed, name: cleanName, mimeType: mime };
+	}
+	return undefined;
+}
+
+function normalizeMediaRecord(
+	value: unknown,
+	defaultKind: RemoteToolMedia["kind"],
+	fallbackMime: string,
+): RemoteToolMedia | undefined {
+	if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+	const rec = value as Record<string, unknown>;
+	const rawPath =
+		typeof rec.url === "string" && rec.url.trim()
+			? rec.url.trim()
+			: typeof rec.path === "string" && rec.path.trim()
+				? rec.path.trim()
+				: typeof rec.filePath === "string" && rec.filePath.trim()
+					? rec.filePath.trim()
+					: "";
+	if (!rawPath) return undefined;
+	const mimeType = typeof rec.mimeType === "string" && rec.mimeType.trim() ? rec.mimeType.trim() : fallbackMime;
+	const rawName = typeof rec.name === "string" && rec.name.trim() ? rec.name.trim() : mediaBaseName(rawPath);
+	const fallbackExt = defaultKind === "image" ? ".png" : defaultKind === "video" ? ".mp4" : "";
+	const name = rawName && rawName !== "." ? rawName : `${defaultKind}${fallbackExt}`;
+	const title =
+		typeof rec.title === "string" && rec.title.trim()
+			? rec.title.trim()
+			: typeof rec.prompt === "string" && rec.prompt.trim()
+				? rec.prompt.trim()
+				: undefined;
+	const width = typeof rec.width === "number" && Number.isFinite(rec.width) ? rec.width : undefined;
+	const height = typeof rec.height === "number" && Number.isFinite(rec.height) ? rec.height : undefined;
+	const durationSeconds =
+		typeof rec.durationSeconds === "number" && Number.isFinite(rec.durationSeconds) ? rec.durationSeconds : undefined;
+	return {
+		kind: defaultKind,
+		path: rawPath,
+		name,
+		mimeType,
+		...(title ? { title } : {}),
+		...(width !== undefined ? { width } : {}),
+		...(height !== undefined ? { height } : {}),
+		...(durationSeconds !== undefined ? { durationSeconds } : {}),
+	};
 }
 
 export function preview(value: unknown): string {

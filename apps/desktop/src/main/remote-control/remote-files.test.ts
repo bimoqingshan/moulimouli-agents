@@ -1,5 +1,5 @@
 import { posix } from "node:path";
-import { REMOTE_FILE_CHUNK_BYTES, REMOTE_MAX_FILE_BYTES } from "@astravia/remote-control";
+import { REMOTE_FILE_CHUNK_BYTES, REMOTE_MAX_FILE_BYTES, REMOTE_MAX_MEDIA_FILE_BYTES } from "@astravia/remote-control";
 import { describe, expect, it } from "vitest";
 import type { FsEntry } from "../../preload/fs-types.js";
 import type { PreviewFileSource } from "../filesystem/preview-file-source.js";
@@ -148,10 +148,18 @@ describe("RemoteFiles", () => {
 		});
 	});
 
-	it("refuses files over the limit but serves large photos scaled down", async () => {
+	it("refuses files over the limit, allows larger media/Office previews up to 64MB, and scales photos down", async () => {
 		const { files, service, setScale } = harness();
-		files.set(`${CWD}/huge.pdf`, { bytes: Buffer.alloc(REMOTE_MAX_FILE_BYTES + 1), modifiedAt: 1 });
-		await expect(service.read(CWD, { path: "huge.pdf", offset: 0 })).rejects.toMatchObject({ code: "too_large" });
+		files.set(`${CWD}/huge.txt`, { bytes: Buffer.alloc(REMOTE_MAX_FILE_BYTES + 1), modifiedAt: 1 });
+		await expect(service.read(CWD, { path: "huge.txt", offset: 0 })).rejects.toMatchObject({ code: "too_large" });
+
+		files.set(`${CWD}/deck.pptx`, { bytes: Buffer.alloc(12 * 1024 * 1024), modifiedAt: 1 });
+		expect(await service.read(CWD, { path: "deck.pptx", offset: 0, length: 4 })).toMatchObject({
+			totalSize: 12 * 1024 * 1024,
+		});
+
+		files.set(`${CWD}/huge.mp4`, { bytes: Buffer.alloc(REMOTE_MAX_MEDIA_FILE_BYTES + 1), modifiedAt: 1 });
+		await expect(service.read(CWD, { path: "huge.mp4", offset: 0 })).rejects.toMatchObject({ code: "too_large" });
 
 		files.set(`${CWD}/photo.png`, { bytes: Buffer.alloc(REMOTE_MAX_FILE_BYTES + 1), modifiedAt: 1 });
 		setScale(() => Buffer.from("jpeg"));
