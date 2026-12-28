@@ -59,13 +59,13 @@ struct AccountSettingsView: View {
 						VStack(alignment: .leading, spacing: 6) {
 							ProgressView(value: Double(min(win.consumed, win.limit)), total: Double(win.limit))
 							HStack {
-								Text(L10n.Cloud.accountQuotaUsed("\(win.consumed)", "\(win.limit)"))
+								Text(L10n.Cloud.accountQuotaUsed(sub.currency.formatQuota(win.consumed), sub.currency.formatQuota(win.limit)))
 								Spacer()
-								Text(L10n.Cloud.drawerQuotaRemaining("\(win.remaining)"))
+								Text(L10n.Cloud.drawerQuotaRemaining(sub.currency.formatQuota(win.remaining)))
 							}
 							.font(.caption)
 							.foregroundStyle(.secondary)
-							if !win.resetAt.isEmpty {
+							if sub.tierId != "wallet", !win.resetAt.isEmpty {
 								Text(L10n.Cloud.accountResetAt(String(win.resetAt.prefix(10))))
 									.font(.caption2)
 									.foregroundStyle(.secondary)
@@ -116,7 +116,7 @@ struct AccountSettingsView: View {
 								do {
 									let result = try await cloud.redeemCode(code)
 									redeemInput = ""
-									statusNotice = L10n.Cloud.accountRedeemSuccess("\(result.quotaTokens)")
+									statusNotice = L10n.Cloud.accountRedeemSuccess(result.currency.formatQuota(result.quotaTokens))
 								} catch {
 									statusError = error.localizedDescription
 								}
@@ -145,7 +145,7 @@ struct AccountSettingsView: View {
 						Spacer()
 						metric(L10n.Cloud.accountUsageTokens, compactCount(series.totalTokens))
 						Spacer()
-						metric(L10n.Cloud.accountUsageCredits, String(format: "%.2f", series.totalCredits))
+						metric(L10n.Cloud.accountUsageCredits, series.currency.formatUsdCost(series.totalCredits))
 					}
 					.padding(.vertical, 4)
 

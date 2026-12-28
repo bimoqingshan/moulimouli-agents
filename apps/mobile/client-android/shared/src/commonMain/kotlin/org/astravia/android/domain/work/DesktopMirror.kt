@@ -282,6 +282,8 @@ class DesktopMirror(
             )
         }
     private var pluginViewsLoad: Job? = null
+    /** Disables plugin.views for desktops that reject the method (e.g. unpatched 0.6.58). */
+    private var pluginViewsDisabledForKey: String? = null
 
     /** Sessions [startSession] just sent their first prompt to; see [openSession]. */
     private val freshSessions = mutableSetOf<String>()
@@ -404,6 +406,7 @@ class DesktopMirror(
     private fun unlink(reason: UnlinkReason) {
         val key = desktopKey ?: return
         val desktop = _state.value.desktop
+        pluginViewsDisabledForKey = null
         detachLink()
         pairingStore.revoke(key)
         if (desktop != null) {
@@ -865,7 +868,8 @@ class DesktopMirror(
 
     /** Asks the desktop which tools plugins draw, unless that is already being asked. */
     private fun refreshPluginViews() {
-        if (pluginAssets == null || pluginViewsLoad?.isActive == true) return
+        val key = desktopKey
+        if (pluginAssets == null || pluginViewsLoad?.isActive == true || (key != null && pluginViewsDisabledForKey == key)) return
         val current = link ?: return
         pluginViewsLoad =
             scope.launch {
@@ -873,7 +877,11 @@ class DesktopMirror(
                     applyPluginViews(PluginViewApi.readViews(current.request(RemoteRequestMethod.PluginViews)), fromLoad = true)
                 } catch (error: Throwable) {
                     if (error is CancellationException) throw error
-                    platform.logger.info("plugin.views failed", mapOf("error" to error::class.simpleName))
+                    val code = (error as? RemoteRequestException)?.remoteError?.code
+                    if (code == RemoteErrorCode.TransportClosed || code == RemoteErrorCode.InvalidFrame) {
+                        pluginViewsDisabledForKey = key
+                    }
+                    platform.logger.info("plugin.views failed", mapOf("error" to error::class.simpleName, "code" to code?.name))
                 }
             }
     }

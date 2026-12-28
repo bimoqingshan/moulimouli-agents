@@ -63,6 +63,10 @@ describe("remote control JSON Schema", () => {
 			"screen.subscribe",
 			"tool.result",
 			"action.run",
+			"plugin.views",
+			"plugin.asset",
+			"tool.call",
+			"plugin.call",
 		]) {
 			expect(validate({ type: "request", requestId: "r1", method, sessionId: "s1", payload: {} })).toBe(true);
 		}
@@ -76,13 +80,15 @@ describe("remote control JSON Schema", () => {
 				role: "mobile",
 				deviceId: "mobile-1",
 				deviceName: "Phone",
-				capabilities: { chat: true, sessionRead: true, screen: true },
+				capabilities: { chat: true, sessionRead: true, screen: true, pluginViews: true },
 				connectionId: "connection-1",
 				identityKey: "A".repeat(43),
 				ephemeralKey: "B".repeat(43),
 			}),
 		).toBe(true);
 		expect(validate({ type: "event", eventId: "e1", sequence: 1, name: "screen.status", payload: {} })).toBe(true);
+		expect(validate({ type: "event", eventId: "e2", sequence: 2, name: "plugin.views", payload: {} })).toBe(true);
+		expect(validate({ type: "event", eventId: "e3", sequence: 3, name: "device.revoked", payload: {} })).toBe(true);
 	});
 
 	it("rejects authority-expanding unknown fields", () => {

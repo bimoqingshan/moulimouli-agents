@@ -195,7 +195,7 @@ struct CloudDrawerView: View {
 						if let sub = cloud.subscription {
 							let quota: String = {
 								if let win = sub.windows.first, win.limit > 0 {
-									return "\(sub.tierName) · \(L10n.Cloud.drawerQuotaRemaining("\(win.remaining)"))"
+									return "\(sub.tierName) · \(L10n.Cloud.drawerQuotaRemaining(sub.currency.formatQuota(win.remaining)))"
 								}
 								return sub.tierName
 							}()

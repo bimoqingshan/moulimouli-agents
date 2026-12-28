@@ -25,9 +25,9 @@ const DEFINITIONS = [
 	// 远程接入的中继连接（desktop-websocket）在主进程顶层静态 import，必须随包分发。
 	// 纯 JS，无平台差异，也不需要 unpack。
 	{ name: "ws", platforms: "all", unpack: false },
-	// Windows 远程输入注入通过 koffi 调用 user32.dll：原生模块（dlopen），必须 unpack。
-	// 只有 win32 产物会走到这条路径（createRequire 懒加载）。
-	{ name: "koffi", platforms: ["win32"], unpack: true },
+	// 远程输入注入与 macOS 光标采集在三端都通过 koffi 懒加载调用系统原生库
+	// （Windows user32.dll / macOS CoreGraphics+AppKit / Linux libX11+libXtst），必须 unpack。
+	{ name: "koffi", platforms: "all", unpack: true },
 	// 底部面板终端的 PTY。`@lydell/node-pty` 本身是纯 JS 壳，真正的 pty.node 在按
 	// 平台+架构拆分的包里，而 prepare-pack 的 stageDepTree 只走 `dependencies`、
 	// 不走 `optionalDependencies`——所以每个平台包都必须在这里显式声明，否则打出来的

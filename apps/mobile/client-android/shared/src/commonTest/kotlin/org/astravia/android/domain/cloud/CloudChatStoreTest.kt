@@ -333,4 +333,19 @@ class CloudChatStoreTest {
         assertEquals("half-written prompt", reloaded.state.value.draftText)
         assertEquals(1, reloaded.state.value.conversations.size)
     }
+
+    @Test
+    fun currencyFormattingMatchesCnyWalletDisplay() {
+        val cny = CloudCurrencyConfig(displayType = "CNY", symbol = "¥", quotaPerUnit = 500_000.0, usdExchangeRate = 7.0)
+        assertEquals("¥88.34", cny.formatQuota(6_309_784L))
+        assertEquals("¥1.66", cny.formatQuota(118_787L))
+        assertEquals("¥90.00", cny.formatQuota(6_428_571L))
+        assertEquals("¥1.66", cny.formatUsdCost(0.237574))
+
+        val usd = CloudCurrencyConfig(displayType = "USD", symbol = "$", quotaPerUnit = 500_000.0, usdExchangeRate = 1.0)
+        assertEquals("$10.00", usd.formatQuota(5_000_000L))
+
+        val tokens = CloudCurrencyConfig(displayType = "TOKENS", symbol = "", quotaPerUnit = 500_000.0, usdExchangeRate = 1.0)
+        assertEquals("6309784", tokens.formatQuota(6_309_784L))
+    }
 }

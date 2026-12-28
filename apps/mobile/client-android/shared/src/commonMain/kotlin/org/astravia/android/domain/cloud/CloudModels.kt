@@ -1,5 +1,7 @@
 package org.astravia.android.domain.cloud
 
+import kotlin.math.abs
+import kotlin.math.roundToLong
 import kotlinx.serialization.Serializable
 
 /** Top-level mode of the mobile app: direct cloud chat vs remote-controlling a desktop. */
@@ -40,6 +42,41 @@ data class CloudSubscriptionWindow(
 }
 
 @Serializable
+data class CloudCurrencyConfig(
+    val displayType: String = "USD",
+    val symbol: String = "$",
+    val quotaPerUnit: Double = 500_000.0,
+    val usdExchangeRate: Double = 1.0,
+) {
+    /** Formats a raw backend quota integer into display currency (e.g. ¥88.34). */
+    fun formatQuota(rawQuota: Long): String {
+        if (displayType.equals("TOKENS", ignoreCase = true) || quotaPerUnit <= 0.0) {
+            return rawQuota.toString()
+        }
+        val rate = if (usdExchangeRate > 0.0) usdExchangeRate else 1.0
+        val amount = (rawQuota.toDouble() / quotaPerUnit) * rate
+        return "$symbol${formatCurrencyNumber(amount)}"
+    }
+
+    /** Formats a USD amount (such as usage series credits) into display currency. */
+    fun formatUsdCost(usd: Double): String {
+        if (displayType.equals("TOKENS", ignoreCase = true)) {
+            return formatCurrencyNumber(usd)
+        }
+        val rate = if (usdExchangeRate > 0.0) usdExchangeRate else 1.0
+        return "$symbol${formatCurrencyNumber(usd * rate)}"
+    }
+
+    private fun formatCurrencyNumber(value: Double): String {
+        val sign = if (value < 0.0) "-" else ""
+        val cents = (abs(value) * 100.0).roundToLong()
+        val whole = cents / 100L
+        val frac = (cents % 100L).toString().padStart(2, '0')
+        return "$sign$whole.$frac"
+    }
+}
+
+@Serializable
 data class CloudSubscription(
     val active: Boolean = false,
     val goEnabled: Boolean = false,
@@ -49,6 +86,7 @@ data class CloudSubscription(
     val description: String = "",
     val windows: List<CloudSubscriptionWindow> = emptyList(),
     val expiresAt: String? = null,
+    val currency: CloudCurrencyConfig = CloudCurrencyConfig(),
 )
 
 @Serializable
@@ -199,6 +237,7 @@ data class CloudUsageSeries(
     val totalCredits: Double = 0.0,
     val totalTokens: Long = 0,
     val totalRequests: Long = 0,
+    val currency: CloudCurrencyConfig = CloudCurrencyConfig(),
 )
 
 @Serializable
@@ -214,6 +253,7 @@ data class CloudAnnouncement(
 data class CloudRedeemResult(
     val quotaTokens: Long = 0,
     val budgetCost: Double = 0.0,
+    val currency: CloudCurrencyConfig = CloudCurrencyConfig(),
 )
 
 const val DEFAULT_CLOUD_SERVER_URL = "https://api.moulimouli.com"

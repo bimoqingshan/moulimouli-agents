@@ -139,7 +139,7 @@ public final class ChannelManager {
 		guard running else { return }
 		clearReconnect()
 		backoffMs = 1_000
-		if snapshot.status == .online {
+		if snapshot.isUsable {
 			// The link may have died while the app was suspended without the socket knowing.
 			Task { await sampleRtt(verify: true) }
 			if active?.channel == .relay { Task { await probeLan() } }
@@ -149,6 +149,14 @@ public final class ChannelManager {
 				launchP2pProbe()
 			}
 			return
+		}
+		if let stuck = active {
+			active = nil
+			clearProbe()
+			clearP2pProbe()
+			stopRttSampling()
+			stuck.dispose()
+			stuck.connection.close()
 		}
 		Task { await attempt() }
 	}
@@ -305,7 +313,7 @@ public final class ChannelManager {
 					// `switchOver` settles a link it is replacing once the new one is up.
 					if candidate.replacing { return }
 					self.dropActive(candidate, reason: candidate.connection.snapshot.lastErrorCode?.rawValue ?? state.rawValue)
-				} else if state == .online, self.snapshot.status != .online {
+				} else if state == .online, (self.snapshot.status != .online || !self.snapshot.peerOnline) {
 					var next = self.snapshot
 					next.status = .online
 					next.peerOnline = true

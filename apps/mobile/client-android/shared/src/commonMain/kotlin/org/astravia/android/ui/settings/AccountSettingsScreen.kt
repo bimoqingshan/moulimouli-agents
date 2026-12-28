@@ -58,6 +58,7 @@ import kotlin.math.roundToLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
+import org.astravia.android.domain.cloud.CloudRedeemResult
 import org.astravia.android.domain.cloud.CloudState
 import org.astravia.android.domain.cloud.CloudUsagePoint
 import org.astravia.android.resources.Res
@@ -123,7 +124,7 @@ fun AccountSettingsScreen(
     onBack: () -> Unit,
     onUpdateNickname: suspend (String) -> Unit,
     onChangePassword: suspend (String, String) -> Unit,
-    onRedeemCode: suspend (String) -> Long,
+    onRedeemCode: suspend (String) -> CloudRedeemResult,
     onCreateWebHandoffUrl: suspend (String) -> String,
     onRefreshUsage: (Int) -> Unit,
     onRefreshAnnouncements: () -> Unit,
@@ -231,17 +232,21 @@ fun AccountSettingsScreen(
                                 LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth().height(8.dp))
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                     Text(
-                                        stringResource(Res.string.cloud_account_quota_used, win.consumed.toString(), win.limit.toString()),
+                                        stringResource(
+                                            Res.string.cloud_account_quota_used,
+                                            sub.currency.formatQuota(win.consumed),
+                                            sub.currency.formatQuota(win.limit),
+                                        ),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                     Text(
-                                        stringResource(Res.string.cloud_drawer_quota_remaining, win.remaining.toString()),
+                                        stringResource(Res.string.cloud_drawer_quota_remaining, sub.currency.formatQuota(win.remaining)),
                                         style = MaterialTheme.typography.bodySmall,
                                         fontWeight = FontWeight.Medium,
                                     )
                                 }
-                                if (win.resetAt.isNotBlank()) {
+                                if (sub.tierId != "wallet" && win.resetAt.isNotBlank()) {
                                     Text(
                                         stringResource(Res.string.cloud_account_reset_at, win.resetAt.take(10)),
                                         style = MaterialTheme.typography.bodySmall,
@@ -316,7 +321,7 @@ fun AccountSettingsScreen(
                                         try {
                                             val granted = onRedeemCode(code)
                                             redeemInput = ""
-                                            statusNotice = redeemSuccessTemplate.replace("%s", granted.toString())
+                                            statusNotice = redeemSuccessTemplate.replace("%s", granted.currency.formatQuota(granted.quotaTokens))
                                         } catch (e: CancellationException) {
                                             throw e
                                         } catch (e: Throwable) {
@@ -367,7 +372,7 @@ fun AccountSettingsScreen(
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                 UsageMetric(stringResource(Res.string.cloud_account_usage_requests), series.totalRequests.toString())
                                 UsageMetric(stringResource(Res.string.cloud_account_usage_tokens), formatCompact(series.totalTokens))
-                                UsageMetric(stringResource(Res.string.cloud_account_usage_credits), formatCredits(series.totalCredits))
+                                UsageMetric(stringResource(Res.string.cloud_account_usage_credits), series.currency.formatUsdCost(series.totalCredits))
                             }
                             UsageBarChart(series.points)
                         }

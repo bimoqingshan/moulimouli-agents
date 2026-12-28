@@ -198,7 +198,8 @@ public final class URLSessionCloudAPI: CloudAPI, Sendable {
 		let granted = data["granted"]
 		return CloudRedeemResult(
 			quotaTokens: Int64(granted?["quotaTokens"]?.numberValue ?? 0),
-			budgetCost: granted?["budgetCost"]?.numberValue ?? 0
+			budgetCost: granted?["budgetCost"]?.numberValue ?? 0,
+			currency: parseCurrency(data)
 		)
 	}
 
@@ -220,7 +221,8 @@ public final class URLSessionCloudAPI: CloudAPI, Sendable {
 			points: points,
 			totalCredits: points.reduce(0) { $0 + $1.credits },
 			totalTokens: points.reduce(0) { $0 + $1.tokens },
-			totalRequests: points.reduce(0) { $0 + $1.requests }
+			totalRequests: points.reduce(0) { $0 + $1.requests },
+			currency: parseCurrency(data)
 		)
 	}
 
@@ -266,7 +268,27 @@ public final class URLSessionCloudAPI: CloudAPI, Sendable {
 			badgeText: data["badge_text"]?.stringValue ?? "",
 			description: data["description"]?.stringValue ?? "",
 			windows: windows,
-			expiresAt: data["expires_at"]?.stringValue
+			expiresAt: data["expires_at"]?.stringValue,
+			currency: parseCurrency(data)
+		)
+	}
+
+	private func parseCurrency(_ data: JSONValue) -> CloudCurrencyConfig {
+		guard let obj = data["currency"] else { return CloudCurrencyConfig() }
+		let rawType = obj["display_type"]?.stringValue ?? ""
+		let displayType = rawType.isEmpty ? "USD" : rawType
+		let rawSymbol = obj["symbol"]?.stringValue ?? ""
+		let defaultSymbol = displayType.uppercased() == "CNY" ? "¥" : "$"
+		let symbol = rawSymbol.isEmpty ? defaultSymbol : rawSymbol
+		let perUnitRaw = obj["quota_per_unit"]?.numberValue ?? 0
+		let perUnit = perUnitRaw > 0 ? perUnitRaw : 500_000
+		let rateRaw = obj["usd_exchange_rate"]?.numberValue ?? 0
+		let rate = rateRaw > 0 ? rateRaw : 1
+		return CloudCurrencyConfig(
+			displayType: displayType,
+			symbol: symbol,
+			quotaPerUnit: perUnit,
+			usdExchangeRate: rate
 		)
 	}
 

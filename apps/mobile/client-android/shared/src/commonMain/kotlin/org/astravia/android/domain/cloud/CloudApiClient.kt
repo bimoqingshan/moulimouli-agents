@@ -388,6 +388,7 @@ class CloudApiClient : CloudApi {
         return CloudRedeemResult(
             quotaTokens = granted?.long("quotaTokens") ?: 0L,
             budgetCost = granted?.double("budgetCost") ?: 0.0,
+            currency = data.parseCurrency(),
         )
     }
 
@@ -412,6 +413,7 @@ class CloudApiClient : CloudApi {
             totalCredits = points.sumOf { it.credits },
             totalTokens = points.sumOf { it.tokens },
             totalRequests = points.sumOf { it.requests },
+            currency = data.parseCurrency(),
         )
     }
 
@@ -470,6 +472,7 @@ class CloudApiClient : CloudApi {
             description = data.str("description"),
             windows = windows,
             expiresAt = data.strOrNull("expires_at"),
+            currency = data.parseCurrency(),
         )
     }
 
@@ -984,6 +987,21 @@ class CloudApiClient : CloudApi {
         )
 
     private fun normalize(url: String): String = url.trim().trimEnd('/')
+
+    private fun JsonObject.parseCurrency(): CloudCurrencyConfig {
+        val obj = this["currency"] as? JsonObject ?: return CloudCurrencyConfig()
+        val displayType = obj.str("display_type").ifBlank { "USD" }
+        val defaultSymbol = if (displayType.equals("CNY", ignoreCase = true)) "¥" else "$"
+        val symbol = obj.str("symbol").ifBlank { defaultSymbol }
+        val perUnit = obj.double("quota_per_unit").takeIf { it > 0.0 } ?: 500_000.0
+        val rate = obj.double("usd_exchange_rate").takeIf { it > 0.0 } ?: 1.0
+        return CloudCurrencyConfig(
+            displayType = displayType,
+            symbol = symbol,
+            quotaPerUnit = perUnit,
+            usdExchangeRate = rate,
+        )
+    }
 
     private fun JsonObject.str(key: String): String =
         (this[key] as? JsonPrimitive)?.contentOrNull.orEmpty()

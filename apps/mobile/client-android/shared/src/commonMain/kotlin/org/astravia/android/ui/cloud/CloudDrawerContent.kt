@@ -392,7 +392,7 @@ fun CloudDrawerContent(
                     state.subscription?.let { sub ->
                         val win = sub.windows.firstOrNull()
                         if (win != null && win.limit > 0) {
-                            "${sub.tierName} · ${stringResource(Res.string.cloud_drawer_quota_remaining, win.remaining.toString())}"
+                            "${sub.tierName} · ${stringResource(Res.string.cloud_drawer_quota_remaining, sub.currency.formatQuota(win.remaining))}"
                         } else {
                             sub.tierName
                         }

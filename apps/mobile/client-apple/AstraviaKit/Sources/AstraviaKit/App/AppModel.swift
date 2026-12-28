@@ -118,6 +118,8 @@ public final class AppModel {
 	/// The tools whose calls a plugin draws in a web view, and the host page's version.
 	/// Empty until the desktop that declares `pluginViews` has answered.
 	public private(set) var pluginViews: RemotePluginViews = .empty
+	/// Disables plugin.views for desktops that reject the method (e.g. unpatched 0.6.58).
+	private var pluginViewsDisabledForKey: String?
 	/// What the plugin view web views are served from; replaced with each desktop.
 	@ObservationIgnored public private(set) var pluginAssets: PluginAssetCache
 
@@ -314,6 +316,7 @@ public final class AppModel {
 
 	public func unpair() {
 		let key = desktopKey
+		pluginViewsDisabledForKey = nil
 		detachManager()
 		if let key {
 			pairingStore.revoke(key)
@@ -1095,12 +1098,17 @@ public final class AppModel {
 
 	/// Reads the desktop's view list; also the answer to `file_changed`.
 	public func refreshPluginViews() async {
-		guard canShowPluginViews, let manager else { return }
+		let key = desktopKey
+		guard canShowPluginViews, let manager, (key == nil || pluginViewsDisabledForKey != key) else { return }
 		do {
 			let result = try await manager.request(.pluginViews)
 			guard self.manager === manager, let views = RemoteAPI.readPluginViews(result) else { return }
 			adoptPluginViews(views)
 		} catch {
+			if let reqErr = error as? RemoteRequestError,
+			   reqErr.code == .transportClosed || reqErr.code == .invalidFrame {
+				pluginViewsDisabledForKey = key
+			}
 			if !(error is LinkOfflineError) { log.error("plugin.views failed: \(String(describing: type(of: error)), privacy: .public)") }
 		}
 	}

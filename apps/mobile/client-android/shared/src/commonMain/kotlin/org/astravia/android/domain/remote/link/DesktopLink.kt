@@ -157,7 +157,7 @@ class DesktopLink(
         if (!running) return
         clearReconnect()
         backoffMs = INITIAL_BACKOFF_MS
-        if (_snapshot.value.status == LinkStatus.Online) {
+        if (_snapshot.value.isUsable) {
             launchCheck()
             if (active?.channel == LinkChannel.Relay) launchProbe()
             if (active?.channel != LinkChannel.P2p) {
@@ -165,6 +165,14 @@ class DesktopLink(
                 launchP2pProbe()
             }
             return
+        }
+        val stuck = active
+        if (stuck != null) {
+            active = null
+            clearProbe()
+            clearP2pProbe()
+            stopRttSampling()
+            dispose(stuck)
         }
         launchAttempt()
     }
@@ -428,7 +436,7 @@ class DesktopLink(
             RemoteConnectionState.Closed,
             -> dropActive(candidate, dropReason(candidate, state))
             RemoteConnectionState.Online ->
-                if (_snapshot.value.status != LinkStatus.Online) {
+                if (_snapshot.value.status != LinkStatus.Online || !_snapshot.value.peerOnline) {
                     publish(_snapshot.value.copy(status = LinkStatus.Online, peerOnline = true))
                 }
             else -> Unit

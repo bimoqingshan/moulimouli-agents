@@ -328,4 +328,18 @@ struct CloudChatTests {
 		#expect(reloaded.draftText == "ios draft")
 		#expect(reloaded.conversations.count == 1)
 	}
+
+	@Test func currencyFormattingMatchesCnyWalletDisplay() {
+		let cny = CloudCurrencyConfig(displayType: "CNY", symbol: "¥", quotaPerUnit: 500_000, usdExchangeRate: 7)
+		#expect(cny.formatQuota(6_309_784) == "¥88.34")
+		#expect(cny.formatQuota(118_787) == "¥1.66")
+		#expect(cny.formatQuota(6_428_571) == "¥90.00")
+		#expect(cny.formatUsdCost(0.237574) == "¥1.66")
+
+		let usd = CloudCurrencyConfig(displayType: "USD", symbol: "$", quotaPerUnit: 500_000, usdExchangeRate: 1)
+		#expect(usd.formatQuota(5_000_000) == "$10.00")
+
+		let tokens = CloudCurrencyConfig(displayType: "TOKENS", symbol: "", quotaPerUnit: 500_000, usdExchangeRate: 1)
+		#expect(tokens.formatQuota(6_309_784) == "6309784")
+	}
 }

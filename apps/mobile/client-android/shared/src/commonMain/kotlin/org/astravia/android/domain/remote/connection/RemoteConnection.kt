@@ -234,7 +234,14 @@ class RemoteConnection(
             is RemoteHelloAck -> handleHelloAck(frame)
             is RemotePairingPending -> handlePairingPending(frame)
             is RemotePeerStatus -> {
-                if (!frame.online) rejectPending(RemoteErrorCode.TransportClosed, "Remote peer is offline")
+                if (!frame.online) {
+                    rejectPending(RemoteErrorCode.TransportClosed, "Remote peer is offline")
+                    if (_state.value == RemoteConnectionState.Online || _state.value == RemoteConnectionState.Recovering) {
+                        keys = null
+                        earlySealed.clear()
+                        _state.value = RemoteConnectionState.Connecting
+                    }
+                }
                 _events.emit(RemoteConnectionEvent.PeerStatusChanged(frame.online))
             }
             is RemoteSealed -> {
@@ -273,6 +280,7 @@ class RemoteConnection(
         peerIdentityKey = peerIdentity
         peerDeviceId = frame.peerDeviceId
         _state.value = RemoteConnectionState.Online
+        _events.emit(RemoteConnectionEvent.PeerStatusChanged(true))
         logger.info(
             "remote connection online",
             mapOf("peerDeviceId" to frame.peerDeviceId, "connectionId" to options.connectionId),

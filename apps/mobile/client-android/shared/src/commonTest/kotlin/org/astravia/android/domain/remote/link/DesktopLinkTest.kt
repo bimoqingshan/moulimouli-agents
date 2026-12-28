@@ -421,6 +421,24 @@ class DesktopLinkTest {
         }
 
     @Test
+    fun refreshReconnectsWhenRelayIsOnlineButPeerIsOffline() =
+        runTest {
+            val desktop = FakeDesktop(backgroundScope)
+            val link = link(desktop)
+            link.start()
+            assertTrue(eventually { link.snapshot.value.isUsable })
+            val opened = desktop.opened.size
+
+            desktop.reportAway()
+            assertTrue(eventually { !link.snapshot.value.isUsable })
+            assertEquals(LinkIndicator.Offline, LinkIndicator.of(link.snapshot.value))
+
+            link.refresh()
+            assertTrue(eventually { desktop.opened.size > opened && link.snapshot.value.isUsable })
+            assertEquals(LinkIndicator.Online, LinkIndicator.of(link.snapshot.value))
+        }
+
+    @Test
     fun keepsTheLanEndpointsTheDesktopAnnounces() =
         runTest {
             val desktop = FakeDesktop(backgroundScope)

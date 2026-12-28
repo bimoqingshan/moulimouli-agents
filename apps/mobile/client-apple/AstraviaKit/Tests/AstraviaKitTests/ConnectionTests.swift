@@ -372,3 +372,32 @@ import Testing
 		#expect(phases.last == .failed(.invalidEndpoint))
 	}
 }
+
+@Suite(.serialized) struct RelayPeerRecoveryTests {
+	@Test func peerOfflineResetsStateAndHelloAckRestoresOnline() async throws {
+		let relay = FakeRelay()
+		let phoneIdentity = RemoteIdentityKeyPair.generate()
+		let desktopIdentity = RemoteIdentityKeyPair.generate()
+		var desktopOptions = RemoteConnectionOptions(role: .desktop, deviceId: "desktop", deviceName: "Mac", capabilities: RemoteCapabilities(chat: true, sessionRead: true), identity: desktopIdentity)
+		desktopOptions.expectedPeerIdentityKey = phoneIdentity.publicKey
+		let desktop = RemoteConnection(transport: relay.createTransport(pairingId: "room-recover-123456", role: .desktop), options: desktopOptions)
+		var phoneOptions = RemoteConnectionOptions(role: .mobile, deviceId: "phone", deviceName: "Phone", capabilities: RemoteCapabilities(chat: true, sessionRead: true), identity: phoneIdentity)
+		phoneOptions.expectedPeerIdentityKey = desktopIdentity.publicKey
+		let phone = RemoteConnection(transport: relay.createTransport(pairingId: "room-recover-123456", role: .mobile), options: phoneOptions)
+		var peerStatuses: [Bool] = []
+		phone.onEvent { event in
+			if case let .peerStatus(online) = event { peerStatuses.append(online) }
+		}
+		try await desktop.connect()
+		try await phone.connect()
+		#expect(await eventually { phone.state == .online && desktop.state == .online })
+		#expect(peerStatuses.last == true)
+
+		desktop.close()
+		#expect(await eventually { phone.state == .connecting && peerStatuses.last == false })
+
+		let desktop2 = RemoteConnection(transport: relay.createTransport(pairingId: "room-recover-123456", role: .desktop), options: desktopOptions)
+		try await desktop2.connect()
+		#expect(await eventually { phone.state == .online && desktop2.state == .online && peerStatuses.last == true })
+	}
+}

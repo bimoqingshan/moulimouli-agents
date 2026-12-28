@@ -240,7 +240,14 @@ public final class RemoteConnection {
 		case let .pairingPending(frame):
 			if options.handshake == .initiate { handlePairingPending(frame) } else { protocolViolation("unexpected pairing_pending") }
 		case let .peerStatus(online):
-			if !online { rejectPending("remote peer is offline") }
+			if !online {
+				rejectPending("remote peer is offline")
+				if state == .online || state == .recovering {
+					keys = nil
+					earlySealed.removeAll()
+					setState(.connecting)
+				}
+			}
 			emit(.peerStatus(online: online))
 		case let .sealed(sealed):
 			guard keys != nil else {
@@ -348,6 +355,7 @@ public final class RemoteConnection {
 		peerIdentityKey = peerKey
 		peerDeviceId = frame.peerDeviceId
 		goOnline()
+		emit(.peerStatus(online: true))
 	}
 
 	private func handlePairingPending(_ frame: RemotePairingPending) {

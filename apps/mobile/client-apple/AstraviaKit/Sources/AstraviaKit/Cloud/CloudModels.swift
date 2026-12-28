@@ -55,6 +55,50 @@ public struct CloudSubscriptionWindow: Equatable, Sendable {
 	}
 }
 
+public struct CloudCurrencyConfig: Codable, Equatable, Sendable {
+	public var displayType: String
+	public var symbol: String
+	public var quotaPerUnit: Double
+	public var usdExchangeRate: Double
+
+	public init(
+		displayType: String = "USD",
+		symbol: String = "$",
+		quotaPerUnit: Double = 500_000,
+		usdExchangeRate: Double = 1
+	) {
+		self.displayType = displayType
+		self.symbol = symbol
+		self.quotaPerUnit = quotaPerUnit
+		self.usdExchangeRate = usdExchangeRate
+	}
+
+	public func formatQuota(_ rawQuota: Int64) -> String {
+		if displayType.uppercased() == "TOKENS" || quotaPerUnit <= 0 {
+			return "\(rawQuota)"
+		}
+		let rate = usdExchangeRate > 0 ? usdExchangeRate : 1
+		let amount = (Double(rawQuota) / quotaPerUnit) * rate
+		return "\(symbol)\(Self.formatTwoDecimals(amount))"
+	}
+
+	public func formatUsdCost(_ usd: Double) -> String {
+		if displayType.uppercased() == "TOKENS" {
+			return Self.formatTwoDecimals(usd)
+		}
+		let rate = usdExchangeRate > 0 ? usdExchangeRate : 1
+		return "\(symbol)\(Self.formatTwoDecimals(usd * rate))"
+	}
+
+	private static func formatTwoDecimals(_ value: Double) -> String {
+		let sign = value < 0 ? "-" : ""
+		let cents = Int64((abs(value) * 100.0).rounded())
+		let whole = cents / 100
+		let frac = cents % 100
+		return String(format: "%@%lld.%02lld", sign, whole, frac)
+	}
+}
+
 public struct CloudSubscription: Equatable, Sendable {
 	public var active: Bool
 	public var goEnabled: Bool
@@ -64,6 +108,7 @@ public struct CloudSubscription: Equatable, Sendable {
 	public var description: String
 	public var windows: [CloudSubscriptionWindow]
 	public var expiresAt: String?
+	public var currency: CloudCurrencyConfig
 
 	public init(
 		active: Bool = false,
@@ -73,7 +118,8 @@ public struct CloudSubscription: Equatable, Sendable {
 		badgeText: String = "",
 		description: String = "",
 		windows: [CloudSubscriptionWindow] = [],
-		expiresAt: String? = nil
+		expiresAt: String? = nil,
+		currency: CloudCurrencyConfig = CloudCurrencyConfig()
 	) {
 		self.active = active
 		self.goEnabled = goEnabled
@@ -83,6 +129,7 @@ public struct CloudSubscription: Equatable, Sendable {
 		self.description = description
 		self.windows = windows
 		self.expiresAt = expiresAt
+		self.currency = currency
 	}
 }
 
@@ -300,12 +347,20 @@ public struct CloudUsageSeries: Equatable, Sendable {
 	public var totalCredits: Double
 	public var totalTokens: Int64
 	public var totalRequests: Int64
+	public var currency: CloudCurrencyConfig
 
-	public init(points: [CloudUsagePoint] = [], totalCredits: Double = 0, totalTokens: Int64 = 0, totalRequests: Int64 = 0) {
+	public init(
+		points: [CloudUsagePoint] = [],
+		totalCredits: Double = 0,
+		totalTokens: Int64 = 0,
+		totalRequests: Int64 = 0,
+		currency: CloudCurrencyConfig = CloudCurrencyConfig()
+	) {
 		self.points = points
 		self.totalCredits = totalCredits
 		self.totalTokens = totalTokens
 		self.totalRequests = totalRequests
+		self.currency = currency
 	}
 }
 
@@ -330,10 +385,12 @@ public struct CloudAnnouncement: Equatable, Sendable, Identifiable {
 public struct CloudRedeemResult: Equatable, Sendable {
 	public var quotaTokens: Int64
 	public var budgetCost: Double
+	public var currency: CloudCurrencyConfig
 
-	public init(quotaTokens: Int64 = 0, budgetCost: Double = 0) {
+	public init(quotaTokens: Int64 = 0, budgetCost: Double = 0, currency: CloudCurrencyConfig = CloudCurrencyConfig()) {
 		self.quotaTokens = quotaTokens
 		self.budgetCost = budgetCost
+		self.currency = currency
 	}
 }
 
