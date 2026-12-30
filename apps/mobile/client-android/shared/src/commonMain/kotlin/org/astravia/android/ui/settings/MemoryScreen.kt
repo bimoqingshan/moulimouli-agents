@@ -16,6 +16,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.platform.testTag
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -47,6 +52,8 @@ import org.astravia.android.resources.memory_saved
 import org.astravia.android.resources.memory_scope_project
 import org.astravia.android.resources.memory_scope_user
 import org.astravia.android.resources.memory_title
+import org.astravia.android.resources.memory_select_project
+import org.astravia.android.resources.files_retry
 import org.astravia.android.resources.save
 import org.astravia.android.ui.design.MouliBadgeColors
 import org.astravia.android.ui.design.SettingsIconBadge
@@ -67,29 +74,30 @@ fun MemoryScreen(
     onBack: () -> Unit,
 ) {
     var cloudDraft by remember(cloudMemoryText) { mutableStateOf(cloudMemoryText) }
-    var desktopScope by remember { mutableStateOf("user") }
-    val defaultProjectCwd = remember(workState.projects) { workState.projects.firstOrNull { !it.isConversation }?.cwd }
-    var desktopDraft by remember { mutableStateOf("") }
-    var notice by remember { mutableStateOf<String?>(null) }
-    var noticeError by remember { mutableStateOf(false) }
+    val desktopId = workState.desktop?.desktopIdentityKey
+    val projects = workState.projects.filterNot { it.isConversation }
+    var projectMode by remember(desktopId) { mutableStateOf(false) }
+    var selectedCwd by remember(desktopId) { mutableStateOf<String?>(null) }
+    var menuOpen by remember(desktopId) { mutableStateOf(false) }
+    val project = projects.firstOrNull { it.cwd == selectedCwd }
+    val projectScope = projectMode && projects.isNotEmpty()
+    val cwd = if (projectScope) project?.cwd else null
+    val hasTarget = !projectScope || cwd != null
+    val memory = workState.memory.takeIf { hasTarget && workState.memoryCwd == cwd && !workState.loadingMemory }
+    val file = if (projectScope) memory?.project else memory?.user
+    var desktopDraft by remember(desktopId, projectScope, cwd, file) { mutableStateOf(file?.content.orEmpty()) }
+    var saving by remember(desktopId, projectScope, cwd) { mutableStateOf(false) }
+    // A late save reports back only to the editor that started it.
+    var notice by remember(desktopId, projectScope, cwd) { mutableStateOf<String?>(null) }
+    var noticeError by remember(desktopId, projectScope, cwd) { mutableStateOf(false) }
 
     val savedText = stringResource(Res.string.memory_saved)
     val failedText = stringResource(Res.string.memory_save_failed)
     val desktopSupported = workState.link.desktop?.memory == true
 
-    LaunchedEffect(workState.paired, workState.online, desktopSupported, defaultProjectCwd) {
-        if (workState.paired && workState.online && desktopSupported) {
-            onLoadDesktopMemory(defaultProjectCwd)
-        }
-    }
-
-    LaunchedEffect(workState.memory, desktopScope) {
-        desktopDraft =
-            if (desktopScope == "project") {
-                workState.memory?.project?.content.orEmpty()
-            } else {
-                workState.memory?.user?.content.orEmpty()
-            }
+    LaunchedEffect(desktopId, workState.paired, workState.online, desktopSupported, projectScope, cwd) {
+        notice = null
+        if (workState.paired && workState.online && desktopSupported && hasTarget) onLoadDesktopMemory(cwd)
     }
 
     Column(
@@ -188,34 +196,57 @@ fun MemoryScreen(
                     )
                 } else {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        if (defaultProjectCwd != null) {
+                        if (projects.isNotEmpty()) {
                             Picker(
                                 listOf(
-                                    Segment(stringResource(Res.string.memory_scope_user), desktopScope == "user", "memory.user") { desktopScope = "user" },
-                                    Segment(stringResource(Res.string.memory_scope_project), desktopScope == "project", "memory.project") { desktopScope = "project" },
+                                    Segment(stringResource(Res.string.memory_scope_user), !projectScope, "memory.user") { projectMode = false },
+                                    Segment(stringResource(Res.string.memory_scope_project), projectScope, "memory.project") { projectMode = true },
                                 ),
                             )
                         }
-                        OutlinedTextField(
-                            value = desktopDraft,
-                            onValueChange = { desktopDraft = it },
-                            minLines = 5,
-                            maxLines = 14,
-                            shape = RoundedCornerShape(16.dp),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        Button(
-                            onClick = {
-                                val cwd = if (desktopScope == "project") defaultProjectCwd else null
-                                onSaveDesktopMemory(desktopScope, desktopDraft, cwd) { ok ->
-                                    noticeError = !ok
-                                    notice = if (ok) savedText else failedText
+                        if (projectScope) {
+                            Box {
+                                TextButton(onClick = { menuOpen = true }, modifier = Modifier.testTag("memory.selectProject")) {
+                                    Text(project?.let { "${it.name} · ${it.cwd}" } ?: stringResource(Res.string.memory_select_project))
                                 }
-                            },
-                            shape = RoundedCornerShape(22.dp),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text(stringResource(Res.string.save))
+                                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                                    projects.forEach { item ->
+                                        DropdownMenuItem(
+                                            text = { Text("${item.name} · ${item.cwd}") },
+                                            onClick = { selectedCwd = item.cwd; menuOpen = false },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        when {
+                            !hasTarget -> Unit
+                            workState.loadingMemory -> CircularProgressIndicator()
+                            file == null -> TextButton(onClick = { onLoadDesktopMemory(cwd) }) { Text(stringResource(Res.string.files_retry)) }
+                            else -> {
+                                OutlinedTextField(
+                                    value = desktopDraft,
+                                    onValueChange = { desktopDraft = it },
+                                    enabled = !saving,
+                                    minLines = 5,
+                                    maxLines = 14,
+                                    shape = RoundedCornerShape(16.dp),
+                                    modifier = Modifier.fillMaxWidth().testTag("memory.editor"),
+                                )
+                                Button(
+                                    enabled = !saving,
+                                    onClick = {
+                                        saving = true
+                                        onSaveDesktopMemory(if (projectScope) "project" else "user", desktopDraft, cwd) { ok ->
+                                            saving = false
+                                            noticeError = !ok
+                                            notice = if (ok) savedText else failedText
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(22.dp),
+                                    modifier = Modifier.fillMaxWidth().testTag("memory.save"),
+                                ) { Text(stringResource(Res.string.save)) }
+                            }
                         }
                     }
                 }

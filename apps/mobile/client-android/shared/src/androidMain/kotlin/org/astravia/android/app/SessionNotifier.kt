@@ -13,15 +13,19 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.RemoteInput
 import androidx.core.content.ContextCompat
+import com.russhwolf.settings.Settings
 import java.time.LocalTime
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import org.jetbrains.compose.resources.getPluralString
-import org.jetbrains.compose.resources.getString
+import kotlinx.coroutines.runBlocking
 import org.astravia.android.core.nowEpochMs
+import org.astravia.android.domain.cloud.CloudChatStore
+import org.astravia.android.domain.remote.RemotePush
 import org.astravia.android.domain.remote.RemoteQuestionRequest
 import org.astravia.android.domain.remote.connection.PlatformRemoteLogger
 import org.astravia.android.domain.work.Delivery
@@ -31,6 +35,7 @@ import org.astravia.android.domain.work.QuickReply
 import org.astravia.android.domain.work.SessionAlert
 import org.astravia.android.domain.work.SessionAlerts
 import org.astravia.android.resources.Res
+import org.astravia.android.resources.desktop_plan_waiting
 import org.astravia.android.resources.notify_channel_link
 import org.astravia.android.resources.notify_channel_quiet
 import org.astravia.android.resources.notify_channel_sessions
@@ -43,8 +48,14 @@ import org.astravia.android.resources.notify_reply
 import org.astravia.android.resources.notify_reply_failed
 import org.astravia.android.resources.notify_reply_hint
 import org.astravia.android.resources.notify_summary
+import org.astravia.android.resources.push_approval
+import org.astravia.android.resources.push_completed
+import org.astravia.android.resources.push_failed_task
+import org.astravia.android.resources.push_waiting
 import org.astravia.android.resources.work_untitled
 import org.astravia.android.shared.R
+import org.jetbrains.compose.resources.getPluralString
+import org.jetbrains.compose.resources.getString
 
 /**
  * Tells the user about sessions while the app is out of sight: a session that starts
@@ -55,6 +66,10 @@ import org.astravia.android.shared.R
 object SessionNotifier {
     /** The intent extra naming the session a notification opens. */
     const val EXTRA_SESSION_ID = "org.astravia.android.extra.SESSION_ID"
+
+    private const val EXTRA_PUSH_ROUTE = "org.astravia.android.extra.PUSH_ROUTE"
+    private const val EXTRA_PUSH_KIND = "org.astravia.android.extra.PUSH_KIND"
+    private const val EXTRA_PUSH_SESSION = "org.astravia.android.extra.PUSH_SESSION"
 
     private const val CHANNEL_SESSIONS = "sessions"
     private const val CHANNEL_LINK = "link"
@@ -79,7 +94,7 @@ object SessionNotifier {
                 val delivery =
                     NotificationRules.delivery(alert, state.session(alert.sessionId)?.projectCwd, container.preferences.notifications.value, now.hour * 60 + now.minute)
                 if (delivery == Delivery.Skip) return@runCatching
-                val question = (alert as? SessionAlert.NeedsYou)?.let { state.transcript(it.sessionId).pendingQuestion }
+                val question = (alert as? SessionAlert.NeedsYou)?.takeUnless { it.planReview }?.let { state.transcript(it.sessionId).pendingQuestion }
                 post(context, alert, question, silent = delivery == Delivery.Silent)
             }.onFailure { error ->
                 PlatformRemoteLogger.warn("session notification announce failed", mapOf("error" to (error.message ?: error::class.simpleName)))
@@ -107,15 +122,73 @@ object SessionNotifier {
         }
     }
 
-    private suspend fun post(context: Context, alert: SessionAlert, question: RemoteQuestionRequest?, silent: Boolean = false) {
+    /** FCM invokes this on a worker. Finish the local notification before the service returns. */
+    fun receive(context: Context, data: Map<String, String>) {
+        val push = RemotePush.read(data) ?: return
+        if (!allowed(context) || Settings().getStringOrNull(CloudChatStore.KEY_PUSH_ROUTE) != push.route) return
+        runBlocking(Dispatchers.Main.immediate) {
+            val container = AndroidAppContainer.get(context)
+            if (container.visible.value || container.cloud.state.value.pushRoute != push.route) return@runBlocking
+            val state = container.mirror.state.value
+            if (!state.paired || (state.online && !push.matches(push.route, state.link.desktop?.pushRoute, state.link.desktop?.approvals == true))) return@runBlocking
+            val id = push.sessionId ?: push.route
+            val title = context.getString(context.applicationInfo.labelRes)
+            val alert = when (push.kind) {
+                "completed" -> SessionAlert.Finished(id, title)
+                "failed" -> SessionAlert.Failed(id, title)
+                else -> SessionAlert.NeedsYou(id, title)
+            }
+            val prefs = container.preferences.notifications.value
+            val project = state.session(id)?.projectCwd
+            if (push.sessionId != null && project == null && prefs.mutedProjects.isNotEmpty()) return@runBlocking
+            val now = LocalTime.now()
+            val delivery = NotificationRules.delivery(alert, project, prefs, now.hour * 60 + now.minute)
+            if (delivery != Delivery.Skip) post(context, alert, null, delivery == Delivery.Silent, push)
+        }
+    }
+
+    fun rotated(context: Context, token: String) {
+        if (Settings().getStringOrNull(CloudChatStore.KEY_PUSH_ROUTE) == null) return
+        runBlocking(Dispatchers.Main.immediate) {
+            val container = AndroidAppContainer.get(context)
+            container.scope.launch {
+                container.cloud.state.first { it.ready }
+                container.push.rotated(token)
+            }
+        }
+    }
+
+    fun takePush(intent: Intent): RemotePush? {
+        val route = intent.getStringExtra(EXTRA_PUSH_ROUTE) ?: return null
+        val kind = intent.getStringExtra(EXTRA_PUSH_KIND).orEmpty()
+        val session = intent.getStringExtra(EXTRA_PUSH_SESSION).orEmpty()
+        intent.removeExtra(EXTRA_PUSH_ROUTE)
+        intent.removeExtra(EXTRA_PUSH_KIND)
+        intent.removeExtra(EXTRA_PUSH_SESSION)
+        return RemotePush.read(mapOf("route" to route, "kind" to kind, "sessionId" to session))
+    }
+
+    private suspend fun post(
+        context: Context,
+        alert: SessionAlert,
+        question: RemoteQuestionRequest?,
+        silent: Boolean = false,
+        push: RemotePush? = null,
+    ) {
         if (!allowed(context)) return
         ensureChannels(context)
         val text =
             getString(
-                when (alert) {
-                    is SessionAlert.NeedsYou -> Res.string.notify_needs_you
-                    is SessionAlert.Finished -> Res.string.notify_finished
-                    is SessionAlert.Failed -> Res.string.notify_failed
+                when (push?.kind) {
+                    "approval" -> Res.string.push_approval
+                    "waiting" -> Res.string.push_waiting
+                    "failed" -> Res.string.push_failed_task
+                    "completed" -> Res.string.push_completed
+                    else -> when (alert) {
+                        is SessionAlert.NeedsYou -> if (alert.planReview) Res.string.desktop_plan_waiting else Res.string.notify_needs_you
+                        is SessionAlert.Finished -> Res.string.notify_finished
+                        is SessionAlert.Failed -> Res.string.notify_failed
+                    }
                 },
             )
         val prompt = question?.let(QuickReply::prompt)
@@ -129,7 +202,7 @@ object SessionNotifier {
                 .setAutoCancel(true)
                 .setCategory(if (alert is SessionAlert.NeedsYou) NotificationCompat.CATEGORY_REMINDER else NotificationCompat.CATEGORY_STATUS)
                 .setPriority(if (alert is SessionAlert.NeedsYou) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
-                .setContentIntent(openSession(context, alert.sessionId))
+                .setContentIntent(openSession(context, alert.sessionId, push))
         if (prompt != null) builder.setStyle(NotificationCompat.BigTextStyle().bigText(prompt))
         if (question != null && QuickReply.canReply(question)) {
             // Buttons for the options that fit, then a typed reply, answered without opening the app.
@@ -258,11 +331,17 @@ object SessionNotifier {
         Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
-    private fun openSession(context: Context, sessionId: String?): PendingIntent {
+    private fun openSession(context: Context, sessionId: String?, push: RemotePush? = null): PendingIntent {
         val intent =
             (context.packageManager.getLaunchIntentForPackage(context.packageName) ?: Intent())
                 .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                .apply { if (sessionId != null) putExtra(EXTRA_SESSION_ID, sessionId) }
+                .apply {
+                    if (push != null) {
+                        putExtra(EXTRA_PUSH_ROUTE, push.route)
+                        putExtra(EXTRA_PUSH_KIND, push.kind)
+                        putExtra(EXTRA_PUSH_SESSION, push.sessionId)
+                    } else if (sessionId != null) putExtra(EXTRA_SESSION_ID, sessionId)
+                }
         return PendingIntent.getActivity(
             context,
             sessionId?.hashCode() ?: 0,

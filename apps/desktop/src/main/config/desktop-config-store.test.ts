@@ -272,7 +272,18 @@ describe("remote device and pairing persistence", () => {
 			remoteControl: {
 				cloudEnabled: false,
 				devices: [
-					{ id: "legacy", name: "Phone", mobileSecretHash: "h", mobileIdentityKey: "key", createdAt: 1 },
+					{
+						id: "legacy",
+						name: "Phone",
+						fileWrite: "true",
+						fileManagement: "true",
+						projectManagement: "true",
+						approvals: "true",
+						push: { platform: "ios", language: "bad" },
+						mobileSecretHash: "h",
+						mobileIdentityKey: "key",
+						createdAt: 1,
+					},
 					{
 						id: "stable",
 						pairingId: "current-pairing",
@@ -280,6 +291,11 @@ describe("remote device and pairing persistence", () => {
 						name: "Custom",
 						renamed: true,
 						desktopControl: false,
+						fileWrite: true,
+						fileManagement: true,
+						projectManagement: true,
+						approvals: true,
+						push: { platform: "ios", language: "zh" },
 						mobileSecretHash: "h2",
 						mobileIdentityKey: "key2",
 						createdAt: 2,
@@ -294,12 +310,22 @@ describe("remote device and pairing persistence", () => {
 		});
 		const remote = (await store.readDesktopConfig()).remoteControl!;
 		expect(remote.devices[0]).toMatchObject({ id: "legacy", pairingId: "legacy", pairedAt: 1 });
+		expect(remote.devices[0]).not.toHaveProperty("fileWrite");
+		expect(remote.devices[0]).not.toHaveProperty("fileManagement");
+		expect(remote.devices[0]).not.toHaveProperty("projectManagement");
+		expect(remote.devices[0]).not.toHaveProperty("approvals");
+		expect(remote.devices[0]).not.toHaveProperty("push");
 		expect(remote.devices[1]).toMatchObject({
 			id: "stable",
 			pairingId: "current-pairing",
 			pairedAt: 9,
 			renamed: true,
 			desktopControl: false,
+			fileWrite: true,
+			fileManagement: true,
+			projectManagement: true,
+			approvals: true,
+			push: { platform: "ios", language: "zh" },
 			createdAt: 2,
 		});
 		expect(remote.pendingPairings).toEqual([{ pairingId: "pending", mobileSecretHash: "h3", expiresAt: 123 }]);

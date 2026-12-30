@@ -9,6 +9,8 @@ export type SessionSearchWorkerRequest =
 			request: DesktopSessionSearchRequest;
 			sources: SessionSearchSource[];
 			roots: RuntimeConversationSessionRoot[];
+			/** Main-process scope for paired devices, never supplied by renderer IPC. */
+			visiblePaths?: ReadonlySet<string>;
 	  }
 	| { type: "cancel"; requestId: string }
 	| { type: "invalidate" };

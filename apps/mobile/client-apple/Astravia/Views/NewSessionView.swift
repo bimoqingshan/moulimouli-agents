@@ -12,10 +12,13 @@ struct NewSessionView: View {
 	@State private var projectCwd: String?
 	/// Empty keeps the desktop's default model and thinking level.
 	@State private var modelChoice = ModelChoice()
+	@State private var agent: RemoteAgentProfileSummary?
+	@State private var pickingAgent = false
 	@State private var pickingModel = false
 	@State private var pickingProject = false
 	@State private var composer = ComposerController()
 	@State private var pageWidth: CGFloat = 0
+	@State private var showGoal = false
 	@State private var keyboardUp = false
 
 	init(projectCwd: String? = nil) {
@@ -53,6 +56,9 @@ struct NewSessionView: View {
 					.sharedBackgroundVisibility(.hidden)
 			}
 		}
+		.sheet(isPresented: $showGoal) {
+			GoalModeSheet(composer: composer, target: .newSession { send($0, asGoal: true) })
+		}
 		.onAppear {
 			guard let start = router.failedStart else {
 				modelChoice = model.lastModelChoice.available(in: model.newSessionModels)
@@ -60,12 +66,21 @@ struct NewSessionView: View {
 			}
 			router.failedStart = nil
 			composer.draft = start.draft
+			showGoal = start.asGoal && model.link.desktop?.goalMode == true
 			projectCwd = start.projectCwd
+			agent = start.agent
 			modelChoice = start.modelChoice
 		}
 		// A remembered model the desktop has since dropped falls back to its default.
 		.onChange(of: model.newSessionModels) { _, options in
 			modelChoice = modelChoice.available(in: options)
+		}
+		.onChange(of: model.desktop?.pairingId) { _, _ in
+			agent = nil
+			pickingAgent = false
+		}
+		.sheet(isPresented: $pickingAgent) {
+			SessionAgentPicker(current: agent?.id) { agent = $0 }
 		}
 		.task(id: model.online) {
 			guard model.online else { return }
@@ -81,10 +96,7 @@ struct NewSessionView: View {
 			if isRegular { Spacer(minLength: 28) }
 			VStack(alignment: isRegular ? .center : .leading, spacing: 0) {
 				if isRegular {
-					Image("AstraviaMark")
-						.resizable()
-						.scaledToFit()
-						.frame(width: 44, height: 44)
+					MouliMascotMark(size: 44)
 						.padding(.bottom, 20)
 						.accessibilityHidden(true)
 				} else if cards.isEmpty {
@@ -94,8 +106,20 @@ struct NewSessionView: View {
 						.padding(.bottom, 18)
 				}
 				greeting
-				locationMenu
-					.padding(.top, isRegular ? 14 : 18)
+				HStack(spacing: 8) {
+					locationMenu
+					if model.link.desktop?.sessionAgents == true || agent != nil {
+						Button { pickingAgent = true } label: {
+							MenuChip(symbol: "person.crop.circle", text: agent?.name ?? L10n.SessionAgent.select)
+						}
+						.buttonStyle(.glass)
+						.accessibilityLabel(L10n.SessionAgent.select)
+						.accessibilityValue(agent?.name ?? L10n.SessionAgent.plain)
+						.accessibilityIdentifier("newSession.agent")
+						.disabled(!model.online)
+					}
+				}
+				.padding(.top, isRegular ? 14 : 18)
 			}
 			.frame(maxWidth: .infinity, alignment: isRegular ? .center : .leading)
 			Spacer(minLength: 28)
@@ -128,8 +152,13 @@ struct NewSessionView: View {
 		.safeAreaInset(edge: .bottom, spacing: 0) {
 			Group {
 				if model.online {
-					ChatInputBar(composer: composer, placeholder: L10n.Chat.composerPlaceholder, skillScope: projectCwd) { sent in
-						send(sent)
+					VStack(alignment: .leading, spacing: 6) {
+						if model.link.desktop?.goalMode == true {
+							GoalModeButton(goal: nil) { showGoal = true }.padding(.horizontal, 14)
+						}
+						ChatInputBar(composer: composer, placeholder: L10n.Chat.composerPlaceholder, skillScope: projectCwd, referenceScope: projectCwd.map(ProjectReferenceScope.project)) { sent in
+							send(sent)
+						}
 					}
 				} else {
 					LinkPill()
@@ -203,7 +232,9 @@ struct NewSessionView: View {
 		.accessibilityIdentifier("newSession.location")
 		.sheet(isPresented: $pickingProject) {
 			ProjectSheet(selection: projectCwd.map(ProjectScope.project) ?? .conversations) { scope in
-				if case let .project(cwd) = scope { projectCwd = cwd } else { projectCwd = nil }
+				let next: String? = if case let .project(cwd) = scope { cwd } else { nil }
+				if next != projectCwd { composer.draft.clearReferences() }
+				projectCwd = next
 			}
 		}
 	}
@@ -215,19 +246,25 @@ struct NewSessionView: View {
 	}
 
 	/// Opens the chat at once; the desktop creates the session behind it.
-	private func send(_ sent: PromptDraft) {
-		let start = NewSessionStart(draft: sent, projectCwd: projectCwd, modelChoice: modelChoice)
+	@discardableResult
+	private func send(_ sent: PromptDraft, asGoal: Bool = false) -> Bool {
+		guard !asGoal || sent.canStartGoal else { return false }
+		let start = NewSessionStart(draft: sent, projectCwd: projectCwd, modelChoice: modelChoice, asGoal: asGoal, agent: agent)
 		var localId = ""
 		guard let id = model.startSession(
 			sent.promptText,
 			projectCwd: projectCwd,
+			agentProfileId: agent?.id,
 			modelKey: modelChoice.modelKey,
 			thinkingLevel: modelChoice.thinkingLevel,
 			attachments: sent.attachments,
+			references: sent.references,
+			asGoal: asGoal,
 			onFailure: { [router] in router.returnToNewSession(start, from: localId) }
-		) else { return }
+		) else { return false }
 		localId = id
 		router.show(id)
+		return true
 	}
 }
 
@@ -236,6 +273,89 @@ struct NewSessionStart {
 	var draft: PromptDraft
 	var projectCwd: String?
 	var modelChoice: ModelChoice
+	var asGoal = false
+	var agent: RemoteAgentProfileSummary?
+}
+
+struct SessionAgentPicker: View {
+	let current: String?
+	let choose: (RemoteAgentProfileSummary?) -> Void
+	@Environment(AppModel.self) private var model
+	@Environment(\.dismiss) private var dismiss
+	@State private var query = ""
+	@State private var agents: [RemoteAgentProfileSummary]?
+	@State private var loading = true
+	@State private var attempt = 0
+
+	var body: some View {
+		NavigationStack {
+			List {
+				Button {
+					choose(nil)
+					dismiss()
+				} label: {
+					HStack {
+						Text(L10n.SessionAgent.plain)
+						Spacer()
+						if current == nil { Image(systemName: "checkmark") }
+					}
+				}
+				.accessibilityIdentifier("sessionAgent.plain")
+				.accessibilityAddTraits(current == nil ? .isSelected : [])
+				if loading {
+					ProgressView()
+				} else if let agents {
+					let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+					let matches = agents.filter { profile in
+						term.isEmpty || profile.name.localizedCaseInsensitiveContains(term) ||
+							profile.description.localizedCaseInsensitiveContains(term) ||
+							profile.libraryHandle.map { "@\($0)".localizedCaseInsensitiveContains(term) } == true
+					}
+					if matches.isEmpty {
+						Text(agents.isEmpty ? L10n.SessionAgent.empty : L10n.SessionAgent.noMatch).foregroundStyle(Theme.dim)
+					}
+					ForEach(matches) { profile in
+						Button {
+							choose(profile)
+							dismiss()
+						} label: {
+							HStack {
+								VStack(alignment: .leading, spacing: 4) {
+									Text(verbatim: profile.name).foregroundStyle(.primary)
+									if let handle = profile.libraryHandle {
+										Text(verbatim: "@\(handle)").font(.caption).foregroundStyle(Theme.dim)
+									}
+									if !profile.description.isEmpty {
+										Text(verbatim: profile.description).font(.subheadline).foregroundStyle(.secondary).lineLimit(3)
+									}
+								}
+								Spacer()
+								if profile.id == current { Image(systemName: "checkmark") }
+							}
+						}
+						.accessibilityIdentifier("sessionAgent.\(profile.id)")
+						.accessibilityAddTraits(profile.id == current ? .isSelected : [])
+					}
+				} else {
+					Text(L10n.SessionAgent.failed).foregroundStyle(Theme.red)
+					Button(L10n.Common.retry) { attempt += 1 }
+				}
+			}
+			.navigationTitle(L10n.SessionAgent.select)
+			.navigationBarTitleDisplayMode(.inline)
+			.searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: L10n.SessionAgent.search)
+			.toolbar {
+				ToolbarItem(placement: .cancellationAction) {
+					Button(L10n.Common.cancel) { dismiss() }
+				}
+			}
+			.task(id: attempt) {
+				loading = true
+				agents = await model.sessionAgents()
+				loading = false
+			}
+		}
+	}
 }
 
 /// A picker's label on New Session: icon, current choice, chevron.

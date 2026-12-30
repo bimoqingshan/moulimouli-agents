@@ -63,6 +63,31 @@ class RemoteApiTest {
     }
 
     @Test
+    fun malformedQueueSnapshotsCannotClearPreviouslyAcceptedEntries() {
+        val reducer = TranscriptReducer { 0L }
+        val entry = """{"id":"q","behavior":"followUp","kind":"context_compaction","displayText":"Summarize"}"""
+        fun snapshot(items: String) = RemoteApi.readSessionState(
+            json("""{"status":"running","queue":{"paused":false,"entries":[$items]}}"""),
+        )
+        val state = reducer.reduce(TranscriptState.Empty, TranscriptAction.History(emptyList(), snapshot(entry)))
+        val queue = checkNotNull(state.sessionState.queue)
+        assertTrue(queue.entries.single().compaction)
+        assertNull(QueueAction.Guide.request(queue, "q"))
+        assertNull(QueueAction.Remove.request(queue, "unknown"))
+        assertNull(QueueAction.Resume.request(queue))
+        val longestId = "🚲".repeat(128)
+        val longest = checkNotNull(snapshot(entry.replace("q", longestId)).queue)
+        assertTrue(QueueAction.Remove.request(longest, longestId) != null)
+        assertNull(snapshot(entry.replace("q", longestId + "a")).queue)
+        val duplicate = snapshot("$entry,$entry")
+        assertNull(duplicate.queue)
+        assertNull(snapshot(entry.replace("followUp", "unexpected")).queue)
+        assertEquals(queue, reducer.reduce(state, TranscriptAction.State(duplicate)).sessionState.queue)
+        assertTrue(reducer.reduce(state, TranscriptAction.State(snapshot(""))).sessionState.queue?.entries?.isEmpty() == true)
+        assertNull(RemoteApi.readSessionSearch(json("""{"results":[],"hasMore":"false"}""")))
+    }
+
+    @Test
     fun readsMessageToolAndHistoryEvents() {
         assertEquals(RemoteMessageEvent.User("hi", 7), RemoteApi.readMessageEvent(json("""{"kind":"user","text":"hi"}""")) { 7 })
         assertEquals(RemoteMessageEvent.AssistantDelta("a"), RemoteApi.readMessageEvent(json("""{"kind":"assistant_delta","text":"a"}""")) { 0 })

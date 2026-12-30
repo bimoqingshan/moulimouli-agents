@@ -19,10 +19,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.PushPin
@@ -34,8 +37,13 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.DesktopWindows
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.EditNote
+import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.Checklist
 import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.FolderCopy
+import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.Layers
+import androidx.compose.material.icons.outlined.LibraryBooks
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.QrCodeScanner
@@ -45,6 +53,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -53,10 +62,12 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -67,12 +78,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.testTag
+import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 import org.astravia.android.domain.cloud.AppMode
 import org.astravia.android.domain.cloud.CloudConversationSummary
 import org.astravia.android.domain.cloud.CloudState
+import org.astravia.android.domain.remote.RemoteSessionStatus
 import org.astravia.android.domain.remote.RemoteSessionSummary
 import org.astravia.android.domain.work.MirrorState
+import org.astravia.android.ui.settings.ScheduleChatItem
 import org.astravia.android.resources.Res
 import org.astravia.android.resources.app_name
 import org.astravia.android.resources.cancel
@@ -91,6 +106,7 @@ import org.astravia.android.resources.cloud_drawer_connecting
 import org.astravia.android.resources.cloud_drawer_settings
 import org.astravia.android.resources.drawer_abilities
 import org.astravia.android.resources.drawer_announcements
+import org.astravia.android.resources.project_tools_title
 import org.astravia.android.resources.drawer_automations
 import org.astravia.android.resources.drawer_computer_workspace
 import org.astravia.android.resources.drawer_filter_all
@@ -101,10 +117,28 @@ import org.astravia.android.resources.drawer_main_chat
 import org.astravia.android.resources.drawer_memory
 import org.astravia.android.resources.drawer_more
 import org.astravia.android.resources.drawer_new_chat
+import org.astravia.android.resources.archived_action
+import org.astravia.android.resources.drawer_archived
+import org.astravia.android.resources.drawer_batch_tasks
+import org.astravia.android.resources.drawer_knowledge
 import org.astravia.android.resources.drawer_recent
 import org.astravia.android.resources.drawer_remote_desktop
+import org.astravia.android.resources.drawer_resources
 import org.astravia.android.resources.drawer_sign_in
+import org.astravia.android.resources.drawer_teams
+import org.astravia.android.resources.space_create
+import org.astravia.android.resources.space_delete
+import org.astravia.android.resources.space_delete_confirm
+import org.astravia.android.resources.space_main
+import org.astravia.android.resources.space_manage
+import org.astravia.android.resources.space_move_to
+import org.astravia.android.resources.space_name_label
+import org.astravia.android.resources.space_rename
 import org.astravia.android.resources.drawer_task_board
+import org.astravia.android.resources.approvals_title
+import org.astravia.android.resources.desktop_load_more_sessions
+import org.astravia.android.resources.desktop_plan_waiting
+import org.astravia.android.resources.files_loading
 import org.astravia.android.resources.save
 import org.astravia.android.resources.search_title
 import org.astravia.android.ui.components.AstraviaConfirmDialog
@@ -113,6 +147,7 @@ import org.astravia.android.ui.design.MouliMascotMark
 import org.astravia.android.ui.design.UserAvatarCircle
 import org.astravia.android.ui.design.withUniqueKeys
 import org.astravia.android.ui.theme.astraviaExtra
+import org.astravia.android.ui.home.WorktreeCaption
 import org.astravia.android.ui.work.workColors
 
 private enum class RecentFilter { All, Cloud, Computer }
@@ -166,17 +201,40 @@ fun CloudDrawerContent(
     },
     onOpenComputerWorkspace: () -> Unit = { onModeChange(AppMode.Computer) },
     onOpenDesktopSession: (String) -> Unit = {},
+    onScheduleDesktopSession: ((RemoteSessionSummary) -> Unit)? = null,
+    onLoadMoreSessions: () -> Unit = {},
+    onRefreshSessions: (suspend () -> Unit)? = null,
     onOpenAutomations: () -> Unit = {},
     onOpenAbilities: () -> Unit = {},
     onOpenMemory: () -> Unit = {},
+    onOpenResources: () -> Unit = {},
+    onOpenKnowledge: () -> Unit = {},
+    onOpenTeams: () -> Unit = {},
+    onOpenBatchTasks: () -> Unit = {},
+    onOpenProjects: () -> Unit = {},
+    onOpenArchived: () -> Unit = {},
+    onArchiveDesktopSession: (String) -> Unit = {},
+    onRenameDesktopSession: (String, String) -> Unit = { _, _ -> },
+    onPinDesktopSession: (String, Boolean) -> Unit = { _, _ -> },
+    onDeleteDesktopSession: (String) -> Unit = {},
+    onMoveDesktopSessionToSpace: (String, String?) -> Unit = { _, _ -> },
+    onCreateSpace: (String) -> Unit = {},
+    onRenameSpace: (String, String) -> Unit = { _, _ -> },
+    onDeleteSpace: (String) -> Unit = {},
     onOpenSearch: () -> Unit = {},
     onOpenBoard: () -> Unit = {},
+    onOpenApprovals: () -> Unit = {},
     onOpenRemote: (() -> Unit)? = null,
     onOpenAccountOrSignIn: () -> Unit = onOpenSettings,
     onOpenAnnouncements: () -> Unit = onOpenAccountOrSignIn,
 ) {
     var deleting by remember { mutableStateOf<CloudConversationSummary?>(null) }
     var renaming by remember { mutableStateOf<CloudConversationSummary?>(null) }
+    var renamingDesktop by remember { mutableStateOf<RemoteSessionSummary?>(null) }
+    var deletingDesktop by remember { mutableStateOf<RemoteSessionSummary?>(null) }
+    var creatingSpace by remember { mutableStateOf(false) }
+    var renamingSpace by remember { mutableStateOf<org.astravia.android.domain.remote.RemoteSpace?>(null) }
+    var deletingSpace by remember { mutableStateOf<org.astravia.android.domain.remote.RemoteSpace?>(null) }
     var moreExpanded by remember { mutableStateOf(false) }
     var filter by remember { mutableStateOf(RecentFilter.All) }
     var filterMenuOpen by remember { mutableStateOf(false) }
@@ -199,7 +257,9 @@ fun CloudDrawerContent(
                     workState?.sessions.orEmpty().map { UnifiedRecentItem.Desktop(it) }
                 }
             (cloudList + desktopList).sortedWith(
-                compareByDescending<UnifiedRecentItem> { it.pinned }
+                compareByDescending<UnifiedRecentItem> {
+                    it is UnifiedRecentItem.Desktop && it.session.status == RemoteSessionStatus.WaitingInput
+                }.thenByDescending { it.pinned }
                     .thenByDescending { it.updatedAt },
             )
         }
@@ -247,10 +307,9 @@ fun CloudDrawerContent(
         }
 
         // Scrollable nav + minimal recent history
-        LazyColumn(
-            Modifier.weight(1f).fillMaxWidth(),
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+        DrawerList(
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            onRefresh = if (desktopOnline && filter != RecentFilter.Cloud) onRefreshSessions else null,
         ) {
             item(key = "nav.main") {
                 DrawerNavRow(
@@ -318,6 +377,33 @@ fun CloudDrawerContent(
                     onClick = onOpenMemory,
                 )
             }
+            item(key = "nav.resources") {
+                DrawerNavRow(
+                    selected = false,
+                    selectedBg = selectedBg,
+                    leading = { Icon(Icons.Outlined.FolderCopy, contentDescription = null, modifier = Modifier.size(21.dp)) },
+                    label = stringResource(Res.string.drawer_resources),
+                    onClick = onOpenResources,
+                )
+            }
+            item(key = "nav.knowledge") {
+                DrawerNavRow(
+                    selected = false,
+                    selectedBg = selectedBg,
+                    leading = { Icon(Icons.Outlined.LibraryBooks, contentDescription = null, modifier = Modifier.size(21.dp)) },
+                    label = stringResource(Res.string.drawer_knowledge),
+                    onClick = onOpenKnowledge,
+                )
+            }
+            item(key = "nav.teams") {
+                DrawerNavRow(
+                    selected = false,
+                    selectedBg = selectedBg,
+                    leading = { Icon(Icons.Outlined.Groups, contentDescription = null, modifier = Modifier.size(21.dp)) },
+                    label = stringResource(Res.string.drawer_teams),
+                    onClick = onOpenTeams,
+                )
+            }
             item(key = "nav.more") {
                 DrawerNavRow(
                     selected = false,
@@ -341,9 +427,49 @@ fun CloudDrawerContent(
                     ) {
                         if (workState?.paired == true) {
                             DrawerSubRow(Icons.Outlined.Dashboard, stringResource(Res.string.drawer_task_board), onOpenBoard)
+                            if (workState.link.desktop?.approvals != null) {
+                                DrawerSubRow(Icons.Outlined.VerifiedUser, stringResource(Res.string.approvals_title), onOpenApprovals)
+                            }
                         }
                         if (onOpenRemote != null) {
                             DrawerSubRow(Icons.Outlined.DesktopWindows, stringResource(Res.string.drawer_remote_desktop), onOpenRemote)
+                        }
+                        if (workState?.paired == true) {
+                            if (workState.link.desktop?.projectManagement != null) {
+                                DrawerSubRow(Icons.Outlined.FolderCopy, stringResource(Res.string.project_tools_title), onOpenProjects)
+                            }
+                            DrawerSubRow(Icons.Outlined.Checklist, stringResource(Res.string.drawer_batch_tasks), onOpenBatchTasks)
+                            DrawerSubRow(Icons.Outlined.Archive, stringResource(Res.string.drawer_archived), onOpenArchived)
+                            if (workState.link.desktop?.workspaceAdmin == true) {
+                                Row(
+                                    Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        stringResource(Res.string.space_manage),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    TextButton(onClick = { creatingSpace = true }) {
+                                        Text(stringResource(Res.string.space_create), style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
+                                workState.spaces.forEach { space ->
+                                    Row(
+                                        Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(space.name, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        IconButton(onClick = { renamingSpace = space }, modifier = Modifier.size(30.dp)) {
+                                            Icon(Icons.Outlined.Edit, contentDescription = stringResource(Res.string.space_rename), modifier = Modifier.size(16.dp))
+                                        }
+                                        IconButton(onClick = { deletingSpace = space }, modifier = Modifier.size(30.dp)) {
+                                            Icon(Icons.Outlined.Delete, contentDescription = stringResource(Res.string.space_delete), tint = MaterialTheme.workColors.red, modifier = Modifier.size(16.dp))
+                                        }
+                                    }
+                                }
+                            }
                         }
                         if (state.onlineDesktops.isNotEmpty()) {
                             Text(
@@ -440,6 +566,11 @@ fun CloudDrawerContent(
             } else {
                 val keyedRecent = recentItems.withUniqueKeys { it.key }
                 items(keyedRecent, key = { it.first }) { (_, item) ->
+                    val canManageDesktop = workState?.link?.desktop?.workspaceAdmin == true
+                    val scheduleChat = onScheduleDesktopSession?.takeIf {
+                        item is UnifiedRecentItem.Desktop && workState?.canSchedule(item.session) == true
+                    }
+                    val hasDesktopMenu = item is UnifiedRecentItem.Desktop && (canManageDesktop || scheduleChat != null)
                     val isSelected =
                         when (item) {
                             is UnifiedRecentItem.Cloud -> currentMode == AppMode.Cloud && item.conv.id == state.activeConversationId
@@ -464,6 +595,8 @@ fun CloudDrawerContent(
                                     onLongClick = {
                                         if (item is UnifiedRecentItem.Cloud) {
                                             menuForId = item.conv.id
+                                        } else if (hasDesktopMenu) {
+                                            menuForId = "d:${item.session.id}"
                                         }
                                     },
                                 )
@@ -486,15 +619,26 @@ fun CloudDrawerContent(
                                     modifier = Modifier.size(14.dp),
                                 )
                             }
-                            Text(
-                                text = item.title.ifBlank { stringResource(Res.string.cloud_chat_untitled) },
-                                fontSize = 15.5.sp,
-                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                                color = MaterialTheme.colorScheme.onBackground,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
+                            if (item is UnifiedRecentItem.Desktop && item.session.pendingPlanReview) {
+                                Text(
+                                    stringResource(Res.string.desktop_plan_waiting),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    text = item.title.ifBlank { stringResource(Res.string.cloud_chat_untitled) },
+                                    fontSize = 15.5.sp,
+                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = MaterialTheme.colorScheme.onBackground,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (item is UnifiedRecentItem.Desktop) {
+                                    WorktreeCaption(item.session.id, item.session.worktree, extra.secondaryText)
+                                }
+                            }
                         }
                         if (item is UnifiedRecentItem.Cloud && menuForId == item.conv.id) {
                             DropdownMenu(
@@ -527,6 +671,84 @@ fun CloudDrawerContent(
                                 )
                             }
                         }
+                        if (hasDesktopMenu && menuForId == "d:${item.session.id}") {
+                            DropdownMenu(
+                                expanded = true,
+                                onDismissRequest = { menuForId = null },
+                            ) {
+                                if (canManageDesktop) {
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(Res.string.cloud_chat_rename)) },
+                                        leadingIcon = { Icon(Icons.Outlined.Edit, contentDescription = null) },
+                                        onClick = {
+                                            menuForId = null
+                                            renamingDesktop = item.session
+                                        },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(if (item.session.pinned) Res.string.cloud_chat_unpin else Res.string.cloud_chat_pin)) },
+                                        leadingIcon = { Icon(Icons.Filled.PushPin, contentDescription = null) },
+                                        onClick = {
+                                            menuForId = null
+                                            onPinDesktopSession(item.session.id, !item.session.pinned)
+                                        },
+                                    )
+                                }
+                                if (scheduleChat != null) {
+                                    ScheduleChatItem(item.session.id) {
+                                        menuForId = null
+                                        scheduleChat(item.session)
+                                    }
+                                }
+                                if (canManageDesktop) {
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(Res.string.archived_action)) },
+                                        leadingIcon = { Icon(Icons.Outlined.Archive, contentDescription = null) },
+                                        onClick = {
+                                            menuForId = null
+                                            onArchiveDesktopSession(item.session.id)
+                                        },
+                                    )
+                                    if (workState.spaces.isNotEmpty()) {
+                                        DropdownMenuItem(
+                                            text = { Text("${stringResource(Res.string.space_move_to)}: ${stringResource(Res.string.space_main)}") },
+                                            onClick = {
+                                                menuForId = null
+                                                onMoveDesktopSessionToSpace(item.session.id, null)
+                                            },
+                                        )
+                                        workState.spaces.forEach { space ->
+                                            DropdownMenuItem(
+                                                text = { Text("${stringResource(Res.string.space_move_to)}: ${space.name}") },
+                                                onClick = {
+                                                    menuForId = null
+                                                    onMoveDesktopSessionToSpace(item.session.id, space.id)
+                                                },
+                                            )
+                                        }
+                                    }
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(Res.string.cloud_chat_delete), color = MaterialTheme.workColors.red) },
+                                        leadingIcon = { Icon(Icons.Outlined.Delete, contentDescription = null, tint = MaterialTheme.workColors.red) },
+                                        onClick = {
+                                            menuForId = null
+                                            deletingDesktop = item.session
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if (filter != RecentFilter.Cloud && workState?.online == true && workState.nextSessionsBefore != null) {
+                item(key = "recent.loadOlder") {
+                    TextButton(
+                        onClick = onLoadMoreSessions,
+                        enabled = !workState.loadingMoreSessions,
+                        modifier = Modifier.fillMaxWidth().testTag("drawer.loadMoreSessions"),
+                    ) {
+                        Text(stringResource(if (workState.loadingMoreSessions) Res.string.files_loading else Res.string.desktop_load_more_sessions))
                     }
                 }
             }
@@ -639,6 +861,108 @@ fun CloudDrawerContent(
             },
             onDismiss = { deleting = null },
         )
+    }
+
+    renamingDesktop?.let { target ->
+        var draftTitle by remember(target.id) { mutableStateOf(target.title) }
+        AlertDialog(
+            onDismissRequest = { renamingDesktop = null },
+            title = { Text(stringResource(Res.string.cloud_chat_rename_title)) },
+            text = { OutlinedTextField(value = draftTitle, onValueChange = { draftTitle = it }, label = { Text(stringResource(Res.string.cloud_chat_title_label)) }, singleLine = true, modifier = Modifier.fillMaxWidth()) },
+            confirmButton = {
+                TextButton(enabled = draftTitle.isNotBlank(), onClick = { onRenameDesktopSession(target.id, draftTitle.trim()); renamingDesktop = null }) {
+                    Text(stringResource(Res.string.save))
+                }
+            },
+            dismissButton = { TextButton(onClick = { renamingDesktop = null }) { Text(stringResource(Res.string.cancel)) } },
+        )
+    }
+
+    deletingDesktop?.let { target ->
+        AstraviaConfirmDialog(
+            title = stringResource(Res.string.cloud_chat_delete),
+            message = stringResource(Res.string.cloud_chat_delete_confirm),
+            confirmLabel = stringResource(Res.string.cloud_chat_delete),
+            onConfirm = { onDeleteDesktopSession(target.id); deletingDesktop = null },
+            onDismiss = { deletingDesktop = null },
+        )
+    }
+
+    if (creatingSpace) {
+        var spaceName by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { creatingSpace = false },
+            title = { Text(stringResource(Res.string.space_create)) },
+            text = { OutlinedTextField(value = spaceName, onValueChange = { spaceName = it }, label = { Text(stringResource(Res.string.space_name_label)) }, singleLine = true) },
+            confirmButton = {
+                TextButton(enabled = spaceName.isNotBlank(), onClick = { onCreateSpace(spaceName.trim()); creatingSpace = false }) {
+                    Text(stringResource(Res.string.save))
+                }
+            },
+            dismissButton = { TextButton(onClick = { creatingSpace = false }) { Text(stringResource(Res.string.cancel)) } },
+        )
+    }
+
+    renamingSpace?.let { target ->
+        var spaceName by remember(target.id) { mutableStateOf(target.name) }
+        AlertDialog(
+            onDismissRequest = { renamingSpace = null },
+            title = { Text(stringResource(Res.string.space_rename)) },
+            text = { OutlinedTextField(value = spaceName, onValueChange = { spaceName = it }, label = { Text(stringResource(Res.string.space_name_label)) }, singleLine = true) },
+            confirmButton = {
+                TextButton(enabled = spaceName.isNotBlank(), onClick = { onRenameSpace(target.id, spaceName.trim()); renamingSpace = null }) {
+                    Text(stringResource(Res.string.save))
+                }
+            },
+            dismissButton = { TextButton(onClick = { renamingSpace = null }) { Text(stringResource(Res.string.cancel)) } },
+        )
+    }
+
+    deletingSpace?.let { target ->
+        AstraviaConfirmDialog(
+            title = target.name,
+            message = stringResource(Res.string.space_delete_confirm),
+            confirmLabel = stringResource(Res.string.space_delete),
+            onConfirm = { onDeleteSpace(target.id); deletingSpace = null },
+            onDismiss = { deletingSpace = null },
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DrawerList(modifier: Modifier, onRefresh: (suspend () -> Unit)?, content: LazyListScope.() -> Unit) {
+    val state = rememberLazyListState()
+    var refreshing by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val list: @Composable () -> Unit = {
+        LazyColumn(
+            Modifier.fillMaxSize().testTag("drawer.list"),
+            state = state,
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+            content = content,
+        )
+    }
+    if (onRefresh == null) {
+        Box(modifier) { list() }
+    } else {
+        PullToRefreshBox(
+            isRefreshing = refreshing,
+            onRefresh = {
+                if (!refreshing) {
+                    refreshing = true
+                    scope.launch {
+                        try {
+                            onRefresh()
+                        } finally {
+                            refreshing = false
+                        }
+                    }
+                }
+            },
+            modifier = modifier,
+        ) { list() }
     }
 }
 

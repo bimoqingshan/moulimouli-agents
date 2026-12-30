@@ -31,9 +31,13 @@ import androidx.compose.ui.unit.dp
 import org.jetbrains.compose.resources.stringResource
 import org.astravia.android.domain.work.MirrorState
 import org.astravia.android.resources.Res
+import org.astravia.android.resources.project_tools_title
 import org.astravia.android.resources.session_delete
+import org.astravia.android.resources.session_delete_message
+import org.astravia.android.resources.session_delete_title
 import org.astravia.android.resources.session_worktree_removed
 import org.astravia.android.resources.session_worktree_removed_message
+import org.astravia.android.ui.components.AstraviaConfirmDialog
 import org.astravia.android.ui.home.WorktreeIcon
 import org.astravia.android.ui.shell.DrawerButton
 import org.astravia.android.ui.theme.astraviaExtra
@@ -44,9 +48,16 @@ import org.astravia.android.ui.theme.astraviaExtra
  * the slot moves on as it does for any session that goes away.
  */
 @Composable
-fun RemovedWorktreeScreen(sessionId: String, state: MirrorState, actions: WorkActions, onOpenHome: () -> Unit) {
+fun RemovedWorktreeScreen(
+    sessionId: String,
+    state: MirrorState,
+    actions: WorkActions,
+    onOpenHome: () -> Unit,
+    onOpenProjects: (() -> Unit)? = null,
+) {
     val colors = MaterialTheme.workColors
     val id = state.resolve(sessionId)
+    var confirmDelete by remember(id, state.online) { mutableStateOf(false) }
     var deleting by remember(id) { mutableStateOf(false) }
     // A failed delete reports an error; the button comes back for another try.
     LaunchedEffect(state.lastError) { if (state.lastError != null) deleting = false }
@@ -75,11 +86,13 @@ fun RemovedWorktreeScreen(sessionId: String, state: MirrorState, actions: WorkAc
                 textAlign = TextAlign.Center,
                 modifier = Modifier.padding(top = 8.dp),
             )
+            if (onOpenProjects != null && state.link.desktop?.projectManagement != null) {
+                TextButton(onClick = onOpenProjects, modifier = Modifier.testTag("removedWorktree.projects")) {
+                    Text(stringResource(Res.string.project_tools_title))
+                }
+            }
             TextButton(
-                onClick = {
-                    deleting = true
-                    actions.delete(id)
-                },
+                onClick = { confirmDelete = true },
                 enabled = state.online && !deleting,
                 colors = ButtonDefaults.textButtonColors(contentColor = colors.red),
                 modifier = Modifier.padding(top = 20.dp).testTag("removedWorktree.delete"),
@@ -90,5 +103,18 @@ fun RemovedWorktreeScreen(sessionId: String, state: MirrorState, actions: WorkAc
         }
     }
 
+    if (confirmDelete) {
+        AstraviaConfirmDialog(
+            title = stringResource(Res.string.session_delete_title),
+            message = stringResource(Res.string.session_delete_message),
+            confirmLabel = stringResource(Res.string.session_delete),
+            onConfirm = {
+                confirmDelete = false
+                deleting = true
+                actions.delete(id)
+            },
+            onDismiss = { confirmDelete = false },
+        )
+    }
     MirrorErrorDialog(state.lastError, actions::clearError)
 }

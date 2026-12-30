@@ -178,6 +178,8 @@ export interface RuntimeSessionQueueEntryView {
 	readonly behavior: "steer" | "followUp";
 	readonly kind?: "message" | "context_compaction";
 	readonly displayText: string;
+	/** Explicitly true only when displayText can restore the complete user input. */
+	readonly canRecallAsText?: boolean;
 }
 
 export interface RuntimeSessionQueueStateView {
@@ -191,6 +193,7 @@ export interface RuntimeRecalledQueuedMessage {
 	readonly text: string;
 	readonly messageId?: PromptRequest["messageId"];
 	readonly promptRef?: PromptRequest["promptRef"];
+	readonly promptRefs?: PromptRequest["promptRefs"];
 	readonly attachments?: PromptRequest["attachments"];
 	readonly images?: PromptRequest["images"];
 	readonly context?: PromptRequest["context"];
@@ -208,6 +211,8 @@ export interface RuntimeSessionQueueController extends RuntimeSessionQueueView {
 	readQueueSnapshot(): unknown;
 	restoreQueue(snapshot: unknown): void;
 	removeQueued(id: string): boolean;
+	/** Read-only preview of a user draft. Hidden inputs and operations cannot be previewed. */
+	peekQueued?(id: string): RuntimeRecalledQueuedMessage | null;
 	/** 原子撤回一条排队消息并返回其可还原内容；已被消费或不可编辑（如压缩屏障）时返回 null。 */
 	recallQueued?(id: string): RuntimeRecalledQueuedMessage | null;
 

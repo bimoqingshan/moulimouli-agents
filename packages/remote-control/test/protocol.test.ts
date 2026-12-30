@@ -39,6 +39,19 @@ describe("remote protocol v2", () => {
 	it("accepts the upload, model and session management requests", () => {
 		for (const method of [
 			"session.upload",
+			"session.search",
+			"session.queue",
+			"session.versions",
+			"session.versions.change",
+			"session.queue.draft",
+			"team.members.update",
+			"batch.create",
+			"automation.update",
+			"automation.history",
+			"automation.project.history",
+			"approval.list",
+			"push.configure",
+			"approval.respond",
 			"model.list",
 			"skill.list",
 			"session.configure",
@@ -48,6 +61,31 @@ describe("remote protocol v2", () => {
 			"file.list",
 			"file.stat",
 			"file.read",
+			"file.references",
+			"session.goal",
+			"knowledge.batch",
+			"session.prompt.recalled",
+			"automation.bind",
+			"automation.abort",
+			"knowledge.records",
+			"session.timeline",
+			"session.export",
+			"session.agents",
+			"session.agent.create",
+			"automation.models",
+			"automation.preview",
+			"automation.dedicate",
+			"automation.latest",
+			"automation.retarget",
+			"session.task.output",
+			"file.manage",
+			"file.edit",
+			"file.save",
+			"project.git.diff",
+			"project.catalog",
+			"project.manage",
+			"project.git.branches",
+			"project.git.change",
 			"screen.subscribe",
 			"tool.result",
 			"action.run",
@@ -107,6 +145,12 @@ describe("remote protocol v2", () => {
 		expect(decodeRemoteFrame({ type: "event", eventId: "e3", sequence: 3, name: "plugin.views" })).toMatchObject({
 			name: "plugin.views",
 		});
+		expect(decodeSessionFrame({ type: "event", eventId: "e4", sequence: 4, name: "automation.changed" })).toEqual({
+			type: "event",
+			eventId: "e4",
+			sequence: 4,
+			name: "automation.changed",
+		});
 		expect(
 			decodeRemoteFrame({
 				...hello,
@@ -116,6 +160,88 @@ describe("remote protocol v2", () => {
 		expect(() => decodeRemoteFrame({ type: "event", eventId: "e1", sequence: 1, name: "screen.frame" })).toThrow(
 			RemoteProtocolError,
 		);
+	});
+
+	it("requires explicit boolean capabilities for optional remote requests", () => {
+		const capabilities = {
+			...hello.capabilities,
+			sessionSearch: true,
+			sessionQueue: true,
+			projectManagement: true,
+			fileReferences: true,
+			goalMode: true,
+			knowledgeBatch: true,
+			queueAttachments: true,
+			automationAbort: true,
+			knowledgeRecords: true,
+			messageDeletion: true,
+			sessionTimeline: true,
+			sessionExport: true,
+			automationBinding: true,
+			sessionAgents: true,
+			automationModels: true,
+			automationCalendar: true,
+			automationAgents: true,
+			automationDedicated: true,
+			automationLatest: true,
+			automationRetarget: true,
+			automationEvents: true,
+			automationProjectHistory: true,
+			automationCron: true,
+			taskOutput: true,
+			fileManagement: true,
+			messageVersions: true,
+			queueEditing: true,
+			fileWrite: true,
+			gitDiff: true,
+		};
+		expect(parseRemoteFrame(encodeRemoteFrame({ ...hello, capabilities }))).toMatchObject({ capabilities });
+		for (const invalid of [
+			{ sessionSearch: "yes" },
+			{ sessionQueue: 1 },
+			{ projectManagement: 1 },
+			{ fileReferences: 1 },
+			{ goalMode: 1 },
+			{ knowledgeBatch: 1 },
+			{ queueAttachments: 1 },
+			{ automationAbort: 1 },
+			{ knowledgeRecords: 1 },
+			{ messageDeletion: 1 },
+			{ sessionTimeline: 1 },
+			{ sessionExport: 1 },
+			{ automationBinding: 1 },
+			{ sessionAgents: 1 },
+			{ automationModels: 1 },
+			{ automationCalendar: 1 },
+			{ automationAgents: 1 },
+			{ automationDedicated: 1 },
+			{ automationLatest: 1 },
+			{ automationRetarget: 1 },
+			{ automationEvents: 1 },
+			{ automationProjectHistory: 1 },
+			{ automationCron: 1 },
+			{ taskOutput: 1 },
+			{ fileManagement: 1 },
+			{ messageVersions: 1 },
+			{ queueEditing: 1 },
+			{ sessionQueue: null },
+			{ fileWrite: 1 },
+			{ gitDiff: "true" },
+		]) {
+			expect(() => decodeRemoteFrame({ ...hello, capabilities: { ...capabilities, ...invalid } })).toThrow(
+				RemoteProtocolError,
+			);
+		}
+	});
+
+	it("negotiates chunked uploads only with a boolean capability", () => {
+		const capabilities = { ...hello.capabilities, chunkedUploads: true };
+		expect(decodeRemoteFrame({ ...hello, capabilities })).toMatchObject({ capabilities });
+		for (const chunkedUploads of [1, "true", null]) {
+			expect(() => decodeRemoteFrame({ ...hello, capabilities: { ...capabilities, chunkedUploads } })).toThrow(
+				RemoteProtocolError,
+			);
+		}
 	});
 
 	it("requires positive event sequences", () => {

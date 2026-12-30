@@ -9,59 +9,35 @@ import { isMcpElicitationCreateParams } from "@astravia/runtime-mcp/protocol";
 import type {
 	DesktopMcpElicitationField,
 	DesktopMcpElicitationRequest,
-	DesktopMcpElicitationResolvedEvent,
 	DesktopMcpElicitationResponse,
 	DesktopMcpElicitationValue,
 } from "../../shared/mcp-interaction.js";
 
-export type DesktopMcpElicitationHandler = (
-	request: DesktopMcpElicitationRequest,
-	signal?: AbortSignal,
-) => Promise<DesktopMcpElicitationResponse>;
+import { DesktopInteractionBroker } from "./desktop-interaction-broker.js";
 
-type ResolvedListener = (event: DesktopMcpElicitationResolvedEvent) => void;
-
-const CANCELLED: McpElicitationResult = { action: "cancel" };
+const CANCELLED: DesktopMcpElicitationResponse = { action: "cancel" };
 const MAX_FIELDS = 32;
 
-/** Owns pending MCP elicitation lifecycle while Renderer remains a replaceable interaction adapter. */
-export class DesktopMcpElicitationBroker {
-	private interactiveHandler: DesktopMcpElicitationHandler | undefined;
-	private readonly pending = new Map<string, DesktopMcpElicitationRequest>();
-	private readonly resolvedListeners = new Set<ResolvedListener>();
+export class DesktopMcpElicitationBroker extends DesktopInteractionBroker<
+	DesktopMcpElicitationRequest,
+	DesktopMcpElicitationResponse
+> {
+	constructor() {
+		super(CANCELLED);
+	}
 
 	async handle(params: McpElicitationCreateParams, context: McpInteractionContext): Promise<McpElicitationResult> {
-		if (context.signal?.aborted || !context.sessionId || !this.interactiveHandler) return CANCELLED;
+		if (context.signal?.aborted || !context.sessionId || !this.isAvailable()) return { action: "cancel" };
 		const request = createDesktopRequest(params, context);
-		if (!request) return CANCELLED;
-		this.pending.set(request.requestId, request);
-		try {
-			const response = await this.interactiveHandler(request, context.signal);
-			if (!validateResponse(params, response)) return CANCELLED;
-			return response.action === "accept"
-				? { action: "accept", ...(response.content ? { content: { ...response.content } } : {}) }
-				: { action: response.action };
-		} finally {
-			this.pending.delete(request.requestId);
-			const event = { requestId: request.requestId, sessionId: request.sessionId };
-			for (const listener of this.resolvedListeners) listener(event);
-		}
+		if (!request) return { action: "cancel" };
+		const response = await this.waitFor(request, context.signal, (answer) => validateResponse(params, answer));
+		return response.action === "accept"
+			? { action: "accept", ...(response.content ? { content: { ...response.content } } : {}) }
+			: { action: response.action };
 	}
 
-	listPending(): DesktopMcpElicitationRequest[] {
-		return [...this.pending.values()];
-	}
-
-	setInteractiveHandler(handler: DesktopMcpElicitationHandler): () => void {
-		this.interactiveHandler = handler;
-		return () => {
-			if (this.interactiveHandler === handler) this.interactiveHandler = undefined;
-		};
-	}
-
-	onResolved(listener: ResolvedListener): () => void {
-		this.resolvedListeners.add(listener);
-		return () => this.resolvedListeners.delete(listener);
+	respondFromWindow(requestId: string, response: DesktopMcpElicitationResponse): void {
+		if (this.respond(requestId, response) === "invalid") this.respond(requestId, CANCELLED);
 	}
 }
 
@@ -162,8 +138,9 @@ function validateResponse(params: McpElicitationCreateParams, response: DesktopM
 	if (params.mode === "url") return response.content === undefined;
 	if (!response.content || typeof response.content !== "object") return false;
 	const required = new Set(params.requestedSchema.required ?? []);
-	for (const key of required) if (!(key in response.content)) return false;
+	for (const key of required) if (!Object.hasOwn(response.content, key)) return false;
 	for (const [key, value] of Object.entries(response.content)) {
+		if (!Object.hasOwn(params.requestedSchema.properties, key)) return false;
 		const schema = params.requestedSchema.properties[key];
 		if (!schema || !validateFieldValue(schema, value)) return false;
 	}

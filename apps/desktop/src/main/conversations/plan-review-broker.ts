@@ -20,16 +20,26 @@ interface PendingReview {
 }
 
 /** 拥有「计划等待审批」的生命周期：挂起、应答、中断与窗口失效都在这里收口。 */
+export interface DesktopPlanReviewResolvedEvent {
+	readonly requestId: string;
+	readonly sessionId: string;
+}
+
+type PlanReviewAskedListener = (request: CodingAgentPlanReviewRequest) => void;
+type PlanReviewResolvedListener = (event: DesktopPlanReviewResolvedEvent) => void;
+
 export class DesktopPlanReviewBroker {
 	private presenter: DesktopPlanReviewPresenter | undefined;
 	private readonly pending = new Map<string, PendingReview>();
+	private readonly askedListeners = new Set<PlanReviewAskedListener>();
+	private readonly resolvedListeners = new Set<PlanReviewResolvedListener>();
 
 	readonly handle = (
 		request: CodingAgentPlanReviewRequest,
 		signal?: AbortSignal,
 	): Promise<CodingAgentPlanReviewResult> => {
 		const presenter = this.presenter;
-		if (signal?.aborted || !presenter) return Promise.resolve(CANCELLED);
+		if (signal?.aborted || (!presenter && this.askedListeners.size === 0)) return Promise.resolve(CANCELLED);
 		return new Promise<CodingAgentPlanReviewResult>((resolve) => {
 			const onAbort = (): void => finish(CANCELLED);
 			const finish = (result: CodingAgentPlanReviewResult): void => {
@@ -37,16 +47,29 @@ export class DesktopPlanReviewBroker {
 				this.pending.delete(request.requestId);
 				signal?.removeEventListener("abort", onAbort);
 				resolve(result);
-				this.presenter?.resolved({ requestId: request.requestId, sessionId: request.sessionId });
+				const resolvedEvent = { requestId: request.requestId, sessionId: request.sessionId };
+				this.presenter?.resolved(resolvedEvent);
+				for (const listener of this.resolvedListeners) listener(resolvedEvent);
 			};
 			this.pending.set(request.requestId, { request, finish });
 			signal?.addEventListener("abort", onAbort, { once: true });
-			presenter.present(request);
+			presenter?.present(request);
+			for (const listener of this.askedListeners) listener(request);
 		});
 	};
 
+	onReviewAsked(listener: PlanReviewAskedListener): () => void {
+		this.askedListeners.add(listener);
+		return () => this.askedListeners.delete(listener);
+	}
+
+	onReviewResolved(listener: PlanReviewResolvedListener): () => void {
+		this.resolvedListeners.add(listener);
+		return () => this.resolvedListeners.delete(listener);
+	}
+
 	isAvailable(): boolean {
-		return this.presenter !== undefined;
+		return this.presenter !== undefined || this.askedListeners.size > 0;
 	}
 
 	listPending(): CodingAgentPlanReviewRequest[] {

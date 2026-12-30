@@ -134,6 +134,12 @@ function assertCreateInput(value: unknown): asserts value is AutomationTaskInput
 	}
 }
 
+function assertTaskRevision(task: ScheduledTask, expectedUpdatedAt?: number): void {
+	if (expectedUpdatedAt !== undefined && task.updatedAt !== expectedUpdatedAt) {
+		throw new SchedulerServiceError("SCHEDULER_TASK_CHANGED", "The scheduled task has changed.", { taskId: task.id });
+	}
+}
+
 function assertPatchInput(value: unknown): asserts value is AutomationTaskPatch {
 	if (value == null || typeof value !== "object" || Array.isArray(value) || Object.keys(value).length === 0) {
 		throw invalid("Scheduled task update must be a non-empty object.");
@@ -197,6 +203,26 @@ export class SchedulerService {
 		return await loadRecords(taskId);
 	}
 
+	async getProjectHistory(projectCwd: string, limit: number) {
+		const recent: { taskId: string; taskName: string; record: TaskExecutionRecord }[] = [];
+		// Match the activity panel's current task membership, even after a task changes projects.
+		for (const task of await loadTasks()) {
+			if (task.runTarget.projectCwd !== projectCwd) continue;
+			const records = await loadRecords(task.id);
+			for (const record of records.slice(0, limit)) {
+				recent.push({ taskId: task.id, taskName: task.name, record });
+			}
+			recent.sort(
+				(a, b) =>
+					b.record.startedAt - a.record.startedAt ||
+					a.taskId.localeCompare(b.taskId) ||
+					a.record.id.localeCompare(b.record.id),
+			);
+			if (recent.length > limit) recent.length = limit;
+		}
+		return recent;
+	}
+
 	async listSessionLinks(): Promise<AutomationSessionLink[]> {
 		return await loadAutomationSessionLinks(await loadTasks());
 	}
@@ -227,7 +253,11 @@ export class SchedulerService {
 		return task;
 	}
 
-	async updateTask(taskId: string, request: AutomationTaskUpdateRequest): Promise<ScheduledTask> {
+	async updateTask(
+		taskId: string,
+		request: AutomationTaskUpdateRequest,
+		expectedUpdatedAt?: number,
+	): Promise<ScheduledTask> {
 		const patch = withDefaultProject(request, this.dependencies.conversationCwd) as unknown;
 		assertPatchInput(patch);
 		const current = await this.requireTask(taskId);
@@ -239,7 +269,9 @@ export class SchedulerService {
 			if (index < 0) {
 				throw new SchedulerServiceError("SCHEDULER_TASK_NOT_FOUND", "定时任务不存在。", { taskId });
 			}
-			tasks[index] = applyPatch(tasks[index], patch, now);
+			const latest = tasks[index];
+			assertTaskRevision(latest, expectedUpdatedAt);
+			tasks[index] = applyPatch(latest, patch, Math.max(now, latest.updatedAt + 1));
 			return tasks[index];
 		});
 		this.dependencies.syncTask(task);
@@ -276,8 +308,9 @@ export class SchedulerService {
 	}
 
 	/** 「立即运行」：遵守同一时刻只跑一次，也会按配置发通知。 */
-	async runNow(taskId: string): Promise<SchedulerCommandResult> {
+	async runNow(taskId: string, expectedUpdatedAt?: number): Promise<SchedulerCommandResult> {
 		const task = await this.requireTask(taskId);
+		assertTaskRevision(task, expectedUpdatedAt);
 		if (isTaskRunning(taskId)) {
 			throw new SchedulerServiceError("SCHEDULER_TASK_RUNNING", "定时任务已在运行。", { taskId });
 		}
@@ -290,9 +323,9 @@ export class SchedulerService {
 		return { status: "accepted", taskId };
 	}
 
-	async abort(taskId: string): Promise<SchedulerCommandResult> {
+	async abort(taskId: string, recordId?: string): Promise<SchedulerCommandResult> {
 		await this.requireTask(taskId);
-		const aborted = await abortTask(taskId);
+		const aborted = await abortTask(taskId, recordId);
 		return { status: aborted ? "accepted" : "noop", taskId };
 	}
 

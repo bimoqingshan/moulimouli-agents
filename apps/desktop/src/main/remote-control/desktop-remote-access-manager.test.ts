@@ -1,4 +1,5 @@
 import type {
+	RemoteCapabilities,
 	RemoteDevicePaired,
 	RemoteInviteEnvelope,
 	RemoteSealed,
@@ -23,10 +24,10 @@ import type { DesktopConfig } from "../config/desktop-config-store.js";
 import type { CredentialRef } from "../credentials/credential-vault.js";
 import { DesktopRemoteAccessManager, type RemoteAccessState } from "./desktop-remote-access-manager.js";
 import type { DesktopRemoteLanServerOptions } from "./desktop-remote-lan-server.js";
-import type { DesktopRemoteMirror } from "./desktop-remote-mirror.js";
 import type { DesktopRemoteRelayLinkOptions } from "./desktop-remote-relay-link.js";
 import { RemoteDeviceStore } from "./remote-device-store.js";
 import { RemoteInviteMailboxError } from "./remote-invite-mailbox.js";
+import { pushRoute, type RemoteAlert, type RemotePush } from "./remote-push.js";
 import type { RemoteRelayProbeResult } from "./remote-relay-probe.js";
 
 function key(ref: CredentialRef): string {
@@ -36,6 +37,8 @@ function key(ref: CredentialRef): string {
 function harness(
 	initial?: DesktopConfig["remoteControl"],
 	options: {
+		approvalInbox?: { onChanged(listener: (opened: boolean) => void): () => void };
+		push?: RemotePush;
 		hubGraceMs?: number;
 		probeRelay?: (url: string) => Promise<RemoteRelayProbeResult>;
 		legacyRelayBaseUrls?: readonly string[];
@@ -79,6 +82,7 @@ function harness(
 		reconnects: number;
 	}> = [];
 	const notifications: string[] = [];
+	const cancelledProjectJobs: string[] = [];
 	const mirrors: Array<{ started: boolean; stopped: boolean }> = [];
 	const desktopHosts: Array<{
 		options: { relayBaseUrl: string; pairingId: string; desktopSecret: string; screenOnDemand: boolean };
@@ -97,6 +101,8 @@ function harness(
 		hold: undefined as Promise<void> | undefined,
 	};
 	const manager = new DesktopRemoteAccessManager({
+		approvalInbox: options.approvalInbox,
+		push: options.push,
 		store,
 		deviceId: "desktop-1",
 		deviceName: "MacBook",
@@ -120,8 +126,12 @@ function harness(
 				stop: () => {
 					entry.stopped = true;
 				},
+				forgetDevice: () => {},
+				cancelProjectJob: (deviceId) => {
+					if (deviceId) cancelledProjectJobs.push(deviceId);
+				},
 				handleRequest: async () => ({}),
-			} as unknown as DesktopRemoteMirror;
+			};
 		},
 		remoteDesktop: {
 			start: async (options) => {
@@ -217,6 +227,7 @@ function harness(
 		relayLinks,
 		notifications,
 		mirrors,
+		cancelledProjectJobs,
 		desktopHosts,
 		permissions,
 		mailbox,
@@ -1024,12 +1035,15 @@ describe("DesktopRemoteAccessManager", () => {
 		relayLinks[0]?.options.onConnection(connection);
 		await vi.waitFor(() => expect(desktopHosts).toHaveLength(1));
 		// The phone learns here, not from the handshake, that it may ask for files.
-		expect(statuses[0]).toMatchObject({ desktopControl: true, fileRead: true });
+		expect(statuses[0]).toMatchObject({ desktopControl: true, fileRead: true, fileWrite: false, gitDiff: true });
 		expect(manager.getState().devices[0]?.desktopControl).toBe(true);
+		await manager.setFileWrite(pairingId, true);
+		expect(statuses.at(-1)).toMatchObject({ desktopControl: true, fileWrite: true });
+		expect(readConfig().remoteControl?.devices[0]?.fileWrite).toBe(true);
 
 		await manager.setDesktopControl(pairingId, false);
 		expect(desktopHosts[0]?.stopped).toBe(true);
-		expect(statuses.at(-1)).toMatchObject({ desktopControl: false });
+		expect(statuses.at(-1)).toMatchObject({ desktopControl: false, fileWrite: true, gitDiff: true });
 		expect(readConfig().remoteControl?.devices[0]?.desktopControl).toBe(false);
 		await new Promise((resolve) => setTimeout(resolve, 0));
 		expect(desktopHosts).toHaveLength(1);
@@ -1160,7 +1174,7 @@ describe("DesktopRemoteAccessManager", () => {
 
 		/** A phone link that can send requests and records what the desktop sends back. */
 		/** `capabilities` undefined: the desktop's end of a relay link, which never sees the phone's hello. */
-		function phoneLink(capabilities: { chat: boolean; sessionRead: boolean; screen?: boolean } | undefined) {
+		function phoneLink(capabilities: RemoteCapabilities | undefined) {
 			let listener: ((event: unknown) => void) | undefined;
 			const responses: Array<{
 				requestId: string;
@@ -1182,16 +1196,16 @@ describe("DesktopRemoteAccessManager", () => {
 				close: async () => undefined,
 			} as unknown as RemoteConnection;
 			let requests = 0;
-			const subscribe = async (active: unknown) => {
+			const send = async (method: string, payload: unknown) => {
 				const requestId = `r${++requests}`;
 				listener?.({
 					type: "remote-request",
-					request: { type: "request", requestId, method: "screen.subscribe", payload: { active } },
+					request: { type: "request", requestId, method, payload },
 				});
 				await vi.waitFor(() => expect(responses.some((entry) => entry.requestId === requestId)).toBe(true));
 				return responses.find((entry) => entry.requestId === requestId)?.response;
 			};
-			return { connection, events, subscribe };
+			return { connection, events, send, subscribe: (active: unknown) => send("screen.subscribe", { active }) };
 		}
 
 		it("captures for a phone that declared screen only while it subscribes, and says it can", async () => {
@@ -1274,6 +1288,170 @@ describe("DesktopRemoteAccessManager", () => {
 			await manager.shutdown();
 		});
 
+		it("pairs, checks the account before opting in and stops alert delivery on opt-out", async () => {
+			let emit: ((alert: RemoteAlert) => void) | undefined;
+			let changed: ((opened: boolean) => void) | undefined;
+			const ready = vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true);
+			const send = vi.fn().mockResolvedValue(true);
+			const { manager, relayLinks, store } = harness(structuredClone(paired), {
+				approvalInbox: {
+					onChanged: (listener) => {
+						changed = listener;
+						return () => {
+							changed = undefined;
+						};
+					},
+				},
+				push: {
+					ready,
+					send,
+					watch: (listener) => {
+						emit = listener;
+						return () => {
+							emit = undefined;
+						};
+					},
+				},
+			});
+			store.putRelaySecret(pairingId, "relay-secret");
+			await manager.restore();
+			const phone = phoneLink(undefined);
+			relayLinks[0]?.options.onConnection(phone.connection);
+			const route = pushRoute(pairingId);
+			const latest = () => phone.events.filter((event) => event.name === "device.status").at(-1)?.payload;
+			await vi.waitFor(() => expect(latest()).toMatchObject({ pushRoute: route, pushEnabled: false }));
+			expect(emit).toBeUndefined();
+			const subscription = { enabled: true, platform: "ios", language: "zh" };
+			await expect(phone.send("push.configure", { ...subscription, platform: "fake" })).resolves.toMatchObject({
+				success: false,
+				error: { code: "invalid_frame" },
+			});
+			await expect(phone.send("push.configure", subscription)).resolves.toMatchObject({
+				success: false,
+				error: { code: "forbidden" },
+			});
+			expect(emit).toBeUndefined();
+			await expect(phone.send("push.configure", subscription)).resolves.toMatchObject({
+				success: true,
+				payload: { enabled: true },
+			});
+			expect(ready).toHaveBeenCalledWith(route, "ios");
+			expect(latest()).toMatchObject({ pushEnabled: true });
+			changed?.(true);
+			expect(send).not.toHaveBeenCalled();
+			await manager.setApprovals(pairingId, true);
+			changed?.(true);
+			changed?.(false);
+			expect(send).toHaveBeenCalledTimes(1);
+			const settings = { platform: "ios", language: "zh" };
+			expect(send).toHaveBeenCalledWith(route, settings, { kind: "approval" });
+			const outcome = { kind: "failed", sessionId: "b".repeat(24) } as const;
+			emit?.(outcome);
+			expect(send).toHaveBeenCalledWith(route, settings, outcome);
+			await expect(phone.send("push.configure", { enabled: false })).resolves.toMatchObject({
+				success: true,
+				payload: { enabled: false },
+			});
+			expect(emit).toBeUndefined();
+			changed?.(true);
+			expect(send).toHaveBeenCalledTimes(2);
+			await manager.shutdown();
+			expect(changed).toBeUndefined();
+		});
+
+		it("gates reading and answering pending operations independently, including after revocation", async () => {
+			const listeners = new Set<(opened: boolean) => void>();
+			const { manager, relayLinks, store } = harness(structuredClone(paired), {
+				approvalInbox: {
+					onChanged: (listener) => {
+						listeners.add(listener);
+						return () => listeners.delete(listener);
+					},
+				},
+			});
+			store.putRelaySecret(pairingId, "relay-secret");
+			await manager.restore();
+			const phone = phoneLink({ chat: true, sessionRead: true, approvals: true });
+			relayLinks[0]?.options.onConnection(phone.connection);
+			const lastStatus = () => phone.events.filter((event) => event.name === "device.status").at(-1)?.payload;
+			await vi.waitFor(() => expect(lastStatus()).toMatchObject({ approvals: false }));
+			await expect(phone.send("approval.list", {})).resolves.toMatchObject({
+				success: false,
+				error: { code: "forbidden" },
+			});
+			await manager.setApprovals(pairingId, true);
+			expect(lastStatus()).toMatchObject({ approvals: true, approvalRevision: 0, fileWrite: false });
+			for (const listener of listeners) listener(true);
+			await vi.waitFor(() => expect(lastStatus()).toMatchObject({ approvalRevision: 1 }));
+			await expect(phone.send("approval.list", {})).resolves.toMatchObject({ success: true });
+			await manager.setApprovals(pairingId, false);
+			expect(lastStatus()).not.toHaveProperty("approvalRevision");
+			await expect(phone.send("approval.respond", {})).resolves.toMatchObject({
+				success: false,
+				error: { code: "forbidden" },
+			});
+			await manager.shutdown();
+			expect(listeners.size).toBe(0);
+		});
+
+		it("keeps file management off through text and project grants and revokes it independently", async () => {
+			const { manager, relayLinks, store, readConfig } = harness(structuredClone(paired));
+			store.putRelaySecret(pairingId, "relay-secret");
+			await manager.restore();
+			const phone = phoneLink({ chat: true, sessionRead: true, fileManagement: true });
+			relayLinks[0]?.options.onConnection(phone.connection);
+			const status = () => phone.events.filter((event) => event.name === "device.status").at(-1)?.payload;
+			await vi.waitFor(() => expect(status()).toMatchObject({ fileManagement: false }));
+			await manager.setFileWrite(pairingId, true);
+			await manager.setProjectManagement(pairingId, true);
+			await expect(phone.send("file.manage", {})).resolves.toMatchObject({
+				success: false,
+				error: { code: "forbidden" },
+			});
+			await manager.setFileManagement(pairingId, true);
+			expect(status()).toMatchObject({ fileManagement: true, fileWrite: true, projectManagement: true });
+			expect(readConfig().remoteControl?.devices[0]?.fileManagement).toBe(true);
+			await expect(phone.send("file.manage", {})).resolves.toMatchObject({ success: true });
+			await manager.setFileManagement(pairingId, false);
+			expect(status()).toMatchObject({ fileManagement: false, fileWrite: true, projectManagement: true });
+			await expect(phone.send("file.manage", {})).resolves.toMatchObject({
+				success: false,
+				error: { code: "forbidden" },
+			});
+			await manager.shutdown();
+		});
+
+		it("authorizes project and Git management per pairing and revokes it without changing other permissions", async () => {
+			const { manager, relayLinks, store, readConfig, cancelledProjectJobs } = harness(structuredClone(paired));
+			store.putRelaySecret(pairingId, "relay-secret");
+			await manager.restore();
+			const phone = phoneLink({ chat: true, sessionRead: true, projectManagement: true });
+			relayLinks[0]?.options.onConnection(phone.connection);
+			const last = () => phone.events.filter((event) => event.name === "device.status").at(-1)?.payload;
+			await vi.waitFor(() => expect(last()).toMatchObject({ projectManagement: false }));
+			const methods = ["project.catalog", "project.manage", "project.git.branches", "project.git.change"];
+			await manager.setFileWrite(pairingId, true);
+			for (const method of methods) {
+				await expect(phone.send(method, {})).resolves.toMatchObject({
+					success: false,
+					error: { code: "forbidden" },
+				});
+			}
+			await manager.setProjectManagement(pairingId, true);
+			expect(last()).toMatchObject({ projectManagement: true, fileWrite: true, approvals: false });
+			expect(readConfig().remoteControl?.devices[0]?.projectManagement).toBe(true);
+			await expect(phone.send("project.catalog", {})).resolves.toMatchObject({ success: true });
+			expect(cancelledProjectJobs).toEqual([]);
+			await manager.setProjectManagement(pairingId, false);
+			expect(cancelledProjectJobs).toEqual([pairingId]);
+			expect(last()).toMatchObject({ projectManagement: false, fileWrite: true });
+			await expect(phone.send("project.git.change", {})).resolves.toMatchObject({
+				success: false,
+				error: { code: "forbidden" },
+			});
+			await manager.shutdown();
+		});
+
 		it("refuses the screen to a phone it was turned off for, and stops capturing when it is", async () => {
 			const { manager, relayLinks, store, desktopHosts } = harness(structuredClone(paired));
 			store.putRelaySecret(pairingId, "relay-secret");
@@ -1289,6 +1467,18 @@ describe("DesktopRemoteAccessManager", () => {
 				success: false,
 				error: { code: "forbidden" },
 			});
+			await manager.setFileWrite(pairingId, true);
+			await expect(phone.send("file.edit", { path: "a.md" })).resolves.toMatchObject({ success: true });
+			await manager.setFileWrite(pairingId, false);
+			expect(phone.events.filter((event) => event.name === "device.status").at(-1)?.payload).toMatchObject({
+				fileWrite: false,
+			});
+			for (const method of ["file.edit", "file.save"]) {
+				await expect(phone.send(method, { path: "notes.md" })).resolves.toMatchObject({
+					success: false,
+					error: { code: "forbidden" },
+				});
+			}
 			await expect(phone.subscribe("yes")).resolves.toMatchObject({
 				success: false,
 				error: { code: "invalid_frame" },
@@ -1323,6 +1513,9 @@ describe("device identity survives pairing replacement", () => {
 	it("re-pairing the same identity keeps the device and permissions across restart", async () => {
 		const { h, identity } = pairedPhone();
 		await h.manager.restore();
+		await h.manager.setFileWrite("stable-phone", true);
+		await h.manager.setProjectManagement("stable-phone", true);
+		await h.manager.setFileManagement("stable-phone", true);
 		const old = await connectPhone(h, "old-pairing", identity);
 		const revoked: string[] = [];
 		old.phone.onEvent((event) => {
@@ -1334,7 +1527,14 @@ describe("device identity survives pairing replacement", () => {
 		const fresh = await connectPhone(h, state.invite!.pairingId, freshIdentity);
 		await vi.waitFor(() => expect(h.readConfig().remoteControl?.devices[0]?.pairingId).toBe(state.invite!.pairingId));
 		expect(h.manager.getState().devices).toEqual([
-			expect.objectContaining({ id: "stable-phone", name: "My phone", desktopControl: false, createdAt: 1 }),
+			expect.objectContaining({
+				id: "stable-phone",
+				name: "My phone",
+				desktopControl: false,
+				fileManagement: true,
+				fileWrite: true,
+				createdAt: 1,
+			}),
 		]);
 		await vi.waitFor(() => expect(old.connection.getSnapshot().state).toBe("closed"));
 		expect(revoked).not.toContain("device.revoked");
@@ -1348,7 +1548,12 @@ describe("device identity survives pairing replacement", () => {
 		const restarted = harness(h.readConfig().remoteControl);
 		for (const [key, value] of h.vault) restarted.vault.set(key, value);
 		await restarted.manager.restore();
-		expect(restarted.manager.getState().devices[0]?.id).toBe("stable-phone");
+		expect(restarted.manager.getState().devices[0]).toMatchObject({
+			id: "stable-phone",
+			fileWrite: true,
+			fileManagement: true,
+			projectManagement: true,
+		});
 		expect(restarted.lanServers[0]!.options.lookupDevice("old-pairing")).toBeUndefined();
 		expect(restarted.lanServers[0]!.options.lookupDevice(state.invite!.pairingId)?.mobileIdentityKey).toBe(
 			toBase64Url(freshIdentity.publicKey),
@@ -1429,6 +1634,8 @@ describe("device identity survives pairing replacement", () => {
 				},
 				{
 					id: "newest",
+					fileWrite: true,
+					projectManagement: true,
 					name: "Same name",
 					mobileSecretHash: "new",
 					mobileIdentityKey: identityKey,
@@ -1451,7 +1658,14 @@ describe("device identity survives pairing replacement", () => {
 			h.store.putRelaySecret(id, "relay");
 		await h.manager.restore();
 		expect(h.manager.getState().devices).toEqual([
-			expect.objectContaining({ id: "oldest", name: "Custom name", desktopControl: false, createdAt: 1 }),
+			expect.objectContaining({
+				id: "oldest",
+				name: "Custom name",
+				desktopControl: false,
+				fileWrite: false,
+				projectManagement: false,
+				createdAt: 1,
+			}),
 			expect.objectContaining({ id: "other" }),
 		]);
 		expect(h.readConfig().remoteControl?.devices[0]?.pairingId).toBe("newest");

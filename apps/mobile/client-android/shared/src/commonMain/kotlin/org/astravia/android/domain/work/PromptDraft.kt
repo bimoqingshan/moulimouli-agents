@@ -1,12 +1,15 @@
 package org.astravia.android.domain.work
 
-import kotlin.io.encoding.Base64
 import kotlin.random.Random
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.astravia.android.domain.remote.AttachmentKind
-import org.astravia.android.domain.remote.RemoteApi
+import org.astravia.android.domain.remote.GoalAction
 import org.astravia.android.domain.remote.RemoteSkillOption
 import org.astravia.android.domain.remote.TranscriptAttachment
 
@@ -18,13 +21,12 @@ class PromptAttachment(
     val data: ByteArray,
     val id: String = newAttachmentId(),
 ) {
-    /** The `session.upload` payload. */
-    fun toJson(): JsonObject =
+    /** Metadata repeated on every upload frame. */
+    fun uploadFields(): JsonObject =
         buildJsonObject {
             put("kind", kind.wire)
             put("name", name)
             put("mimeType", mimeType)
-            put("data", Base64.encode(data))
         }
 
     fun toTranscript(): TranscriptAttachment = TranscriptAttachment(kind, name)
@@ -52,6 +54,42 @@ sealed class PromptAttachmentError : Exception() {
     data object TooMany : PromptAttachmentError()
 }
 
+/** Only the desktop retains the original paths, inline images and context. */
+data class RecalledMaterials internal constructor(
+    internal val id: String,
+    val files: List<TranscriptAttachment>,
+    val imageCount: Int,
+    val contextCount: Int,
+    val resourceCount: Int,
+) {
+    companion object {
+        internal fun read(value: JsonElement): RecalledMaterials? {
+            val obj = value as? JsonObject ?: return null
+            fun count(key: String): Int? = (obj[key] as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull?.takeIf { it in 0..100 }
+            fun JsonObject.text(key: String): String? = (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
+            val id = obj.text("id")?.takeIf { it.length in 1..256 } ?: return null
+            val images = count("imageCount") ?: return null
+            val context = count("contextCount") ?: return null
+            val resources = count("resourceCount") ?: return null
+            val items = obj["files"] as? JsonArray ?: return null
+            if (items.size + images + context + resources !in 1..100) return null
+            val files = items.map { raw ->
+                val item = raw as? JsonObject ?: return null
+                val name = item.text("name")?.takeIf { it.length in 1..256 && '/' !in it && '\\' !in it } ?: return null
+                when (item.text("kind")) {
+                    "file" -> TranscriptAttachment(AttachmentKind.File, name)
+                    "image" -> TranscriptAttachment(AttachmentKind.Image, name)
+                    "directory" -> TranscriptAttachment(AttachmentKind.File, "$name/")
+                    else -> return null
+                }
+            }
+            return RecalledMaterials(id, files, images, context, resources)
+        }
+    }
+}
+
+internal class RecalledDraftUnavailable : Exception()
+
 /**
  * What the composer holds before sending: text, attachments and referenced skills,
  * within the limits the link can carry in one encrypted frame.
@@ -61,6 +99,8 @@ data class PromptDraft(
     val attachments: List<PromptAttachment> = emptyList(),
     /** In the order they were picked; at most one scene, as on the desktop. */
     val skills: List<SkillReference> = emptyList(),
+    val references: List<ProjectReference> = emptyList(),
+    val materials: RecalledMaterials? = null,
 ) {
     val trimmedText: String
         get() = text.trim()
@@ -76,8 +116,21 @@ data class PromptDraft(
     val canSend: Boolean
         get() = trimmedText.isNotEmpty() || skills.isNotEmpty()
 
+    val isPlainText: Boolean
+        get() = materials == null && attachments.isEmpty() && skills.isEmpty() && references.isEmpty()
+
+    val canStartGoal: Boolean
+        get() = isPlainText && trimmedText.isNotEmpty() && trimmedText.length <= GoalAction.MAX_LENGTH
+
     val isEmpty: Boolean
-        get() = trimmedText.isEmpty() && attachments.isEmpty() && skills.isEmpty()
+        get() = trimmedText.isEmpty() && isPlainText
+
+    fun toggleReference(entry: ProjectReference): PromptDraft = when {
+        references.any { it.id == entry.id } -> copy(references = references.filterNot { it.id == entry.id })
+        references.any { it.path == entry.path } -> copy(references = references.map { if (it.path == entry.path) entry else it })
+        references.size < MAX_ATTACHMENTS -> copy(references = references + entry)
+        else -> this
+    }
 
     /** Adds a skill once. A prompt may name one scene, so a new scene replaces the old one. */
     fun addingSkill(skill: SkillReference): PromptDraft {
@@ -115,10 +168,9 @@ data class PromptDraft(
 
     companion object {
         /**
-         * Per attachment, before base64: what one `session.upload` frame carries.
-         * Pictures are downscaled to fit; other files are refused.
+         * Per attachment, before base64. New desktops can accept multiple frames.
          */
-        const val MAX_ATTACHMENT_BYTES = RemoteApi.MAX_UPLOAD_BYTES
+        const val MAX_ATTACHMENT_BYTES = RemoteFileReader.MAX_FILE_BYTES
         const val MAX_ATTACHMENTS = 6
     }
 }

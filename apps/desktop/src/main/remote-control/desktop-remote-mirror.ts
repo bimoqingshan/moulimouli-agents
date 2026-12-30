@@ -1,36 +1,70 @@
 import { randomUUID } from "node:crypto";
-import { type Api, getModelReasoningPreset, type Message, type Model } from "@astravia/ai";
-import type { CodingAgentQuestionFunctionRequest } from "@astravia/coding-agent/function-extensions";
+import { isAbsolute } from "node:path";
+import type { Api, Message, Model } from "@astravia/ai";
 import type {
-	RemoteAutomationCreateRequest,
-	RemoteAutomationTask,
+	CodingAgentPlanReviewRequest,
+	CodingAgentQuestionFunctionRequest,
+} from "@astravia/coding-agent/function-extensions";
+import {
+	CODING_AGENT_BACKGROUND_TASK_KILL,
+	CODING_AGENT_BACKGROUND_TASK_OUTPUT_READ,
+	CODING_AGENT_BACKGROUND_TASKS_CLEAR_FINISHED,
+	CODING_AGENT_BACKGROUND_TASKS_READ,
+	CODING_AGENT_PERMISSION_MODE_SET,
+	CODING_AGENT_PLAN_MODE_STATE_READ,
+	CODING_AGENT_SUBAGENT_INTERRUPT,
+	CODING_AGENT_SUBAGENTS_CLEAR_FINISHED,
+	CODING_AGENT_SUBAGENTS_READ,
+	CODING_AGENT_TODO_CLEAR,
+	CODING_AGENT_TODO_READ,
+	readCodingAgentGoalObservation,
+} from "@astravia/coding-agent/session-extensions";
+import type {
+	RemoteActivityAction,
+	RemoteAgentProfileSummary,
+	RemoteArchivedSession,
+	RemoteBatchAction,
+	RemoteBatchCreateRequest,
+	RemoteBatchProjectSummary,
 	RemoteDeviceStatus,
 	RemoteDiagnosticsSnapshot,
 	RemoteEventName,
+	RemoteGitDiffResponse,
+	RemoteGitStatusResponse,
+	RemoteKnowledgeDirResponse,
+	RemoteKnowledgeListResponse,
 	RemoteMemorySnapshot,
 	RemoteMessageEvent,
 	RemoteModelOption,
+	RemotePlanReviewDecision,
 	RemoteProjectSummary,
 	RemoteRequest,
+	RemoteResponsePayloads,
+	RemoteSessionActivitySnapshot,
 	RemoteSessionState,
 	RemoteSessionSummary,
 	RemoteSessionWorktree,
 	RemoteSkillOption,
 	RemoteSpace,
+	RemoteTeamCatalogResponse,
+	RemoteTeamSessionSnapshot,
 	RemoteToolEvent,
 	RemoteTranscriptEntry,
 	RemoteUploadKind,
+	RemoteUploadProgress,
 } from "@astravia/remote-control";
-import { REMOTE_MAX_UPLOAD_BYTES } from "@astravia/remote-control";
 import type {
 	HistoryEntry,
 	PromptAttachmentRef,
 	PromptRequest,
+	RuntimeSessionAccess,
 	SessionEvent,
 	SessionStateSnapshot,
 	SettingsPatch,
 } from "@astravia/runtime-core";
+import type { SessionExtensionEndpointToken } from "@astravia/runtime-core/session-extensions";
 import { prepareInputPrompt } from "../../renderer/shared/lib/input-tokens/prepare.js";
+import type { AutomationRunTarget } from "../../shared/automation.js";
 import type { DesktopSessionHistoryInfo } from "../../shared/session-access.js";
 import type { SharedSpaceData } from "../../shared/spaces-ipc.js";
 import type {
@@ -41,9 +75,58 @@ import type { DesktopSessionCommands } from "../conversations/desktop-session-co
 import type { DesktopUserQuestionBroker } from "../conversations/user-question-broker.js";
 import { getAppLogger } from "../logger.js";
 import { type RemoteActionHost, runRemoteAction } from "./remote-actions.js";
+import type { RemoteApprovalInbox } from "./remote-approvals.js";
+import type { AutomationBinding, RemoteMirrorAutomations } from "./remote-automations.js";
+import {
+	automationId,
+	automationRevision,
+	parseAutomationUpdate,
+	parseRemoteAutomation,
+	previewAutomation,
+} from "./remote-automations.js";
+import { conversationExport, conversationTimeline } from "./remote-conversation-text.js";
 import { RemoteOperationError } from "./remote-error-mapping.js";
+import type { RemoteFileEditor } from "./remote-file-editor.js";
+import type { RemoteFileManagement } from "./remote-file-management.js";
+import type { remoteFileReferences } from "./remote-file-references.js";
 import type { RemoteFiles } from "./remote-files.js";
+import { type KnowledgeRange, knowledgeRange } from "./remote-knowledge-read.js";
+import { remoteModelOptions } from "./remote-models.js";
 import type { RemotePluginViewsHost } from "./remote-plugin-views.js";
+import type { ProjectAccess, RemoteProjectManagement } from "./remote-project-management.js";
+import { applyGoal, goalAction, presentGoal, type RemoteGoals } from "./remote-session-goal.js";
+
+export type { RemoteMirrorAutomations } from "./remote-automations.js";
+
+import { emitConversationListChanged } from "../conversations/conversation-list-events.js";
+import {
+	editAsBranch,
+	messageVersions,
+	type RemoteHistoryRuntime,
+	versionChange,
+	versionPage,
+} from "./remote-message-versions.js";
+import { isRemoteProjectPath } from "./remote-project-paths.js";
+import type { RemoteQueueDrafts } from "./remote-queue-drafts.js";
+import { collectRemoteResources, readResourceListRequest } from "./remote-resources.js";
+import { RemoteSearchRequests } from "./remote-search-requests.js";
+import {
+	mapBackgroundTasks,
+	mapSubagents,
+	mapTodoItems,
+	mergeLiveActivitySnapshot,
+	SessionActivityTracker,
+} from "./remote-session-activity.js";
+import {
+	applyQueueAction,
+	presentRemoteQueue,
+	queueAction,
+	queueDraft,
+	type RemoteQueueRuntime,
+} from "./remote-session-queue.js";
+import type { RemoteSessionSearch } from "./remote-session-search.js";
+import { RemoteTaskOutputs, taskOutputId } from "./remote-task-output.js";
+import { RemoteTextSnapshots } from "./remote-text-snapshots.js";
 import {
 	describe,
 	extractToolMedia,
@@ -61,19 +144,39 @@ import {
 	toRemoteQuestion,
 	toTranscript,
 } from "./remote-transcript.js";
+import { RemoteUploadChunks } from "./remote-upload-chunks.js";
 
-export interface RemoteMirrorRuntime {
+export interface RemoteMirrorRuntime extends RemoteQueueRuntime, RemoteHistoryRuntime {
+	resolveSessionAccess(path: string): Promise<RuntimeSessionAccess | undefined>;
 	getState(sessionId: string): SessionStateSnapshot;
-	subscribe(sessionId: string, handler: (event: SessionEvent) => void): () => void;
 	getMessages(sessionId: string): Message[];
-	getFullHistory(sessionId: string): HistoryEntry[];
 	readSessionHistoryFromFile(path: string): { history: HistoryEntry[] };
 	getRunningSessionPaths(): string[];
 	onRunningChanged(handler: (sessionPath: string, running: boolean, sessionId?: string) => void): () => void;
 	getSessionPath(sessionId: string): string | undefined;
 	abort(sessionId: string): Promise<void>;
+	retry?(sessionId: string): Promise<void>;
+	queueSessionContextCompaction?(sessionId: string): unknown;
+	invokeSessionExtension?<Input, Output>(
+		sessionId: string,
+		token: SessionExtensionEndpointToken<Input, Output>,
+		input: Input,
+	): Promise<Output>;
+	invokeSessionExtensionSync?<Input, Output>(
+		sessionId: string,
+		token: SessionExtensionEndpointToken<Input, Output>,
+		input: Input,
+	): Output;
 	readSessionAvailableModels(sessionId: string): readonly Model<Api>[];
 	updateSettings(sessionId: string, patch: SettingsPatch): Promise<void>;
+}
+
+/** Optional plan review broker bridge offered to paired phones (`session.plan.respond`). */
+export interface RemoteMirrorPlanReviews {
+	listPending(): CodingAgentPlanReviewRequest[];
+	respond(requestId: string, result: unknown): void;
+	onReviewAsked(listener: (request: CodingAgentPlanReviewRequest) => void): () => void;
+	onReviewResolved(listener: (event: { readonly requestId: string; readonly sessionId: string }) => void): () => void;
 }
 
 /** Writes an attachment the phone uploaded and returns its absolute path. */
@@ -101,7 +204,8 @@ export interface RemoteMirrorPins {
 
 /** The desktop's session archives (sidebar 归档); archived sessions stay hidden from the default list. */
 export interface RemoteMirrorArchives {
-	list(): ReadonlyMap<string, unknown>;
+	list(): ReadonlyMap<string, { readonly archivedAt?: number; readonly title?: string } | unknown>;
+	set?(sessionPath: string, archived: boolean, title?: string): void;
 	onChanged(listener: () => void): () => void;
 }
 
@@ -110,23 +214,55 @@ export interface RemoteMirrorProject {
 	readonly name: string;
 }
 
-/** Scheduled task bridge offered to paired phones (`automation.*`). */
-export interface RemoteMirrorAutomations {
-	readonly list: () => Promise<readonly RemoteAutomationTask[]>;
-	readonly toggle: (id: string, enabled: boolean) => Promise<RemoteAutomationTask>;
-	readonly runNow: (id: string) => Promise<void>;
-	readonly create: (input: RemoteAutomationCreateRequest) => Promise<RemoteAutomationTask>;
-	readonly delete: (id: string) => Promise<void>;
-}
-
 /** Memory file bridge offered to paired phones (`memory.read` / `memory.write`). */
 export interface RemoteMirrorMemory {
 	readonly read: (cwd?: string) => Promise<RemoteMemorySnapshot>;
 	readonly write: (scope: "user" | "project", content: string, cwd?: string) => Promise<void>;
 }
 
+/** Knowledge base bridge offered to paired phones (`knowledge.*`). */
+export interface RemoteMirrorKnowledge {
+	readonly records?: (id?: string) => Promise<RemoteResponsePayloads["knowledge.records"]>;
+	readonly batch?: (payload: Record<string, unknown>) => Promise<RemoteResponsePayloads["knowledge.batch"]>;
+	readonly list: () => Promise<RemoteKnowledgeListResponse>;
+	readonly listDir: (kbId: string, relPath: string) => Promise<RemoteKnowledgeDirResponse>;
+	readonly scanNow: () => Promise<{ skipped: boolean; reason?: string }>;
+	readonly retryFailed?: () => Promise<{ skipped: boolean; reason?: string }>;
+	readonly createBase: (name: string) => Promise<void>;
+	readonly renameTarget?: (kbId: string, newName: string, relPath?: string) => Promise<void>;
+	readonly uploadFile?: (kbId: string, name: string, bytes: Buffer) => Promise<void>;
+	readonly deleteTarget: (kbId: string, relPath?: string) => Promise<void>;
+	readonly readFile: (
+		kbId: string,
+		relPath: string,
+		wiki: boolean,
+		range?: KnowledgeRange,
+	) => Promise<RemoteResponsePayloads["knowledge.read"]>;
+}
+
+/** Agent team bridge offered to paired phones (`team.*`). */
+export interface RemoteMirrorTeams {
+	readonly catalog: () => Promise<RemoteTeamCatalogResponse>;
+	readonly updateMembers?: (payload: unknown) => Promise<RemoteResponsePayloads["team.members.update"]>;
+	readonly getSession: (sessionId: string, coordinationSessionPath?: string) => Promise<RemoteTeamSessionSnapshot>;
+	readonly createSession: (teamId: string) => Promise<RemoteTeamSessionSnapshot>;
+	readonly sendMessage: (sessionId: string, text: string, targetMemberIds?: readonly string[]) => Promise<void>;
+	readonly abortSession: (sessionId: string) => Promise<void>;
+	readonly renameSession?: (sessionId: string, title: string, coordinationSessionPath?: string) => Promise<void>;
+	readonly deleteSession?: (sessionId: string, coordinationSessionPath?: string) => Promise<void>;
+}
+
+/** Batch task bridge offered to paired phones (`batch.*`). */
+export interface RemoteMirrorBatchTasks {
+	readonly createProject?: (input: RemoteBatchCreateRequest) => Promise<RemoteResponsePayloads["batch.create"]>;
+	readonly listProjects: () => Promise<readonly RemoteBatchProjectSummary[]>;
+	readonly runAction: (action: RemoteBatchAction, projectId: string, taskId?: string) => Promise<void>;
+}
+
 export interface DesktopRemoteMirrorOptions {
+	readonly queueDrafts: RemoteQueueDrafts;
 	readonly runtime: RemoteMirrorRuntime;
+	readonly searchSessions?: RemoteSessionSearch;
 	readonly conversations: RemoteMirrorConversations;
 	readonly questions: RemoteMirrorQuestions;
 	readonly listProjects: () => Promise<readonly RemoteMirrorProject[]>;
@@ -143,10 +279,19 @@ export interface DesktopRemoteMirrorOptions {
 		payload?: unknown,
 		sessionId?: string,
 	) => Promise<unknown>;
-	readonly deviceStatus: () => RemoteDeviceStatus;
+	readonly deviceStatus: (deviceId?: string) => RemoteDeviceStatus;
 	readonly saveUpload: RemoteUploadWriter;
 	/** Lists and reads files for the phone, relative to a session's working directory (ADR-0139). */
-	readonly files: Pick<RemoteFiles, "list" | "stat" | "read">;
+	readonly files: Pick<RemoteFiles, "list" | "stat" | "read"> & Partial<Pick<RemoteFiles, "invalidate">>;
+	readonly goals?: RemoteGoals;
+	readonly fileReferences?: typeof remoteFileReferences;
+	readonly fileManagement?: Pick<RemoteFileManagement, "run">;
+	readonly fileEditor?: Pick<RemoteFileEditor, "edit" | "save">;
+	readonly projectManagement?: Pick<
+		RemoteProjectManagement,
+		"catalog" | "manage" | "branches" | "changeGit" | "cancel"
+	>;
+	readonly gitDiff?: (cwd: string, path: string) => Promise<RemoteGitDiffResponse>;
 	/** Rename and delete exactly as the sidebar does, cleanup included. */
 	readonly sessionCommands: Pick<DesktopSessionCommands, "rename" | "delete">;
 	readonly pins: RemoteMirrorPins;
@@ -161,12 +306,31 @@ export interface DesktopRemoteMirrorOptions {
 	readonly hardware?: () => { cpu?: string; ram?: string };
 	/** Plugin actions offered to phones (`action.run`); absent where the App Action system is not up. */
 	readonly actions?: RemoteActionHost;
+	readonly approvalInbox?: RemoteApprovalInbox;
 	/** Plugin tool-call views for phones (ADR-0173); absent where the plugin runtime is not up. */
 	readonly pluginViews?: Pick<RemotePluginViewsHost, "snapshot" | "asset" | "call" | "onChanged">;
 	/** Desktop scheduled tasks (automations); absent where the scheduler is not up. */
 	readonly automations?: RemoteMirrorAutomations;
 	/** Desktop memory files (MEMORY.md); absent where memory access is not wired. */
 	readonly memory?: RemoteMirrorMemory;
+	/** Desktop knowledge base service (`knowledge.*`). */
+	readonly knowledge?: RemoteMirrorKnowledge;
+	/** Shared library only. Listing experts must not enumerate the teams' conversations. */
+	readonly sessionAgents?: () => Promise<readonly RemoteAgentProfileSummary[]>;
+	/** Desktop agent teams service (`team.*`). */
+	readonly teams?: RemoteMirrorTeams;
+	/** Desktop batch task service (`batch.*`). */
+	readonly batchTasks?: RemoteMirrorBatchTasks;
+	/** Uninstalls a user/market skill on the desktop (`skill.uninstall`). */
+	readonly uninstallSkill?: (name: string) => Promise<void>;
+	/** Toggles a user/market skill on the desktop (`skill.toggle`). */
+	readonly toggleSkill?: (name: string) => Promise<{ enabled: boolean }>;
+	/** Installs a marketplace skill by slug onto the desktop (`skill.install`). */
+	readonly installSkill?: (slug: string) => Promise<void>;
+	/** Optional plan review broker (`session.plan.respond`). */
+	readonly planReviews?: RemoteMirrorPlanReviews;
+	/** Optional git status reader for a session/project directory (`project.git.status`). */
+	readonly gitStatus?: (cwd: string) => Promise<RemoteGitStatusResponse>;
 	/** Streamed text is batched at this interval so a long answer costs tens of frames, not thousands. */
 	readonly coalesceMs?: number;
 	readonly listRefreshMs?: number;
@@ -184,6 +348,13 @@ export interface RemoteMirrorSpaces {
 	readonly read: () => Promise<SharedSpaceData>;
 	/** Files a new conversation session under a custom workspace, as the desktop sidebar does. */
 	readonly assignConversation: (sessionPath: string, spaceId: string) => Promise<void>;
+	readonly removeConversation?: (sessionPath: string) => Promise<void>;
+	readonly create?: (
+		name: string,
+		icon?: { readonly kind: "solar" | "emoji"; readonly value: string },
+	) => Promise<RemoteSpace>;
+	readonly rename?: (id: string, name: string) => Promise<void>;
+	readonly delete?: (id: string) => Promise<void>;
 	readonly onChanged?: (listener: () => void) => () => void;
 }
 
@@ -218,6 +389,8 @@ interface TrackedSession {
 	/** Prompt text this mirror sent itself, so `agent_start` does not echo it a second time. */
 	pendingUserText?: string;
 	lastUserTimestamp: number;
+	replayedUser?: { readonly at: number; readonly text: string };
+	readonly committedUsers: Set<string>;
 	/** Keep tracking after the turn ends because a phone explicitly opened it. */
 	pinned: boolean;
 }
@@ -230,6 +403,21 @@ interface PendingUpload {
 
 const log = getAppLogger("remote-mirror");
 const MAX_LIST = 80;
+function pageSessions(all: readonly RemoteSessionSummary[], payload: Record<string, unknown> = {}) {
+	const { projectCwd, before, limit } = payload;
+	if (before !== undefined && (typeof before !== "string" || !before)) {
+		throw new RemoteOperationError("invalid_frame", "Invalid session cursor");
+	}
+	const count =
+		typeof limit === "number" && Number.isFinite(limit)
+			? Math.max(1, Math.min(MAX_LIST, Math.floor(limit)))
+			: MAX_LIST;
+	const rows = typeof projectCwd === "string" && projectCwd ? all.filter((s) => s.projectCwd === projectCwd) : all;
+	const start = before ? rows.findIndex((s) => s.id === before) + 1 : 0;
+	if (before && start === 0) return { sessions: [], hasMore: false };
+	return { sessions: rows.slice(start, start + count), hasMore: start + count < rows.length };
+}
+
 const MAIN_SPACE = "main";
 /** An upload the phone never referenced in a prompt is forgotten after this long. */
 const UPLOAD_TTL_MS = 30 * 60 * 1000;
@@ -244,13 +432,22 @@ const MAX_TITLE_LENGTH = 200;
  * unhooks everything so an idle desktop pays nothing for it.
  */
 export class DesktopRemoteMirror {
+	private readonly changingGoals = new Set<string>();
+	private readonly changingHistory = new Set<string>();
 	private readonly handles = new Map<string, SessionHandle>();
 	private readonly handlesByPath = new Map<string, SessionHandle>();
 	private readonly tracked = new Map<string, TrackedSession>();
+	private readonly taskOutputs = new RemoteTaskOutputs();
+	private readonly exports = new RemoteTextSnapshots();
+	private readonly chunks = new RemoteUploadChunks();
+	private readonly searches = new RemoteSearchRequests();
 	private readonly uploads = new Map<string, PendingUpload>();
 	private readonly unsubscribes: Array<() => void> = [];
 	/** Phones that asked for `plugin.views`; released apps never do and do not know the event. */
 	private readonly pluginViewDevices = new Set<string>();
+	private readonly automationDevices = new Set<string>();
+	private automationTimer: ReturnType<typeof setTimeout> | undefined;
+	private readonly activity = new SessionActivityTracker();
 	private listTimer: ReturnType<typeof setTimeout> | undefined;
 	private summariesCache: { at: number; sessions: RemoteSessionSummary[] } | undefined;
 	private readonly coalesceMs: number;
@@ -280,9 +477,13 @@ export class DesktopRemoteMirror {
 			this.options.archives?.onChanged(() => this.scheduleListRefresh()) ?? (() => undefined),
 			this.options.onCatalogChanged?.(() => this.scheduleListRefresh()) ?? (() => undefined),
 			this.options.spaces?.onChanged?.(() => this.scheduleListRefresh()) ?? (() => undefined),
-			this.options.archives?.onChanged(() => this.scheduleListRefresh()) ?? (() => undefined),
 			this.options.worktrees?.onChanged?.(() => this.scheduleListRefresh()) ?? (() => undefined),
 			this.options.pluginViews?.onChanged(() => void this.emitPluginViews()) ?? (() => undefined),
+			this.options.automations?.onChanged(() => this.scheduleAutomationChange()) ?? (() => undefined),
+			this.options.planReviews?.onReviewAsked((request) => void this.handlePlanReviewChanged(request.sessionId)) ??
+				(() => undefined),
+			this.options.planReviews?.onReviewResolved(({ sessionId }) => void this.handlePlanReviewChanged(sessionId)) ??
+				(() => undefined),
 		);
 		// Turns already in flight when the first phone arrives must be visible
 		// too: open them (the runtime dedupes by path) and subscribe.
@@ -305,54 +506,298 @@ export class DesktopRemoteMirror {
 		if (this.listTimer) clearTimeout(this.listTimer);
 		this.listTimer = undefined;
 		this.summariesCache = undefined;
+		this.options.projectManagement?.cancel();
 		this.pluginViewDevices.clear();
+		this.automationDevices.clear();
+		if (this.automationTimer) clearTimeout(this.automationTimer);
+		this.automationTimer = undefined;
+		this.chunks.clear();
+		this.taskOutputs.clear();
+		this.exports.clear();
+		this.searches.clear();
 	}
 
-	/** A phone went offline; it asks for the plugin views again when it comes back. */
+	/** A phone that reconnects opts in again to the events it understands. */
 	forgetDevice(deviceId: string): void {
+		this.cancelProjectJob(deviceId);
 		this.pluginViewDevices.delete(deviceId);
+		this.automationDevices.delete(deviceId);
+		this.chunks.clear(deviceId);
+		this.taskOutputs.clear(deviceId);
+		this.exports.clear(deviceId);
+		this.searches.clear(deviceId);
+	}
+
+	cancelProjectJob(deviceId: string): void {
+		this.options.projectManagement?.cancel(deviceId);
+	}
+
+	private async projectBusy(cwd: string): Promise<boolean> {
+		const active = new Set([
+			...this.options.runtime.getRunningSessionPaths(),
+			...this.pendingQuestionPaths(),
+			...this.pendingReviewPaths(),
+		]);
+		for (const handle of this.handles.values()) {
+			if (handle.projectCwd !== cwd) continue;
+			if (
+				this.changingGoals.has(handle.key) ||
+				active.has(handle.path) ||
+				this.changingHistory.has(handle.key) ||
+				(handle.sessionId &&
+					(this.options.runtime.getState(handle.sessionId).isStreaming ||
+						this.pendingQuestion(handle) ||
+						this.pendingReview(handle)))
+			)
+				return true;
+		}
+		// A phone can manage projects before the first session page, or while a session is archived.
+		if (![...active].some((path) => !this.handlesByPath.has(path))) return false;
+		const sessions = await this.options.conversations.listSessions(cwd);
+		return sessions.some((session) => active.has(session.path));
+	}
+
+	private projectAccess(deviceId: string): ProjectAccess {
+		return {
+			deviceId,
+			allowed: () => this.started && this.options.deviceStatus(deviceId).projectManagement === true,
+			openSession: (cwd, worktreePath) => this.createSession({ projectCwd: cwd, worktreePath }),
+			busy: (cwd) => this.projectBusy(cwd),
+			changed: (removed) => {
+				if (removed)
+					for (const handle of this.handles.values()) if (handle.projectCwd === removed) this.forget(handle);
+				this.summariesCache = undefined;
+				this.scheduleListRefresh();
+			},
+		};
 	}
 
 	async handleRequest(request: RemoteRequest, deviceId?: string): Promise<unknown> {
 		switch (request.method) {
+			case "project.catalog":
+			case "project.manage":
+			case "project.git.branches":
+			case "project.git.change": {
+				const service = this.options.projectManagement;
+				if (!service || !deviceId || this.options.deviceStatus(deviceId).projectManagement !== true) {
+					throw new RemoteOperationError("forbidden", "Project management unavailable");
+				}
+				const access = this.projectAccess(deviceId);
+				const payload = asRecord(request.payload);
+				if (request.method === "project.catalog") return service.catalog(access);
+				if (request.method === "project.git.branches") return service.branches(access, payload.projectId);
+				if (request.method === "project.manage") return service.manage(access, payload);
+				return service.changeGit(access, payload);
+			}
 			case "project.list":
 				return await this.listProjects();
 			case "session.list": {
 				const payload = asRecord(request.payload);
-				const projectCwd = typeof payload.projectCwd === "string" ? payload.projectCwd : undefined;
-				const limit = typeof payload.limit === "number" ? Math.max(1, Math.min(MAX_LIST, payload.limit)) : MAX_LIST;
-				const sessions = await this.listSessions();
-				return { sessions: sessions.filter((s) => !projectCwd || s.projectCwd === projectCwd).slice(0, limit) };
+				return pageSessions(await this.listSessions(), payload);
+			}
+			case "approval.list":
+			case "approval.respond": {
+				const inbox = this.options.approvalInbox;
+				if (!inbox || !deviceId || !this.options.deviceStatus(deviceId).approvals) {
+					throw new RemoteOperationError("forbidden", "Approvals unavailable");
+				}
+				this.summariesCache = undefined;
+				const visible = new Map((await this.listSessions()).map((session) => [session.id, session.title]));
+				if (request.method === "approval.respond" && request.sessionId) {
+					const handle = this.requireHandle(request.sessionId);
+					const access = await this.options.runtime.resolveSessionAccess(handle.path);
+					if (!access?.readHistory || !access.resume)
+						throw new RemoteOperationError("forbidden", "Read-only session");
+				}
+				if (!this.options.deviceStatus(deviceId).approvals)
+					throw new RemoteOperationError("forbidden", "Permission revoked");
+				const lookup = (id: string) => {
+					const path = this.options.runtime.getSessionPath(id);
+					if (!path) return undefined;
+					const sessionId = keyForPath(path);
+					const sessionTitle = visible.get(sessionId);
+					return sessionTitle === undefined ? undefined : { sessionId, sessionTitle };
+				};
+				const payload = asRecord(request.payload);
+				return request.method === "approval.list"
+					? inbox.list(lookup, payload.offset)
+					: inbox.respond(lookup, request.sessionId, payload);
+			}
+			case "session.search":
+				return this.searches.run(
+					deviceId ?? "",
+					asRecord(request.payload),
+					this.options.searchSessions,
+					async () => {
+						const paths = new Map<string, RemoteSessionSummary>();
+						for (const summary of await this.listSessions()) {
+							const handle = this.handles.get(summary.id);
+							if (handle) paths.set(handle.path, summary);
+						}
+						return paths;
+					},
+				);
+			case "session.versions":
+			case "session.versions.change": {
+				const handle = this.requireHandle(request.sessionId);
+				const access = await this.options.runtime.resolveSessionAccess(handle.path);
+				if (!access?.readHistory || !access.resume)
+					throw new RemoteOperationError("forbidden", "Read-only session");
+				const payload = asRecord(request.payload);
+				if (request.method === "session.versions.change" && payload.action === "delete" && !access.delete)
+					throw new RemoteOperationError("forbidden", "Deletion unavailable");
+				const tracked = await this.ensureOpen(handle, true);
+				if (request.method === "session.versions") {
+					if (this.changingHistory.has(handle.key))
+						throw new RemoteOperationError("busy", "Changing history", true);
+					return versionPage(messageVersions(this.options.runtime.getFullHistory(tracked.sessionId)), payload);
+				}
+				return this.changeHistory(tracked, payload);
+			}
+			case "session.goal": {
+				const goals = this.options.goals;
+				const handle = this.requireHandle(request.sessionId);
+				const access = await this.options.runtime.resolveSessionAccess(handle.path);
+				if (!goals || !access?.readHistory || !access.resume)
+					throw new RemoteOperationError("forbidden", "Goal unavailable");
+				const action = goalAction(asRecord(request.payload));
+				if (this.changingHistory.has(handle.key) || this.changingGoals.has(handle.key)) return { status: "busy" };
+				if (action.action !== "read") this.changingGoals.add(handle.key);
+				try {
+					const { sessionId } = await this.ensureOpen(handle, true);
+					return await applyGoal(
+						goals,
+						sessionId,
+						action,
+						() => {
+							const queue = this.options.runtime.getQueueState(sessionId);
+							return (
+								this.isRunning(handle) ||
+								!!this.pendingQuestion(handle) ||
+								!!this.pendingReview(handle) ||
+								queue.paused ||
+								queue.entries.length > 0
+							);
+						},
+						() => log.warn("remote goal turn failed"),
+					);
+				} finally {
+					if (action.action !== "read") this.changingGoals.delete(handle.key);
+				}
+			}
+			case "session.queue.draft":
+			case "session.queue": {
+				const payload = asRecord(request.payload);
+				const handle = this.requireHandle(request.sessionId);
+				const access = await this.options.runtime.resolveSessionAccess(handle.path);
+				if (!access?.readHistory || !access.resume)
+					throw new RemoteOperationError("forbidden", "Read-only session");
+				const tracked = await this.ensureOpen(handle, true);
+				const scope = deviceId ? { store: this.options.queueDrafts, deviceId, sessionKey: handle.key } : undefined;
+				if (request.method === "session.queue.draft") {
+					this.assertQueueAvailable(handle);
+					return queueDraft(
+						this.options.runtime,
+						tracked.sessionId,
+						payload.itemId,
+						payload.includeAttachments === true ? scope : undefined,
+					);
+				}
+				const action = queueAction(payload);
+				if (action.action !== "list") this.assertQueueAvailable(handle);
+				return applyQueueAction(this.options.runtime, tracked.sessionId, action, scope);
+			}
+			case "session.agents":
+			case "session.agent.create": {
+				if (!deviceId || !this.options.sessionAgents)
+					throw new RemoteOperationError("forbidden", "Session agents are unavailable");
+				if (request.method === "session.agents") return { agents: await this.options.sessionAgents() };
+				const { agentProfileId, projectCwd, spaceId } = asRecord(request.payload);
+				if (
+					typeof agentProfileId !== "string" ||
+					!agentProfileId.trim() ||
+					(projectCwd !== undefined && (typeof projectCwd !== "string" || !projectCwd.trim())) ||
+					(spaceId !== undefined && (typeof spaceId !== "string" || !spaceId.trim()))
+				)
+					throw new RemoteOperationError("invalid_frame", "Invalid agent session target");
+				const library = await this.options.sessionAgents();
+				if (!library.some((agent) => agent.id === agentProfileId))
+					throw new RemoteOperationError("not_found", "The selected agent is no longer available");
+				const session = await this.createSession({ projectCwd, spaceId, agentProfileId });
+				return { session, agentProfileId };
 			}
 			case "session.create": {
 				const payload = asRecord(request.payload);
 				const projectCwd =
 					typeof payload.projectCwd === "string" && payload.projectCwd ? payload.projectCwd : undefined;
 				const spaceId = typeof payload.spaceId === "string" ? payload.spaceId : undefined;
-				return { session: await this.createSession(projectCwd, spaceId) };
+				return { session: await this.createSession({ projectCwd, spaceId }) };
 			}
 			case "session.open": {
 				const handle = this.requireHandle(request.sessionId);
 				await this.ensureOpen(handle, true);
 				return { session: await this.summaryFor(handle), state: this.stateFor(handle) };
 			}
+			case "session.timeline":
+			case "session.export": {
+				const handle = this.requireHandle(request.sessionId);
+				const runtime = this.options.runtime;
+				const access = await runtime.resolveSessionAccess(handle.path);
+				if (!access?.readHistory || this.handles.get(handle.key) !== handle)
+					throw new RemoteOperationError("forbidden", "Session unavailable");
+				const payload = asRecord(request.payload);
+				if (request.method === "session.timeline")
+					return conversationTimeline(toTranscript(this.readHistory(handle), "text"), payload);
+				if (!deviceId) throw new RemoteOperationError("forbidden", "A paired phone is required");
+				if (request.payload !== undefined && payload !== request.payload)
+					throw new RemoteOperationError("invalid_frame", "Invalid export cursor");
+				return this.exports.read(deviceId, handle.key, payload, () => {
+					// A failed active read must never silently export an older file.
+					const history = handle.sessionId
+						? runtime.getFullHistory(handle.sessionId)
+						: runtime.readSessionHistoryFromFile(handle.path).history;
+					return conversationExport(toTranscript(history, "text"));
+				});
+			}
 			case "session.history": {
 				const handle = this.requireHandle(request.sessionId);
 				const page = pageTranscript(this.historyFor(handle), asRecord(request.payload));
 				return { entries: page.entries, hasMore: page.hasMore, state: this.stateFor(handle) };
 			}
+			case "session.prompt.recalled":
 			case "session.prompt": {
 				const handle = this.requireHandle(request.sessionId);
+				if (this.changingHistory.has(handle.key)) throw new RemoteOperationError("busy", "Changing history", true);
 				const payload = asRecord(request.payload);
 				const text = typeof payload.text === "string" ? payload.text : "";
 				if (!text.trim()) throw new RemoteOperationError("invalid_frame", "prompt text is required");
-				const prepared = prepareRemotePrompt(text);
-				await this.prompt(handle, text, prepared, payload.attachments);
-				return { accepted: true };
+				const behavior = payload.streamingBehavior;
+				if (behavior !== undefined && behavior !== "followUp" && behavior !== "steer") {
+					throw new RemoteOperationError("invalid_frame", "Invalid streaming behavior");
+				}
+				const submit = (prepared: PromptRequest) =>
+					this.prompt(handle, text, prepared, payload.attachments, behavior, payload.references);
+				if (request.method === "session.prompt.recalled") {
+					if (!deviceId || typeof payload.draftId !== "string" || !payload.draftId)
+						throw new RemoteOperationError("invalid_frame", "A recalled draft is required");
+					const access = await this.options.runtime.resolveSessionAccess(handle.path);
+					if (!access?.readHistory || !access.resume)
+						throw new RemoteOperationError("forbidden", "Read-only session");
+					this.assertQueueAvailable(handle);
+					return this.options.queueDrafts.send(
+						{ deviceId, sessionKey: handle.key },
+						payload.draftId,
+						text,
+						submit,
+					);
+				}
+				if (payload.draftId !== undefined)
+					throw new RemoteOperationError("invalid_frame", "Use the recalled prompt method");
+				return submit(prepareRemotePrompt(text));
 			}
 			case "session.upload": {
 				const handle = this.requireHandle(request.sessionId);
-				return { uploadId: await this.upload(handle, asRecord(request.payload)) };
+				return await this.upload(handle, asRecord(request.payload), deviceId);
 			}
 			case "model.list": {
 				const handle = this.requireHandle(request.sessionId);
@@ -393,10 +838,13 @@ export class DesktopRemoteMirror {
 				return { deleted: true };
 			}
 			case "session.respond": {
-				this.requireHandle(request.sessionId);
+				const handle = this.requireHandle(request.sessionId);
 				const payload = asRecord(request.payload);
 				const requestId = typeof payload.requestId === "string" ? payload.requestId : "";
 				if (!requestId) throw new RemoteOperationError("invalid_frame", "question requestId is required");
+				if (!this.pendingQuestion(handle, requestId)) {
+					throw new RemoteOperationError("not_found", "Question is no longer pending in this session");
+				}
 				const result = readQuestionResult(payload);
 				if (!this.options.questions.answer(requestId, result)) {
 					throw new RemoteOperationError("not_found", "Question request is no longer pending");
@@ -412,6 +860,73 @@ export class DesktopRemoteMirror {
 				return { resumed: true };
 			case "diagnostics.snapshot":
 				return this.diagnostics();
+			case "file.manage": {
+				const service = this.options.fileManagement;
+				const handle = this.requireHandle(request.sessionId);
+				const cwd = await this.sessionFileDirectory(handle);
+				const checkPermission = () => {
+					if (
+						!deviceId ||
+						this.options.deviceStatus(deviceId).fileManagement !== true ||
+						handle.cwd !== cwd ||
+						this.handles.get(handle.key) !== handle
+					)
+						throw new RemoteOperationError("forbidden", "File management unavailable");
+				};
+				if (!service) throw new RemoteOperationError("not_found", "File management unavailable");
+				checkPermission();
+				const result = await service.run(cwd, asRecord(request.payload), checkPermission);
+				if (result.status === "changed") this.options.files.invalidate?.();
+				return result;
+			}
+			case "file.references": {
+				const service = this.options.fileReferences;
+				if (!service) throw new RemoteOperationError("not_found", "File references unavailable");
+				const { projectCwd, query } = asRecord(request.payload);
+				if (request.sessionId !== undefined) {
+					if (projectCwd !== undefined)
+						throw new RemoteOperationError("invalid_frame", "Choose one reference scope");
+					const handle = this.requireHandle(request.sessionId);
+					const cwd = await this.sessionFileDirectory(handle);
+					return service.search(cwd, query);
+				}
+				if (typeof projectCwd !== "string" || !projectCwd || this.options.isConversationCwd(projectCwd))
+					throw new RemoteOperationError("invalid_frame", "Select a project");
+				await this.requireKnownProject(projectCwd);
+				return service.search(projectCwd, query);
+			}
+			case "file.edit":
+			case "file.save":
+			case "project.git.diff": {
+				const handle = this.requireHandle(request.sessionId);
+				const cwd = handle.cwd;
+				const access = await this.options.runtime.resolveSessionAccess(handle.path);
+				if (!access?.readHistory || handle.cwd !== cwd || this.handles.get(handle.key) !== handle)
+					throw new RemoteOperationError("forbidden", "Session is not readable");
+				const { path, text, version } = asRecord(request.payload);
+				if (typeof path !== "string" || !isRemoteProjectPath(path))
+					throw new RemoteOperationError("invalid_frame", "Expected a relative project path");
+				if (request.method === "project.git.diff") {
+					if (!this.options.gitDiff) throw new RemoteOperationError("not_found", "Git review unavailable");
+					return await this.options.gitDiff(handle.cwd, path);
+				}
+				const editor = this.options.fileEditor;
+				if (!editor || !access.resume) throw new RemoteOperationError("forbidden", "File editing unavailable");
+				const checkPermission = () => {
+					if (
+						handle.cwd !== cwd ||
+						!this.options.deviceStatus(deviceId).fileWrite ||
+						this.handles.get(handle.key) !== handle
+					) {
+						throw new RemoteOperationError("forbidden", "File editing unavailable");
+					}
+				};
+				checkPermission();
+				if (request.method === "file.edit") return await editor.edit(handle.cwd, { path });
+				const saved = await editor.save(handle.cwd, { path, text, version }, checkPermission);
+				this.options.files.invalidate?.();
+				return saved;
+			}
 			case "file.list":
 				return await this.options.files.list(this.requireHandle(request.sessionId).cwd, request.payload);
 			case "file.stat":
@@ -446,12 +961,31 @@ export class DesktopRemoteMirror {
 				}
 				return findToolCall(this.readHistory(handle), toolCallId);
 			}
-			case "automation.list":
-				return { tasks: await this.requireAutomations().list() };
+			case "automation.preview":
+				this.requireAutomations();
+				return previewAutomation(request.payload);
+			case "automation.models":
+				return { models: this.requireAutomations().models() };
+			case "automation.list": {
+				const automations = this.requireAutomations();
+				const { watch } = asRecord(request.payload);
+				if (watch !== undefined) {
+					if (!deviceId) throw new RemoteOperationError("forbidden", "A paired phone is required");
+					if (typeof watch !== "boolean") throw new RemoteOperationError("invalid_frame", "Invalid watch flag");
+					// Subscribe before reading so a change during the fetch cannot be lost.
+					if (watch) this.automationDevices.add(deviceId);
+					else this.automationDevices.delete(deviceId);
+				}
+				return { tasks: await automations.list() };
+			}
+			case "automation.latest": {
+				if (!deviceId) throw new RemoteOperationError("forbidden", "A paired phone is required");
+				const id = automationId(asRecord(request.payload));
+				return { session: await this.latestAutomationSession(id) };
+			}
 			case "automation.toggle": {
 				const payload = asRecord(request.payload);
-				const id = typeof payload.id === "string" ? payload.id.trim() : "";
-				if (!id) throw new RemoteOperationError("invalid_frame", "automation id is required");
+				const id = automationId(payload);
 				if (typeof payload.enabled !== "boolean") {
 					throw new RemoteOperationError("invalid_frame", "enabled must be a boolean");
 				}
@@ -459,49 +993,93 @@ export class DesktopRemoteMirror {
 			}
 			case "automation.run": {
 				const payload = asRecord(request.payload);
-				const id = typeof payload.id === "string" ? payload.id.trim() : "";
-				if (!id) throw new RemoteOperationError("invalid_frame", "automation id is required");
-				await this.requireAutomations().runNow(id);
+				const id = automationId(payload);
+				const revision = payload.updatedAt === undefined ? undefined : automationRevision(payload.updatedAt);
+				await this.requireAutomations().runNow(id, revision);
 				return { accepted: true };
 			}
-			case "automation.create": {
+			case "automation.abort": {
 				const payload = asRecord(request.payload);
-				const name = typeof payload.name === "string" ? payload.name.trim() : "";
-				const prompt = typeof payload.prompt === "string" ? payload.prompt.trim() : "";
-				const scheduleKind = payload.scheduleKind;
-				if (!name || !prompt) {
-					throw new RemoteOperationError("invalid_frame", "name and prompt are required");
-				}
+				const { runId } = payload;
+				if (typeof runId !== "string" || !runId.trim())
+					throw new RemoteOperationError("invalid_frame", "An automation run is required");
+				return { accepted: await this.requireAutomations().abort(automationId(payload), runId) };
+			}
+			case "automation.bind": {
+				if (!deviceId) throw new RemoteOperationError("forbidden", "A paired phone is required");
+				const automations = this.requireAutomations();
+				const payload = asRecord(request.payload);
+				const input = parseRemoteAutomation(payload);
+				if (input.agentProfileId !== undefined)
+					throw new RemoteOperationError("invalid_frame", "An existing conversation keeps its expert");
+				if (!input.projectCwd || payload.sessionPath !== undefined)
+					throw new RemoteOperationError("invalid_frame", "An explicit project and session ID are required");
+				const binding = await this.automationBinding(this.requireHandle(request.sessionId), input.projectCwd);
+				return { task: await automations.create(input, binding) };
+			}
+			case "automation.dedicate":
+			case "automation.create": {
+				const automations = this.requireAutomations();
+				const payload = asRecord(request.payload);
+				const dedicated = request.method === "automation.dedicate";
+				if (!deviceId && (dedicated || payload.agentProfileId !== undefined))
+					throw new RemoteOperationError("forbidden", "A paired phone is required");
 				if (
-					scheduleKind !== "daily" &&
-					scheduleKind !== "weekly" &&
-					scheduleKind !== "interval" &&
-					scheduleKind !== "once"
-				) {
-					throw new RemoteOperationError("invalid_frame", "unsupported scheduleKind");
+					dedicated &&
+					(request.sessionId !== undefined ||
+						payload.sessionId !== undefined ||
+						payload.sessionPath !== undefined ||
+						payload.boundSessionId !== undefined ||
+						payload.runTarget !== undefined)
+				)
+					throw new RemoteOperationError("invalid_frame", "A dedicated task must start without a conversation");
+				const input = parseRemoteAutomation(payload);
+				await this.requireKnownProject(input.projectCwd);
+				const binding = dedicated ? { projectCwd: input.projectCwd, sessionPath: null } : undefined;
+				return { task: await automations.create(input, binding) };
+			}
+			case "automation.retarget":
+			case "automation.update": {
+				const automations = this.requireAutomations();
+				const payload = asRecord(request.payload);
+				const retarget = request.method === "automation.retarget";
+				if (!deviceId && (retarget || payload.agentProfileId !== undefined))
+					throw new RemoteOperationError("forbidden", "A paired phone is required");
+				const input = parseAutomationUpdate(payload);
+				let target: AutomationRunTarget | undefined;
+				if (retarget) {
+					target = await this.automationTarget(payload, request.sessionId, input.projectCwd);
+				} else {
+					await this.requireKnownProject(input.projectCwd ?? undefined);
 				}
-				const input: RemoteAutomationCreateRequest = {
-					name: name.slice(0, MAX_TITLE_LENGTH),
-					prompt,
-					scheduleKind,
-					...(typeof payload.hour === "number" ? { hour: payload.hour } : {}),
-					...(typeof payload.minute === "number" ? { minute: payload.minute } : {}),
-					...(Array.isArray(payload.weekdays)
-						? { weekdays: payload.weekdays.filter((d): d is number => typeof d === "number") }
-						: {}),
-					...(typeof payload.everyMinutes === "number" ? { everyMinutes: payload.everyMinutes } : {}),
-					...(typeof payload.at === "number" ? { at: payload.at } : {}),
-					...(typeof payload.projectCwd === "string" && payload.projectCwd.trim()
-						? { projectCwd: payload.projectCwd.trim() }
-						: {}),
-					...(typeof payload.enabled === "boolean" ? { enabled: payload.enabled } : {}),
-				};
-				return { task: await this.requireAutomations().create(input) };
+				const task = await automations.update(input, target);
+				return task ? { task } : { conflict: true };
+			}
+			case "automation.project.history":
+			case "automation.history": {
+				const payload = asRecord(request.payload);
+				const { before } = payload;
+				if (before !== undefined && (typeof before !== "string" || !before.trim()))
+					throw new RemoteOperationError("invalid_frame", "Invalid history cursor");
+				if (request.method === "automation.project.history") {
+					if (!deviceId) throw new RemoteOperationError("forbidden", "A paired phone is required");
+					const { projectCwd } = payload;
+					if (
+						typeof projectCwd !== "string" ||
+						!projectCwd.trim() ||
+						"id" in payload ||
+						request.sessionId !== undefined
+					) {
+						throw new RemoteOperationError("invalid_frame", "Expected a single project for automation history");
+					}
+					await this.requireKnownProject(projectCwd);
+					return this.requireAutomations().projectHistory(projectCwd, before);
+				}
+				return this.requireAutomations().history(automationId(payload), before);
 			}
 			case "automation.delete": {
 				const payload = asRecord(request.payload);
-				const id = typeof payload.id === "string" ? payload.id.trim() : "";
-				if (!id) throw new RemoteOperationError("invalid_frame", "automation id is required");
+				const id = automationId(payload);
 				await this.requireAutomations().delete(id);
 				return { deleted: true };
 			}
@@ -525,7 +1103,542 @@ export class DesktopRemoteMirror {
 				await this.requireMemory().write(scope, payload.content, cwd);
 				return { saved: true };
 			}
+			case "resource.list":
+				return await this.listResources(request.payload);
+			case "session.activity": {
+				const handle = this.requireHandle(request.sessionId);
+				return await this.readSessionActivity(handle);
+			}
+			case "session.task.output": {
+				if (!deviceId) throw new RemoteOperationError("forbidden", "A paired phone is required");
+				const handle = this.requireHandle(request.sessionId);
+				const runtime = this.options.runtime;
+				const access = await runtime.resolveSessionAccess(handle.path);
+				if (!access?.readHistory) throw new RemoteOperationError("forbidden", "Session unavailable");
+				const payload = asRecord(request.payload);
+				const taskId = taskOutputId(payload.taskId);
+				const sessionId = this.pendingReview(handle)?.sessionId ?? handle.sessionId;
+				const missing = new RemoteOperationError("not_found", "Command no longer available");
+				if (!sessionId || !runtime.invokeSessionExtension || runtime.getSessionPath(sessionId) !== handle.path)
+					throw missing;
+				const tasks = await runtime.invokeSessionExtension(
+					sessionId,
+					CODING_AGENT_BACKGROUND_TASKS_READ,
+					undefined,
+				);
+				const task = tasks.find((item) => item.id === taskId);
+				if (!task) throw missing;
+				return this.taskOutputs.read(deviceId, sessionId, task, payload, () =>
+					runtime.invokeSessionExtension!(sessionId, CODING_AGENT_BACKGROUND_TASK_OUTPUT_READ, { taskId }),
+				);
+			}
+			case "session.activity.action": {
+				const handle = this.requireHandle(request.sessionId);
+				const tracked = await this.ensureOpen(handle, true);
+				return await this.runActivityAction(tracked.sessionId, asRecord(request.payload));
+			}
+			case "session.plan.respond": {
+				const handle = this.requireHandle(request.sessionId);
+				if (!this.options.planReviews) {
+					throw new RemoteOperationError("not_found", "Plan review is not available on this desktop");
+				}
+				const payload = asRecord(request.payload);
+				const requestId = typeof payload.requestId === "string" ? payload.requestId.trim() : "";
+				const decision = payload.decision as RemotePlanReviewDecision;
+				if (!requestId || (decision !== "approve" && decision !== "revise" && decision !== "cancelled")) {
+					throw new RemoteOperationError("invalid_frame", "requestId and valid decision are required");
+				}
+				if (this.pendingReview(handle)?.requestId !== requestId) {
+					throw new RemoteOperationError("not_found", "Plan is no longer pending in this session");
+				}
+				const feedback = typeof payload.feedback === "string" ? payload.feedback : undefined;
+				const plan = typeof payload.plan === "string" ? payload.plan : undefined;
+				this.options.planReviews.respond(requestId, {
+					decision,
+					...(feedback !== undefined ? { feedback } : {}),
+					...(plan !== undefined ? { plan } : {}),
+				});
+				return { responded: true };
+			}
+			case "session.retry": {
+				const handle = this.requireHandle(request.sessionId);
+				if (!this.options.runtime.retry) {
+					throw new RemoteOperationError("not_found", "Session retry is not available on this desktop");
+				}
+				const tracked = await this.ensureOpen(handle, true);
+				await this.options.runtime.retry(tracked.sessionId);
+				return { accepted: true };
+			}
+			case "session.compact": {
+				const handle = this.requireHandle(request.sessionId);
+				if (!this.options.runtime.queueSessionContextCompaction) {
+					throw new RemoteOperationError("not_found", "Context compaction is not available on this desktop");
+				}
+				const tracked = await this.ensureOpen(handle, true);
+				const result = await this.options.runtime.queueSessionContextCompaction(tracked.sessionId);
+				const queued =
+					typeof result === "boolean"
+						? result
+						: typeof result === "object" && result !== null && "status" in result
+							? (result as { status?: unknown }).status === "queued"
+							: true;
+				return { queued };
+			}
+			case "knowledge.records": {
+				const kb = this.requireKnowledge();
+				if (!kb.records) throw new RemoteOperationError("not_found", "Processing records are unavailable");
+				const payload = request.payload;
+				if (payload !== undefined && (typeof payload !== "object" || payload === null || Array.isArray(payload)))
+					throw new RemoteOperationError("invalid_frame", "Invalid processing request");
+				const id = payload && "id" in payload ? payload.id : undefined;
+				if (id !== undefined && (typeof id !== "string" || !/^[a-f0-9]{24}$/.test(id)))
+					throw new RemoteOperationError("invalid_frame", "Invalid processing record");
+				return kb.records(id);
+			}
+			case "knowledge.list":
+				return await this.requireKnowledge().list();
+			case "knowledge.dir": {
+				const payload = asRecord(request.payload);
+				const kbId = typeof payload.kbId === "string" ? payload.kbId.trim() : "";
+				if (!kbId) throw new RemoteOperationError("invalid_frame", "kbId is required");
+				const relPath = typeof payload.relPath === "string" ? payload.relPath : "";
+				return await this.requireKnowledge().listDir(kbId, relPath);
+			}
+			case "knowledge.scan":
+				return await this.requireKnowledge().scanNow();
+			case "knowledge.retry": {
+				const kb = this.requireKnowledge();
+				if (!kb.retryFailed) {
+					throw new RemoteOperationError("not_found", "Knowledge retry is not available on this desktop");
+				}
+				return await kb.retryFailed();
+			}
+			case "knowledge.create": {
+				const name =
+					typeof asRecord(request.payload).name === "string"
+						? (asRecord(request.payload).name as string).trim()
+						: "";
+				if (!name) throw new RemoteOperationError("invalid_frame", "knowledge base name is required");
+				await this.requireKnowledge().createBase(name);
+				return { created: true };
+			}
+			case "knowledge.rename": {
+				const kb = this.requireKnowledge();
+				if (!kb.renameTarget) {
+					throw new RemoteOperationError("not_found", "Knowledge rename is not available on this desktop");
+				}
+				const payload = asRecord(request.payload);
+				const kbId = typeof payload.kbId === "string" ? payload.kbId.trim() : "";
+				const newName = typeof payload.newName === "string" ? payload.newName.trim() : "";
+				if (!kbId || !newName || newName.includes("/") || newName.includes("\\")) {
+					throw new RemoteOperationError("invalid_frame", "valid kbId and newName are required");
+				}
+				const relPath =
+					typeof payload.relPath === "string" && payload.relPath.trim() ? payload.relPath.trim() : undefined;
+				await kb.renameTarget(kbId, newName, relPath);
+				return { renamed: true };
+			}
+			case "knowledge.upload": {
+				const kb = this.requireKnowledge();
+				if (!kb.uploadFile) {
+					throw new RemoteOperationError("not_found", "Knowledge upload is not available on this desktop");
+				}
+				const payload = asRecord(request.payload);
+				const kbId = typeof payload.kbId === "string" ? payload.kbId.trim() : "";
+				const rawName = typeof payload.name === "string" ? payload.name.trim() : "";
+				const name = rawName.split(/[\\/]/).pop()?.trim() ?? "";
+				if (!kbId || !name || name === "." || name === "..") {
+					throw new RemoteOperationError("invalid_frame", "kbId, safe filename, and data are required");
+				}
+				const bytes = this.chunks.accept(payload, deviceId, ["knowledge", kbId, name]);
+				if (!Buffer.isBuffer(bytes)) return bytes;
+				await kb.uploadFile(kbId, name, bytes);
+				return { uploaded: true };
+			}
+			case "knowledge.batch": {
+				const kb = this.requireKnowledge();
+				if (!kb.batch) throw new RemoteOperationError("not_found", "Knowledge batch actions unavailable");
+				return kb.batch(asRecord(request.payload));
+			}
+			case "knowledge.delete": {
+				const payload = asRecord(request.payload);
+				const kbId = typeof payload.kbId === "string" ? payload.kbId.trim() : "";
+				if (!kbId) throw new RemoteOperationError("invalid_frame", "kbId is required");
+				const relPath =
+					typeof payload.relPath === "string" && payload.relPath.trim() ? payload.relPath.trim() : undefined;
+				await this.requireKnowledge().deleteTarget(kbId, relPath);
+				return { deleted: true };
+			}
+			case "knowledge.read": {
+				const payload = asRecord(request.payload);
+				const kbId = typeof payload.kbId === "string" ? payload.kbId.trim() : "";
+				const relPath = typeof payload.relPath === "string" ? payload.relPath.trim() : "";
+				if (!kbId || !relPath) throw new RemoteOperationError("invalid_frame", "kbId and relPath are required");
+				return await this.requireKnowledge().readFile(
+					kbId,
+					relPath,
+					payload.wiki === true,
+					knowledgeRange(payload),
+				);
+			}
+			case "team.catalog":
+				return await this.requireTeams().catalog();
+			case "team.members.update": {
+				const teams = this.requireTeams();
+				if (!teams.updateMembers) throw new RemoteOperationError("not_found", "Team editing is unavailable");
+				return teams.updateMembers(request.payload);
+			}
+			case "team.session.get": {
+				const payload = asRecord(request.payload);
+				const sessionId = typeof payload.sessionId === "string" ? payload.sessionId.trim() : "";
+				if (!sessionId) throw new RemoteOperationError("invalid_frame", "sessionId is required");
+				const coord =
+					typeof payload.coordinationSessionPath === "string" && payload.coordinationSessionPath.trim()
+						? payload.coordinationSessionPath.trim()
+						: undefined;
+				return await this.requireTeams().getSession(sessionId, coord);
+			}
+			case "team.session.create": {
+				const teamId =
+					typeof asRecord(request.payload).teamId === "string"
+						? (asRecord(request.payload).teamId as string).trim()
+						: "";
+				if (!teamId) throw new RemoteOperationError("invalid_frame", "teamId is required");
+				return await this.requireTeams().createSession(teamId);
+			}
+			case "team.session.send": {
+				const payload = asRecord(request.payload);
+				const sessionId = typeof payload.sessionId === "string" ? payload.sessionId.trim() : "";
+				const text = typeof payload.text === "string" ? payload.text.trim() : "";
+				if (!sessionId || !text) throw new RemoteOperationError("invalid_frame", "sessionId and text are required");
+				const targetMemberIds = Array.isArray(payload.targetMemberIds)
+					? payload.targetMemberIds.filter((id): id is string => typeof id === "string" && id.trim().length > 0)
+					: undefined;
+				await this.requireTeams().sendMessage(sessionId, text, targetMemberIds);
+				return { accepted: true };
+			}
+			case "team.session.abort": {
+				const sessionId =
+					typeof asRecord(request.payload).sessionId === "string"
+						? (asRecord(request.payload).sessionId as string).trim()
+						: "";
+				if (!sessionId) throw new RemoteOperationError("invalid_frame", "sessionId is required");
+				await this.requireTeams().abortSession(sessionId);
+				return { aborted: true };
+			}
+			case "team.session.rename": {
+				const teams = this.requireTeams();
+				if (!teams.renameSession) {
+					throw new RemoteOperationError("not_found", "Team session rename is not available on this desktop");
+				}
+				const payload = asRecord(request.payload);
+				const sessionId = typeof payload.sessionId === "string" ? payload.sessionId.trim() : "";
+				const title = typeof payload.title === "string" ? payload.title.trim().slice(0, MAX_TITLE_LENGTH) : "";
+				if (!sessionId || !title) {
+					throw new RemoteOperationError("invalid_frame", "sessionId and title are required");
+				}
+				const coord =
+					typeof payload.coordinationSessionPath === "string" && payload.coordinationSessionPath.trim()
+						? payload.coordinationSessionPath.trim()
+						: undefined;
+				await teams.renameSession(sessionId, title, coord);
+				return { renamed: true };
+			}
+			case "team.session.delete": {
+				const teams = this.requireTeams();
+				if (!teams.deleteSession) {
+					throw new RemoteOperationError("not_found", "Team session delete is not available on this desktop");
+				}
+				const payload = asRecord(request.payload);
+				const sessionId = typeof payload.sessionId === "string" ? payload.sessionId.trim() : "";
+				if (!sessionId) throw new RemoteOperationError("invalid_frame", "sessionId is required");
+				const coord =
+					typeof payload.coordinationSessionPath === "string" && payload.coordinationSessionPath.trim()
+						? payload.coordinationSessionPath.trim()
+						: undefined;
+				await teams.deleteSession(sessionId, coord);
+				return { deleted: true };
+			}
+			case "batch.create": {
+				const batch = this.requireBatchTasks();
+				if (!batch.createProject) throw new RemoteOperationError("not_found", "Batch creation is unavailable");
+				const input = await this.batchInput(asRecord(request.payload));
+				return batch.createProject(input);
+			}
+			case "batch.list":
+				return { projects: await this.requireBatchTasks().listProjects() };
+			case "batch.action": {
+				const payload = asRecord(request.payload);
+				const action = payload.action;
+				const projectId = typeof payload.projectId === "string" ? payload.projectId.trim() : "";
+				const allowed: readonly RemoteBatchAction[] = [
+					"start_project",
+					"stop_project",
+					"reset_project",
+					"run_task",
+					"retry_task",
+					"stop_task",
+					"resume_task",
+					"delete_task",
+					"delete_project",
+				];
+				if (typeof action !== "string" || !allowed.includes(action as RemoteBatchAction) || !projectId) {
+					throw new RemoteOperationError("invalid_frame", "valid action and projectId are required");
+				}
+				const taskId =
+					typeof payload.taskId === "string" && payload.taskId.trim() ? payload.taskId.trim() : undefined;
+				if (
+					(action === "run_task" ||
+						action === "retry_task" ||
+						action === "stop_task" ||
+						action === "resume_task" ||
+						action === "delete_task") &&
+					!taskId
+				) {
+					throw new RemoteOperationError("invalid_frame", "taskId is required for task actions");
+				}
+				await this.requireBatchTasks().runAction(action as RemoteBatchAction, projectId, taskId);
+				return { ok: true };
+			}
+			case "session.archive": {
+				const payload = asRecord(request.payload);
+				const archived = payload.archived === true;
+				const archives = this.options.archives;
+				if (!archives?.set) throw new RemoteOperationError("not_found", "Session archiving is not available");
+				const rawPath = typeof payload.path === "string" && payload.path.trim() ? payload.path.trim() : undefined;
+				if (!archived && rawPath) {
+					archives.set(rawPath, false);
+					this.summariesCache = undefined;
+					this.scheduleListRefresh();
+					return { archived: false };
+				}
+				const handle = this.requireHandle(request.sessionId);
+				const title = (await this.summaryFor(handle)).title || undefined;
+				archives.set(handle.path, archived, title);
+				this.summariesCache = undefined;
+				this.scheduleListRefresh();
+				return { archived };
+			}
+			case "session.archived.list": {
+				const archives = this.options.archives;
+				if (!archives) return { sessions: [] };
+				const projects = await this.options.listProjects().catch(() => []);
+				const rows: RemoteArchivedSession[] = [];
+				for (const [sessionPath, entry] of archives.list()) {
+					const rec = asRecord(entry);
+					const matchedProject = projects.find((p) => sessionPath.startsWith(p.cwd));
+					const isConv = sessionPath.startsWith(this.options.conversationCwd);
+					rows.push({
+						id: keyForPath(sessionPath),
+						path: sessionPath,
+						title:
+							typeof rec.title === "string" && rec.title.trim()
+								? rec.title.trim()
+								: (sessionPath.split(/[\\/]/).pop() ?? sessionPath),
+						projectCwd: matchedProject?.cwd ?? (isConv ? this.options.conversationCwd : ""),
+						projectName: matchedProject?.name ?? (isConv ? this.options.conversationLabel : ""),
+						archivedAt: typeof rec.archivedAt === "number" ? rec.archivedAt : 0,
+					});
+				}
+				rows.sort((a, b) => b.archivedAt - a.archivedAt);
+				return { sessions: rows };
+			}
+			case "session.space": {
+				const handle = this.requireHandle(request.sessionId);
+				if (!this.options.spaces) throw new RemoteOperationError("not_found", "Workspaces are not available");
+				const rawSpace = asRecord(request.payload).spaceId;
+				const spaceId =
+					typeof rawSpace === "string" && rawSpace.trim() && rawSpace !== MAIN_SPACE ? rawSpace.trim() : null;
+				if (spaceId) {
+					const catalog = await this.loadSpaces();
+					if (!this.spaceIdOf(catalog, spaceId)) {
+						throw new RemoteOperationError("not_found", "Workspace was not found");
+					}
+					await this.options.spaces.assignConversation(handle.path, spaceId);
+				} else if (this.options.spaces.removeConversation) {
+					await this.options.spaces.removeConversation(handle.path);
+				}
+				this.summariesCache = undefined;
+				this.scheduleListRefresh();
+				return { spaceId };
+			}
+			case "space.create": {
+				if (!this.options.spaces?.create) {
+					throw new RemoteOperationError("not_found", "Workspace creation is not available");
+				}
+				const payload = asRecord(request.payload);
+				const name = typeof payload.name === "string" ? payload.name.trim().slice(0, MAX_TITLE_LENGTH) : "";
+				if (!name) throw new RemoteOperationError("invalid_frame", "space name is required");
+				const rawIcon = asRecord(payload.icon);
+				const icon: { readonly kind: "solar" | "emoji"; readonly value: string } | undefined =
+					(rawIcon.kind === "solar" || rawIcon.kind === "emoji") &&
+					typeof rawIcon.value === "string" &&
+					rawIcon.value
+						? { kind: rawIcon.kind, value: rawIcon.value }
+						: undefined;
+				const space = await this.options.spaces.create(name, icon);
+				this.summariesCache = undefined;
+				this.scheduleListRefresh();
+				return { space };
+			}
+			case "space.rename": {
+				if (!this.options.spaces?.rename) {
+					throw new RemoteOperationError("not_found", "Workspace rename is not available");
+				}
+				const payload = asRecord(request.payload);
+				const id = typeof payload.id === "string" ? payload.id.trim() : "";
+				const name = typeof payload.name === "string" ? payload.name.trim().slice(0, MAX_TITLE_LENGTH) : "";
+				if (!id || id === MAIN_SPACE || !name) {
+					throw new RemoteOperationError("invalid_frame", "valid space id and name are required");
+				}
+				await this.options.spaces.rename(id, name);
+				this.summariesCache = undefined;
+				this.scheduleListRefresh();
+				return { renamed: true };
+			}
+			case "space.delete": {
+				if (!this.options.spaces?.delete) {
+					throw new RemoteOperationError("not_found", "Workspace deletion is not available");
+				}
+				const id =
+					typeof asRecord(request.payload).id === "string" ? (asRecord(request.payload).id as string).trim() : "";
+				if (!id || id === MAIN_SPACE) {
+					throw new RemoteOperationError("invalid_frame", "valid space id is required");
+				}
+				await this.options.spaces.delete(id);
+				this.summariesCache = undefined;
+				this.scheduleListRefresh();
+				return { deleted: true };
+			}
+			case "skill.uninstall": {
+				const name =
+					typeof asRecord(request.payload).name === "string"
+						? (asRecord(request.payload).name as string).trim()
+						: "";
+				if (!name) throw new RemoteOperationError("invalid_frame", "skill name is required");
+				if (!this.options.uninstallSkill) {
+					throw new RemoteOperationError("not_found", "Skill uninstall is not available on this desktop");
+				}
+				await this.options.uninstallSkill(name);
+				return { uninstalled: true };
+			}
+			case "skill.toggle": {
+				const name =
+					typeof asRecord(request.payload).name === "string"
+						? (asRecord(request.payload).name as string).trim()
+						: "";
+				if (!name) throw new RemoteOperationError("invalid_frame", "skill name is required");
+				if (!this.options.toggleSkill) {
+					throw new RemoteOperationError("not_found", "Skill toggle is not available on this desktop");
+				}
+				return await this.options.toggleSkill(name);
+			}
+			case "skill.install": {
+				const slug =
+					typeof asRecord(request.payload).slug === "string"
+						? (asRecord(request.payload).slug as string).trim()
+						: "";
+				if (!slug) throw new RemoteOperationError("invalid_frame", "skill slug is required");
+				if (!this.options.installSkill) {
+					throw new RemoteOperationError("not_found", "Skill install is not available on this desktop");
+				}
+				await this.options.installSkill(slug);
+				return { installed: true };
+			}
+			case "project.git.status": {
+				if (!this.options.gitStatus) {
+					throw new RemoteOperationError("not_found", "Git status is not available on this desktop");
+				}
+				const cwd = request.sessionId
+					? this.requireHandle(request.sessionId).cwd
+					: await this.skillScope(request.payload);
+				if (!cwd) {
+					return { isRepo: false, entries: [] };
+				}
+				return await this.options.gitStatus(cwd);
+			}
 		}
+	}
+
+	private requireKnowledge(): RemoteMirrorKnowledge {
+		if (!this.options.knowledge) {
+			throw new RemoteOperationError("not_found", "Knowledge base is not available on this desktop");
+		}
+		return this.options.knowledge;
+	}
+
+	private requireTeams(): RemoteMirrorTeams {
+		if (!this.options.teams) {
+			throw new RemoteOperationError("not_found", "Agent teams are not available on this desktop");
+		}
+		return this.options.teams;
+	}
+
+	private async batchInput(payload: Record<string, unknown>): Promise<RemoteBatchCreateRequest> {
+		const name = typeof payload.name === "string" ? payload.name.trim() : "";
+		const prompt = typeof payload.prompt === "string" ? payload.prompt.trim() : "";
+		const { folders, concurrency, executionMode } = payload;
+		if (
+			!name ||
+			name === "." ||
+			name === ".." ||
+			/[\\/:]|\p{Cc}/u.test(name) ||
+			!prompt ||
+			typeof concurrency !== "number" ||
+			!Number.isInteger(concurrency) ||
+			concurrency < 1 ||
+			concurrency > 64 ||
+			(executionMode !== "sandbox" && executionMode !== "full-access")
+		) {
+			throw new RemoteOperationError("invalid_frame", "Invalid batch project settings");
+		}
+		if (
+			!Array.isArray(folders) ||
+			!folders.length ||
+			!folders.every((folder): folder is string => typeof folder === "string" && isAbsolute(folder)) ||
+			new Set(folders).size !== folders.length
+		) {
+			throw new RemoteOperationError("invalid_frame", "Select distinct local projects");
+		}
+		const known = new Set((await this.options.listProjects()).map((project) => project.cwd));
+		if (folders.some((folder) => !known.has(folder) || folder === this.options.conversationCwd)) {
+			throw new RemoteOperationError("not_found", "A selected source project is no longer available");
+		}
+		return { name, prompt, folders, concurrency, executionMode };
+	}
+
+	private requireBatchTasks(): RemoteMirrorBatchTasks {
+		if (!this.options.batchTasks) {
+			throw new RemoteOperationError("not_found", "Batch tasks are not available on this desktop");
+		}
+		return this.options.batchTasks;
+	}
+
+	private async listResources(
+		payload: unknown,
+	): Promise<{ items: Awaited<ReturnType<typeof collectRemoteResources>> }> {
+		const request = readResourceListRequest(payload);
+		const sessions = await this.listSessions();
+		// Resource discovery scans only the most recent conversations, regardless of pins or pending reviews.
+		const refs = [...sessions]
+			.sort((a, b) => b.updatedAt - a.updatedAt)
+			.flatMap((summary) => {
+				const handle = this.handles.get(summary.id);
+				return handle ? [{ summary, cwd: handle.cwd }] : [];
+			});
+		const items = await collectRemoteResources(
+			refs,
+			(ref) => {
+				const handle = this.handles.get(ref.summary.id);
+				return handle ? this.readHistory(handle) : [];
+			},
+			async (cwd, path) => {
+				const { file } = await this.options.files.stat(cwd, { path });
+				return file;
+			},
+			{ request },
+		);
+		return { items };
 	}
 
 	private requirePluginViews(): NonNullable<DesktopRemoteMirrorOptions["pluginViews"]> {
@@ -545,6 +1658,19 @@ export class DesktopRemoteMirror {
 			throw new RemoteOperationError("not_found", "Memory is not available on this desktop");
 		}
 		return this.options.memory;
+	}
+
+	/** A completed run emits both record.updated and tasks.changed. Never send their contents. */
+	private scheduleAutomationChange(): void {
+		if (!this.automationDevices.size || this.automationTimer) return;
+		this.automationTimer = setTimeout(() => {
+			this.automationTimer = undefined;
+			for (const id of this.automationDevices) {
+				void this.options.emitTo(id, "automation.changed").catch((error: unknown) => {
+					log.debug("remote automation change delivery failed", { error: describe(error) });
+				});
+			}
+		}, this.coalesceMs);
 	}
 
 	private async emitPluginViews(): Promise<void> {
@@ -616,6 +1742,87 @@ export class DesktopRemoteMirror {
 		return this.spaceIdOf(catalog, membership);
 	}
 
+	private async latestAutomationSession(id: string): Promise<RemoteSessionSummary | null> {
+		const candidates = await this.requireAutomations().sessionCandidates(id);
+		if (!candidates.length) return null;
+		// A previously loaded handle may now point to an archived chat or a removed worktree.
+		const { sessions, complete } = await this.refreshSessionSummaries();
+		const visible = new Map(sessions.map((row) => [row.id, row]));
+		for (const key of candidates) {
+			const row = visible.get(key);
+			if (!row?.canBindAutomation) continue;
+			const handle = this.handles.get(key);
+			if (!handle) continue;
+			const access = await this.options.runtime.resolveSessionAccess(handle.path);
+			if (access?.readHistory && access.resume && this.handles.get(key) === handle) return row;
+		}
+		if (!complete)
+			throw new RemoteOperationError("internal_error", "Could not check all scheduled conversations", true);
+		return null;
+	}
+
+	private async automationTarget(
+		payload: Record<string, unknown>,
+		sessionId: string | undefined,
+		projectCwd: string | null | undefined,
+	): Promise<AutomationRunTarget> {
+		if (
+			!projectCwd ||
+			payload.sessionId !== undefined ||
+			payload.sessionPath !== undefined ||
+			payload.boundSessionId !== undefined ||
+			payload.runTarget !== undefined
+		)
+			throw new RemoteOperationError("invalid_frame", "An explicit project and a valid target are required");
+		if (payload.target === "existing") {
+			if (!sessionId || payload.agentProfileId !== undefined)
+				throw new RemoteOperationError(
+					"invalid_frame",
+					"Choose an existing conversation without overriding its expert",
+				);
+			const binding = await this.automationBinding(this.requireHandle(sessionId), projectCwd);
+			return { mode: "same-session", ...binding };
+		}
+		if (sessionId !== undefined || (payload.target !== "fresh" && payload.target !== "dedicated"))
+			throw new RemoteOperationError("invalid_frame", "Invalid automation target");
+		await this.requireKnownProject(projectCwd);
+		return payload.target === "fresh"
+			? { mode: "new-session", projectCwd }
+			: { mode: "same-session", projectCwd, sessionPath: null };
+	}
+
+	private async automationBinding(handle: SessionHandle, projectCwd: string): Promise<AutomationBinding> {
+		const denied = new RemoteOperationError("forbidden", "This session cannot be used for scheduled tasks");
+		if (projectCwd !== handle.projectCwd) throw denied;
+		await this.requireKnownProject(projectCwd);
+		// Do not trust the phone's potentially stale list, or a handle retained after removal.
+		const { path } = handle;
+		const entries = await this.options.conversations.listSessions(projectCwd);
+		const entry = entries.find((item) => item.path === path);
+		if (!entry) throw new RemoteOperationError("not_found", "Desktop session was not found");
+		const access = await this.options.runtime.resolveSessionAccess(path);
+		if (
+			this.handles.get(handle.key) !== handle ||
+			handle.path !== path ||
+			handle.projectCwd !== projectCwd ||
+			!entry.access.readHistory ||
+			!entry.access.resume ||
+			!access?.readHistory ||
+			!access.resume ||
+			this.options.archives?.list().has(path) ||
+			this.options.worktrees?.label(entry.cwd)?.removed
+		)
+			throw denied;
+		return { projectCwd, sessionPath: path };
+	}
+
+	private async requireKnownProject(cwd: string | undefined): Promise<void> {
+		if (cwd === undefined || cwd === this.options.conversationCwd) return;
+		if (!(await this.options.listProjects()).some((item) => item.cwd === cwd)) {
+			throw new RemoteOperationError("not_found", "The selected project is no longer available");
+		}
+	}
+
 	private async listProjects(): Promise<{ projects: RemoteProjectSummary[]; spaces?: RemoteSpace[] }> {
 		const projects = await this.options.listProjects();
 		const sessions = await this.listSessions();
@@ -645,6 +1852,11 @@ export class DesktopRemoteMirror {
 	private async listSessions(): Promise<RemoteSessionSummary[]> {
 		const cached = this.summariesCache;
 		if (cached && this.now() - cached.at < 1_500) return cached.sessions;
+		return (await this.refreshSessionSummaries()).sessions;
+	}
+
+	private async refreshSessionSummaries(): Promise<{ sessions: RemoteSessionSummary[]; complete: boolean }> {
+		let complete = true;
 		const projects = await this.options.listProjects();
 		const roots: RemoteMirrorProject[] = [
 			{ cwd: this.options.conversationCwd, name: this.options.conversationLabel },
@@ -652,6 +1864,7 @@ export class DesktopRemoteMirror {
 		];
 		const running = new Set(this.options.runtime.getRunningSessionPaths());
 		const waiting = this.pendingQuestionPaths();
+		const reviews = this.pendingReviewPaths();
 		const pins = this.options.pins.list();
 		const archives = this.options.archives?.list();
 		const catalog = await this.loadSpaces();
@@ -662,23 +1875,36 @@ export class DesktopRemoteMirror {
 				entries = await this.options.conversations.listSessions(root.cwd);
 			} catch (error) {
 				log.debug("remote mirror could not list a project", { error: describe(error) });
+				complete = false;
 				continue;
 			}
 			for (const entry of entries) {
 				if (!entry.access.readHistory) continue;
-				if (this.options.archives?.list().has(entry.path)) continue;
 				if (archives?.has(entry.path)) continue;
 				const handle = this.registerHandle(entry.path, entry.cwd, root);
 				summaries.push(
-					this.summarize(handle, entry, running, waiting, pins.get(entry.path), this.spaceIdFor(catalog, handle)),
+					this.summarize(
+						handle,
+						entry,
+						running,
+						waiting,
+						reviews.has(entry.path),
+						pins.get(entry.path),
+						this.spaceIdFor(catalog, handle),
+					),
 				);
 			}
 		}
-		summaries.sort((a, b) => b.updatedAt - a.updatedAt);
-		// Pinned sessions stay listed however old they are; the phone keeps them on top.
-		const sessions = summaries.filter((session, index) => index < MAX_LIST || session.pinnedAt !== undefined);
-		this.summariesCache = { at: this.now(), sessions };
-		return sessions;
+		// Pending decisions must be reachable even on clients that only read the first page.
+		summaries.sort(
+			(a, b) =>
+				Number(b.status === "waiting_input") - Number(a.status === "waiting_input") ||
+				(b.pinnedAt ?? 0) - (a.pinnedAt ?? 0) ||
+				b.updatedAt - a.updatedAt ||
+				a.id.localeCompare(b.id),
+		);
+		this.summariesCache = { at: this.now(), sessions: summaries };
+		return { sessions: summaries, complete };
 	}
 
 	private summarize(
@@ -686,6 +1912,7 @@ export class DesktopRemoteMirror {
 		entry: DesktopSessionHistoryInfo,
 		running: Set<string>,
 		waiting: Set<string>,
+		pendingPlanReview: boolean,
 		pinnedAt: number | undefined,
 		spaceId: string | undefined,
 	): RemoteSessionSummary {
@@ -696,9 +1923,16 @@ export class DesktopRemoteMirror {
 			projectCwd: handle.projectCwd,
 			projectName: handle.projectName,
 			title: (entry.name ?? entry.firstMessage ?? "").trim(),
+			...(this.options.automations && entry.access.resume && !worktree?.removed ? { canBindAutomation: true } : {}),
 			preview: entry.lastMessagePreview,
 			updatedAt: entry.modifiedAt,
-			status: waiting.has(handle.path) ? "waiting_input" : running.has(handle.path) ? "running" : "idle",
+			...(pendingPlanReview ? { pendingPlanReview: true } : {}),
+			status:
+				pendingPlanReview || waiting.has(handle.path)
+					? "waiting_input"
+					: running.has(handle.path)
+						? "running"
+						: "idle",
 			live: tracked !== undefined || running.has(handle.path),
 			...(pinnedAt === undefined ? {} : { pinnedAt }),
 			...(spaceId ? { spaceId } : {}),
@@ -721,6 +1955,7 @@ export class DesktopRemoteMirror {
 			title: "",
 			updatedAt: this.now(),
 			status: state.status,
+			...(state.pendingPlanReview ? { pendingPlanReview: true } : {}),
 			live: handle.sessionId !== undefined,
 			...(spaceId ? { spaceId } : {}),
 			...(worktree ? { worktree } : {}),
@@ -766,6 +2001,8 @@ export class DesktopRemoteMirror {
 		if (tracked) this.untrack(tracked, true);
 		this.handles.delete(handle.key);
 		this.handlesByPath.delete(handle.path);
+		this.activity.forget(handle.key);
+		this.options.queueDrafts.forgetSession(handle.key);
 		for (const [id, upload] of this.uploads) if (upload.sessionKey === handle.key) this.uploads.delete(id);
 		this.summariesCache = undefined;
 	}
@@ -778,10 +2015,82 @@ export class DesktopRemoteMirror {
 
 	// ---- live sessions ----
 
-	private async createSession(
-		projectCwd: string | undefined,
-		spaceId: string | undefined,
-	): Promise<RemoteSessionSummary> {
+	private async changeHistory(
+		{ handle, sessionId }: TrackedSession,
+		payload: Record<string, unknown>,
+	): Promise<RemoteResponsePayloads["session.versions.change"]> {
+		const { runtime, conversations } = this.options;
+		const change = versionChange(payload);
+		if (
+			this.changingGoals.has(handle.key) ||
+			this.changingHistory.has(handle.key) ||
+			this.isRunning(handle) ||
+			this.pendingQuestion(handle) ||
+			this.pendingReview(handle) ||
+			runtime.getQueueState(sessionId).entries.length
+		)
+			return { status: "busy" };
+		const { version, entries, leaf } = messageVersions(runtime.getFullHistory(sessionId));
+		const target = entries.find((entry) => entry.message.entryId === change.entryId);
+		if (!target || !leaf || version !== change.version) return { status: "conflict" };
+		this.changingHistory.add(handle.key);
+		try {
+			if (change.action === "fork") {
+				const { path } = await runtime.forkSession(sessionId, change.entryId);
+				if (this.options.isConversationCwd(handle.cwd)) {
+					await this.assignToSpace(path, this.spaceIdFor(await this.loadSpaces(), handle));
+				}
+				const fork = this.registerHandle(path, handle.cwd, { cwd: handle.projectCwd, name: handle.projectName });
+				emitConversationListChanged({ cwd: handle.projectCwd, sessionPath: path });
+				this.scheduleListRefresh();
+				return { status: "forked", session: await this.summaryFor(fork) };
+			}
+			if ((change.action === "delete" || change.action === "edit") && !target.message.canEdit)
+				throw new RemoteOperationError("forbidden", "Manage this message on the desktop");
+			if (change.action === "delete") {
+				await runtime.deleteMessage(sessionId, change.entryId);
+			} else if (change.action === "edit") {
+				const sent = await editAsBranch(
+					runtime,
+					sessionId,
+					change.entryId,
+					leaf,
+					prepareRemotePrompt(change.text),
+					(prompt) => conversations.promptInteractiveSession(sessionId, prompt, handle.cwd),
+					(error) => {
+						log.warn("remote edited prompt failed", { error: describe(error) });
+						void this.emitState(handle.key, {
+							status: "error",
+							error: { code: "turn_failed", message: safeErrorMessage(error) },
+						});
+					},
+				);
+				if (!sent) return { status: "failed" };
+			} else {
+				const sibling = target.siblings[target.message.index + (change.action === "previous" ? -1 : 1)];
+				if (!sibling) return { status: "conflict" };
+				await runtime.switchBranch(sessionId, sibling);
+			}
+			emitConversationListChanged({ cwd: handle.projectCwd, sessionPath: handle.path, historyChanged: true });
+			await this.emitState(handle.key, { ...this.stateFor(handle), historyChanged: true });
+			this.scheduleListRefresh();
+			return { status: "changed" };
+		} finally {
+			this.changingHistory.delete(handle.key);
+		}
+	}
+
+	private async createSession({
+		projectCwd,
+		spaceId,
+		worktreePath,
+		agentProfileId,
+	}: {
+		projectCwd?: string;
+		spaceId?: string;
+		worktreePath?: string;
+		agentProfileId?: string;
+	}): Promise<RemoteSessionSummary> {
 		const cwd = projectCwd ?? this.options.conversationCwd;
 		const projects = await this.options.listProjects();
 		const root =
@@ -790,10 +2099,12 @@ export class DesktopRemoteMirror {
 				: projects.find((project) => project.cwd === cwd);
 		if (!root) throw new RemoteOperationError("not_found", "Project is not open on the desktop");
 		const session = await this.options.conversations.createSession(
-			{ cwd },
+			{ cwd, ...(worktreePath ? { worktreePath } : {}), ...(agentProfileId ? { agentProfileId } : {}) },
 			root.cwd === this.options.conversationCwd ? "conversation" : "other",
 			"interactive",
 		);
+		if (agentProfileId && session.agentProfileId !== agentProfileId)
+			throw new RemoteOperationError("not_found", "The selected agent could not be bound");
 		if (root.cwd === this.options.conversationCwd) await this.assignToSpace(session.sessionPath, spaceId);
 		const handle = this.registerHandle(session.sessionPath, session.cwd, root);
 		this.adopt(handle, session, true);
@@ -838,6 +2149,7 @@ export class DesktopRemoteMirror {
 			thinkingBuffer: "",
 			pendingToolUpdates: new Map(),
 			observedText: "",
+			committedUsers: new Set(),
 			lastUserTimestamp: lastUserTimestamp(this.options.runtime.getMessages(session.sessionId)),
 			pinned,
 		};
@@ -858,21 +2170,36 @@ export class DesktopRemoteMirror {
 
 	// ---- uploads & settings ----
 
-	private async upload(handle: SessionHandle, payload: Record<string, unknown>): Promise<string> {
+	private async upload(
+		handle: SessionHandle,
+		payload: Record<string, unknown>,
+		deviceId?: string,
+	): Promise<{ uploadId: string } | RemoteUploadProgress> {
 		const kind = payload.kind === "image" || payload.kind === "file" ? payload.kind : undefined;
 		const name = typeof payload.name === "string" ? payload.name : "";
 		const mimeType = typeof payload.mimeType === "string" ? payload.mimeType : "application/octet-stream";
-		const data = typeof payload.data === "string" ? payload.data : "";
-		if (!kind || !data) throw new RemoteOperationError("invalid_frame", "upload kind and data are required");
-		const bytes = Buffer.from(data, "base64");
-		if (bytes.byteLength === 0 || bytes.byteLength > REMOTE_MAX_UPLOAD_BYTES) {
-			throw new RemoteOperationError("invalid_frame", "upload is empty or too large");
-		}
+		if (!kind) throw new RemoteOperationError("invalid_frame", "upload kind is required");
+		const bytes = this.chunks.accept(payload, deviceId, ["session", handle.key, kind, name, mimeType]);
+		if (!Buffer.isBuffer(bytes)) return bytes;
 		const path = await this.options.saveUpload(handle.key, { kind, name, mimeType, bytes });
 		this.dropStaleUploads();
 		const uploadId = randomUUID();
 		this.uploads.set(uploadId, { sessionKey: handle.key, ref: { kind, path }, at: this.now() });
-		return uploadId;
+		return { uploadId };
+	}
+
+	private async sessionFileDirectory(handle: SessionHandle): Promise<string> {
+		const cwd = handle.cwd;
+		const access = await this.options.runtime.resolveSessionAccess(handle.path);
+		if (
+			!access?.readHistory ||
+			!access.resume ||
+			handle.cwd !== cwd ||
+			this.handles.get(handle.key) !== handle ||
+			cwd === this.options.conversationCwd
+		)
+			throw new RemoteOperationError("forbidden", "Session directory unavailable");
+		return cwd;
 	}
 
 	/** Resolves a prompt's upload ids; each id is used once and only for the session it was uploaded to. */
@@ -899,23 +2226,7 @@ export class DesktopRemoteMirror {
 	}
 
 	private modelOptions(sessionId: string): RemoteModelOption[] {
-		return this.options.runtime.readSessionAvailableModels(sessionId).map((model) => {
-			const preset = getModelReasoningPreset(model);
-			// Same menu as the desktop: "off" (or the model's own "none") comes first.
-			const levels = preset
-				? preset.levels.includes("none")
-					? ["none", ...preset.levels.filter((level) => level !== "none" && level !== "off")]
-					: ["off", ...preset.levels.filter((level) => level !== "off")]
-				: [];
-			return {
-				key: `${model.provider}/${model.id}`,
-				name: model.name || model.id,
-				provider: model.provider,
-				thinkingLevels: levels,
-				defaultThinkingLevel: preset?.default,
-				supportsImage: model.input.includes("image"),
-			};
-		});
+		return remoteModelOptions(this.options.runtime.readSessionAvailableModels(sessionId));
 	}
 
 	private async configure(sessionId: string, payload: Record<string, unknown>): Promise<void> {
@@ -945,23 +2256,50 @@ export class DesktopRemoteMirror {
 		text: string,
 		prepared: PromptRequest,
 		uploadIds: unknown,
-	): Promise<void> {
+		behavior?: PromptRequest["streamingBehavior"],
+		references?: unknown,
+	): Promise<RemoteResponsePayloads["session.prompt"]> {
 		const tracked = await this.ensureOpen(handle, true);
-		if (this.options.runtime.getState(tracked.sessionId).isStreaming) {
+		const runtime = this.options.runtime;
+		let selected: PromptAttachmentRef[] = [];
+		if (references !== undefined) {
+			const service = this.options.fileReferences;
+			if (!service) throw new RemoteOperationError("not_found", "File references unavailable");
+			const cwd = await this.sessionFileDirectory(handle);
+			selected = await service.resolve(cwd, references);
+			if (this.handles.get(handle.key) !== handle || handle.cwd !== cwd || this.changingHistory.has(handle.key))
+				throw new RemoteOperationError("file_changed", "Session changed");
+		}
+		if (this.changingGoals.has(handle.key)) throw new RemoteOperationError("busy", "Changing goal", true);
+		if (behavior) {
+			this.assertQueueAvailable(handle);
+			if (runtime.getQueueState(tracked.sessionId).paused) {
+				throw new RemoteOperationError("busy", "Resume the paused queue before adding a follow-up", true);
+			}
+		}
+		if (!behavior && runtime.getState(tracked.sessionId).isStreaming) {
 			throw new RemoteOperationError("busy", "Desktop session is already processing a turn", true);
 		}
 		// Only now: a prompt refused above must leave its uploads for the retry.
-		const attachments = this.takeUploads(handle, uploadIds);
+		const attachments = [...(prepared.attachments ?? []), ...this.takeUploads(handle, uploadIds), ...selected];
+		const prompt = attachments.length > 0 ? { ...prepared, attachments } : prepared;
+		if (behavior) {
+			// The turn may have ended while attachments were uploading. The kernel
+			// decides atomically whether to enqueue; idle falls through to normal admission.
+			const result = await runtime.queuePromptIfRunning(tracked.sessionId, {
+				...prompt,
+				streamingBehavior: behavior,
+			});
+			if (result.status === "queued") {
+				return { accepted: true, queued: true, ...this.queueFor(tracked.sessionId) };
+			}
+		}
 		tracked.pendingUserText = prepared.text;
 		const at = this.now();
 		await this.emitMessage(handle.key, { kind: "user", text, at });
 		await this.emitState(handle.key, { status: "running" });
 		void this.options.conversations
-			.promptInteractiveSession(
-				tracked.sessionId,
-				attachments.length > 0 ? { ...prepared, attachments } : prepared,
-				handle.cwd,
-			)
+			.promptInteractiveSession(tracked.sessionId, prompt, handle.cwd)
 			.catch(async (error: unknown) => {
 				log.warn("remote prompt failed", { error: describe(error) });
 				await this.emitState(handle.key, {
@@ -969,6 +2307,7 @@ export class DesktopRemoteMirror {
 					error: { code: "turn_failed", message: safeErrorMessage(error) },
 				});
 			});
+		return { accepted: true, ...(behavior ? { queued: false } : {}) };
 	}
 
 	private async handleRunningChanged(sessionPath: string, running: boolean, sessionId?: string): Promise<void> {
@@ -1005,6 +2344,7 @@ export class DesktopRemoteMirror {
 
 	private handleRuntimeEvent(tracked: TrackedSession, event: SessionEvent): void {
 		const key = tracked.handle.key;
+		this.activity.observe(key, event);
 		if (event.channel === "assistant") {
 			if (event.type === "text_delta") {
 				this.bufferDelta(tracked, "assistant", event.delta);
@@ -1047,6 +2387,32 @@ export class DesktopRemoteMirror {
 			return;
 		}
 		switch (event.type) {
+			case "session.extension": {
+				const goal = readCodingAgentGoalObservation(event);
+				if (goal !== undefined)
+					void this.emitState(key, { ...this.stateFor(tracked.handle), goal: presentGoal(goal) });
+				return;
+			}
+			case "queue.changed":
+				void this.emitState(key, { ...this.stateFor(tracked.handle), queue: presentRemoteQueue(event) });
+				return;
+			case "conversation.message.appended": {
+				const message = event.message;
+				if (message.role !== "user" || tracked.committedUsers.has(event.messageId)) return;
+				tracked.committedUsers.add(event.messageId);
+				if (tracked.committedUsers.size > 128) {
+					const oldest = tracked.committedUsers.values().next().value;
+					if (oldest !== undefined) tracked.committedUsers.delete(oldest);
+				}
+				const text = textOf(message.content);
+				const replayed = tracked.replayedUser?.at === message.timestamp && tracked.replayedUser.text === text;
+				tracked.replayedUser = undefined;
+				if (replayed) return;
+				tracked.lastUserTimestamp = Math.max(tracked.lastUserTimestamp, message.timestamp);
+				this.flush(tracked);
+				this.emitUserOnce(tracked, text, message.timestamp);
+				return;
+			}
 			case "tool.start":
 				this.flush(tracked);
 				void this.emitTool(key, {
@@ -1169,14 +2535,16 @@ export class DesktopRemoteMirror {
 			if (message.timestamp <= tracked.lastUserTimestamp) return;
 			tracked.lastUserTimestamp = message.timestamp;
 			const text = textOf(message.content);
-			if (tracked.pendingUserText !== undefined && tracked.pendingUserText === text) {
-				tracked.pendingUserText = undefined;
-				return;
-			}
-			tracked.pendingUserText = undefined;
-			void this.emitMessage(tracked.handle.key, { kind: "user", text, at: message.timestamp });
+			tracked.replayedUser = { at: message.timestamp, text };
+			this.emitUserOnce(tracked, text, message.timestamp);
 			return;
 		}
+	}
+
+	private emitUserOnce(tracked: TrackedSession, text: string, at: number): void {
+		const echoed = tracked.pendingUserText === text;
+		tracked.pendingUserText = undefined;
+		if (!echoed) void this.emitMessage(tracked.handle.key, { kind: "user", text, at });
 	}
 
 	private bufferDelta(tracked: TrackedSession, channel: "assistant" | "thinking", delta: string): void {
@@ -1234,18 +2602,152 @@ export class DesktopRemoteMirror {
 	}
 
 	private scheduleListRefresh(): void {
+		this.summariesCache = undefined;
 		if (!this.started || this.listTimer) return;
 		this.listTimer = setTimeout(() => {
 			this.listTimer = undefined;
 			this.summariesCache = undefined;
 			void this.listSessions()
-				.then((sessions) => this.options.emit("session.list", { sessions }))
+				.then((sessions) => this.options.emit("session.list", pageSessions(sessions)))
 				.catch((error: unknown) => log.debug("remote list refresh failed", { error: describe(error) }));
 		}, this.listRefreshMs);
 		this.listTimer.unref?.();
 	}
 
 	// ---- questions ----
+
+	private async handlePlanReviewChanged(sessionId: string): Promise<void> {
+		this.scheduleListRefresh();
+		const handle = await this.handleForSessionId(sessionId);
+		if (!handle) return;
+		const state = this.stateFor(handle);
+		await this.emitState(handle.key, state);
+	}
+
+	private async readSessionActivity(handle: SessionHandle): Promise<RemoteSessionActivitySnapshot> {
+		const base = this.activity.snapshot(handle.key, this.readHistory(handle));
+		const sessionId = this.pendingReview(handle)?.sessionId ?? handle.sessionId;
+		if (!sessionId) return base;
+		let permissionMode: string | undefined;
+		let plan = base.plan;
+		let todos: ReturnType<typeof mapTodoItems> | undefined;
+		let bashTasks: ReturnType<typeof mapBackgroundTasks> | undefined;
+		let subagents: ReturnType<typeof mapSubagents> | undefined;
+
+		if (this.options.runtime.invokeSessionExtensionSync) {
+			try {
+				const planState = this.options.runtime.invokeSessionExtensionSync(
+					sessionId,
+					CODING_AGENT_PLAN_MODE_STATE_READ,
+					undefined,
+				);
+				if (planState) {
+					permissionMode = planState.permissionMode;
+					if (planState.plan) {
+						plan = {
+							content: planState.plan.content,
+							status: planState.plan.status,
+							permissionMode: planState.permissionMode,
+						};
+					}
+				}
+			} catch {
+				// Extension may be unavailable for closed/legacy runtimes.
+			}
+		}
+
+		if (this.options.runtime.invokeSessionExtension) {
+			const [todoRaw, bgRaw, subRaw] = await Promise.all([
+				this.options.runtime
+					.invokeSessionExtension(sessionId, CODING_AGENT_TODO_READ, undefined)
+					.catch(() => undefined),
+				this.options.runtime
+					.invokeSessionExtension(sessionId, CODING_AGENT_BACKGROUND_TASKS_READ, undefined)
+					.catch(() => undefined),
+				this.options.runtime
+					.invokeSessionExtension(sessionId, CODING_AGENT_SUBAGENTS_READ, undefined)
+					.catch(() => undefined),
+			]);
+			if (Array.isArray(todoRaw)) todos = mapTodoItems(todoRaw);
+			if (Array.isArray(bgRaw)) bashTasks = mapBackgroundTasks(bgRaw);
+			if (Array.isArray(subRaw)) subagents = mapSubagents(subRaw);
+		}
+
+		const pendingPlan = this.pendingReview(handle);
+		return mergeLiveActivitySnapshot(base, {
+			plan: pendingPlan ? { content: pendingPlan.plan, status: "pending-review" } : plan,
+			permissionMode,
+			todos,
+			bashTasks,
+			subagents,
+			pendingPlanRequestId: pendingPlan?.requestId,
+		});
+	}
+
+	private async runActivityAction(
+		sessionId: string,
+		payload: Record<string, unknown>,
+	): Promise<{ ok: true; count?: number }> {
+		const action = payload.action as RemoteActivityAction;
+		switch (action) {
+			case "kill_task": {
+				const taskId = typeof payload.taskId === "string" ? payload.taskId.trim() : "";
+				if (!taskId) throw new RemoteOperationError("invalid_frame", "taskId is required");
+				if (!this.options.runtime.invokeSessionExtension) {
+					throw new RemoteOperationError("not_found", "Background task control is unavailable");
+				}
+				await this.options.runtime.invokeSessionExtension(sessionId, CODING_AGENT_BACKGROUND_TASK_KILL, { taskId });
+				return { ok: true };
+			}
+			case "interrupt_subagent": {
+				const taskId = typeof payload.taskId === "string" ? payload.taskId.trim() : "";
+				if (!taskId) throw new RemoteOperationError("invalid_frame", "taskId is required");
+				if (!this.options.runtime.invokeSessionExtension) {
+					throw new RemoteOperationError("not_found", "Subagent control is unavailable");
+				}
+				await this.options.runtime.invokeSessionExtension(sessionId, CODING_AGENT_SUBAGENT_INTERRUPT, {
+					target: taskId,
+				});
+				return { ok: true };
+			}
+			case "clear_finished": {
+				if (!this.options.runtime.invokeSessionExtension) {
+					throw new RemoteOperationError("not_found", "Task cleanup is unavailable");
+				}
+				const [t, s] = await Promise.all([
+					this.options.runtime
+						.invokeSessionExtension(sessionId, CODING_AGENT_BACKGROUND_TASKS_CLEAR_FINISHED, undefined)
+						.catch(() => 0),
+					this.options.runtime
+						.invokeSessionExtension(sessionId, CODING_AGENT_SUBAGENTS_CLEAR_FINISHED, undefined)
+						.catch(() => 0),
+				]);
+				return { ok: true, count: Number(t ?? 0) + Number(s ?? 0) };
+			}
+			case "clear_todos": {
+				if (!this.options.runtime.invokeSessionExtension) {
+					throw new RemoteOperationError("not_found", "Todo clear is unavailable");
+				}
+				await this.options.runtime.invokeSessionExtension(sessionId, CODING_AGENT_TODO_CLEAR, undefined);
+				return { ok: true };
+			}
+			case "set_permission_mode": {
+				const permissionMode = payload.permissionMode;
+				if (permissionMode !== "default" && permissionMode !== "plan") {
+					throw new RemoteOperationError("invalid_frame", "permissionMode must be default or plan");
+				}
+				if (!this.options.runtime.invokeSessionExtensionSync) {
+					throw new RemoteOperationError("not_found", "Permission mode control is unavailable");
+				}
+				this.options.runtime.invokeSessionExtensionSync(sessionId, CODING_AGENT_PERMISSION_MODE_SET, {
+					permissionMode,
+				});
+				return { ok: true };
+			}
+			default:
+				throw new RemoteOperationError("invalid_frame", "unsupported activity action");
+		}
+	}
 
 	private async handleQuestionAsked(request: CodingAgentQuestionFunctionRequest): Promise<void> {
 		const handle = await this.handleForSessionId(request.sessionId);
@@ -1273,6 +2775,15 @@ export class DesktopRemoteMirror {
 		return handle;
 	}
 
+	private pendingReviewPaths(): Set<string> {
+		const reviews = new Set<string>();
+		for (const pending of this.options.planReviews?.listPending() ?? []) {
+			const path = this.options.runtime.getSessionPath(pending.sessionId);
+			if (path) reviews.add(path);
+		}
+		return reviews;
+	}
+
 	private pendingQuestionPaths(): Set<string> {
 		const paths = new Set<string>();
 		for (const request of this.options.questions.listPendingQuestions()) {
@@ -1284,14 +2795,53 @@ export class DesktopRemoteMirror {
 
 	// ---- state & history ----
 
-	private stateFor(handle: SessionHandle): RemoteSessionState {
-		const pending = this.options.questions
+	private pendingReview(handle: SessionHandle): CodingAgentPlanReviewRequest | undefined {
+		return this.options.planReviews
+			?.listPending()
+			.find(
+				(review) =>
+					review.sessionId === handle.sessionId ||
+					this.options.runtime.getSessionPath(review.sessionId) === handle.path,
+			);
+	}
+
+	private queueFor(sessionId: string | undefined): Pick<RemoteSessionState, "queue"> {
+		if (!sessionId) return {};
+		try {
+			return { queue: presentRemoteQueue(this.options.runtime.getQueueState(sessionId)) };
+		} catch {
+			// A closed session can still be read from history.
+			return {};
+		}
+	}
+
+	private pendingQuestion(handle: SessionHandle, requestId?: string) {
+		return this.options.questions
 			.listPendingQuestions()
-			.find((request) => request.sessionId === handle.sessionId);
-		if (pending)
+			.find(
+				(request) =>
+					(!requestId || request.requestId === requestId) &&
+					(request.sessionId === handle.sessionId ||
+						this.options.runtime.getSessionPath(request.sessionId) === handle.path),
+			);
+	}
+
+	private assertQueueAvailable(handle: SessionHandle): void {
+		if (this.changingGoals.has(handle.key)) throw new RemoteOperationError("busy", "Changing goal", true);
+		if (this.pendingReview(handle) || this.pendingQuestion(handle)) {
+			throw new RemoteOperationError("busy", "Resolve the pending request before changing the queue", true);
+		}
+	}
+
+	private stateFor(handle: SessionHandle): RemoteSessionState {
+		const review = this.pendingReview(handle);
+		const pending = this.pendingQuestion(handle);
+		if (pending || review)
 			return {
 				status: "waiting_input",
-				pendingQuestion: toRemoteQuestion(pending),
+				...(review ? { pendingPlanReview: true } : {}),
+				...this.queueFor(handle.sessionId),
+				...(pending ? { pendingQuestion: toRemoteQuestion(pending) } : {}),
 				...this.modelFor(handle.sessionId),
 			};
 		if (!handle.sessionId) {
@@ -1305,6 +2855,7 @@ export class DesktopRemoteMirror {
 		}
 		return {
 			status: snapshot?.isStreaming ? "running" : "idle",
+			...this.queueFor(handle.sessionId),
 			...modelState(snapshot),
 			contextPercent: snapshot?.contextPercent ?? undefined,
 		};
@@ -1343,7 +2894,14 @@ export class DesktopRemoteMirror {
 	}
 
 	private async emitState(key: string, payload: RemoteSessionState): Promise<void> {
-		await this.options.emit("session.state", this.withPendingQuestion(key, payload), key);
+		const state = this.withPendingQuestion(key, payload);
+		const handle = this.handles.get(key);
+		const review = handle && this.pendingReview(handle);
+		await this.options.emit(
+			"session.state",
+			review ? { ...state, status: "waiting_input", pendingPlanReview: true } : state,
+			key,
+		);
 	}
 
 	/**
@@ -1353,10 +2911,8 @@ export class DesktopRemoteMirror {
 	 */
 	private withPendingQuestion(key: string, payload: RemoteSessionState): RemoteSessionState {
 		if (payload.status !== "running" && payload.status !== "thinking") return payload;
-		const pending = this.options.questions.listPendingQuestions().find((request) => {
-			const path = this.options.runtime.getSessionPath(request.sessionId);
-			return path !== undefined && keyForPath(path) === key;
-		});
+		const handle = this.handles.get(key);
+		const pending = handle && this.pendingQuestion(handle);
 		return pending ? { ...payload, status: "waiting_input", pendingQuestion: toRemoteQuestion(pending) } : payload;
 	}
 }

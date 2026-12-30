@@ -72,6 +72,56 @@ public enum SkillTokens {
 	}
 }
 
+/// Like the desktop scheduler, only the first @skill token is a picker selection.
+/// Keep the original separator so editing another field never reformats the instruction.
+public struct AutomationInstruction: Equatable, Sendable {
+	public var body: String
+	public private(set) var skill: SkillReference?
+	private var skillCwd: String?
+	private var prefix = ""
+
+	public init(_ prompt: String = "", cwd: String? = nil) {
+		guard let match = prompt.prefixMatch(of: /^@skill:(?:"([^"]+)"|([^\s"]+))(?:\s+|$)/),
+		      let name = match.1 ?? match.2 else {
+			body = prompt
+			return
+		}
+		skill = SkillReference(kind: .skill, name: String(name))
+		skillCwd = cwd
+		body = String(prompt[match.range.upperBound...])
+		prefix = String(match.0) + (match.0.last?.isWhitespace == true ? "" : " ")
+	}
+
+	public var prompt: String { (prefix + body).trimmingCharacters(in: .whitespacesAndNewlines) }
+
+	public func needsReview(cwd: String?) -> Bool { skill != nil && cwd != skillCwd }
+
+	public mutating func select(_ reference: SkillReference?, cwd: String?) {
+		skill = reference
+		skillCwd = cwd
+		prefix = reference.map { $0.token + " " } ?? ""
+	}
+}
+
+/// A leading slash only suggests a skill. Keep the rest, including Markdown whitespace,
+/// and leave the original instruction untouched until an option is chosen.
+public struct TaskSkillShortcut {
+	public let query: String
+	private let suffix: Substring
+
+	public init?(_ text: String) {
+		guard text.first == "/" else { return nil }
+		let key = text.dropFirst().prefix { !$0.isWhitespace }
+		guard !key.contains("/"), !key.contains("\\") else { return nil }
+		query = String(key)
+		suffix = text[key.endIndex...]
+	}
+
+	public func selecting(_ option: RemoteSkillOption, cwd: String?) -> AutomationInstruction {
+		AutomationInstruction(option.reference.token + suffix, cwd: cwd)
+	}
+}
+
 /// One project's skill list as the picker shows it.
 public struct SkillCatalog: Equatable, Sendable {
 	/// Nil until the first list arrives.
@@ -79,6 +129,11 @@ public struct SkillCatalog: Equatable, Sendable {
 	public var loading = false
 	/// The last fetch failed; `options` still holds the list before it, if any.
 	public var failed = false
+
+	public var forAutomation: SkillCatalog {
+		let active = options?.filter { $0.enabled && $0.kind == .skill }
+		return SkillCatalog(options: failed || loading ? nil : active, loading: loading, failed: failed)
+	}
 
 	public init(options: [RemoteSkillOption]? = nil, loading: Bool = false, failed: Bool = false) {
 		self.options = options

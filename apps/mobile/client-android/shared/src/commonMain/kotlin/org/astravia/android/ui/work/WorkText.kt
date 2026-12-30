@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import org.jetbrains.compose.resources.stringResource
 import org.astravia.android.domain.work.MirrorError
 import org.astravia.android.resources.Res
+import org.astravia.android.resources.session_agent_unavailable
 import org.astravia.android.resources.chat_compacting
 import org.astravia.android.resources.chat_level_high
 import org.astravia.android.resources.chat_level_low
@@ -15,8 +16,11 @@ import org.astravia.android.resources.chat_level_off
 import org.astravia.android.resources.chat_level_xhigh
 import org.astravia.android.resources.chat_retrying
 import org.astravia.android.resources.chat_today_at
+import org.astravia.android.resources.project_refs_changed
+import org.astravia.android.resources.recalled_unavailable
 import org.astravia.android.resources.work_error_not_connected
 import org.astravia.android.resources.work_error_unknown
+import org.astravia.android.resources.work_large_file_update
 import org.astravia.android.resources.work_untitled
 import java.util.Calendar
 
@@ -59,7 +63,11 @@ fun workSessionTitle(title: String?): String =
 @Composable
 fun MirrorError.message(): String =
     when (this) {
+        MirrorError.RecalledUnavailable -> stringResource(Res.string.recalled_unavailable)
+        MirrorError.AgentUnavailable -> stringResource(Res.string.session_agent_unavailable)
+        MirrorError.StaleReference -> stringResource(Res.string.project_refs_changed)
         MirrorError.NotConnected -> stringResource(Res.string.work_error_not_connected)
+        MirrorError.DesktopUpdateRequired -> stringResource(Res.string.work_large_file_update)
         MirrorError.Unknown -> stringResource(Res.string.work_error_unknown)
     }
 

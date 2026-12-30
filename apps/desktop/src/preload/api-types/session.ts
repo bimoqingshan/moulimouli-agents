@@ -82,6 +82,8 @@ export interface DesktopSessionStateSnapshot extends SessionStateSnapshot {
 }
 
 export interface DesktopCodingAgentSessionConfig extends SessionConfig {
+	/** A linked checkout for a new session. Its history stays in the parent project. */
+	readonly worktreePath?: string;
 	readonly scenario?: ConversationScenario;
 	readonly agentMode?: AgentMode;
 	/**
@@ -150,6 +152,7 @@ export interface DesktopSessionApi {
 	): () => void;
 	onSessionsChanged(
 		handler: (payload: {
+			historyChanged?: true;
 			cwd: string;
 			sessionPath: string;
 			session?: { id: string; cwd: string; firstMessage: string; modifiedAt: number };
@@ -241,6 +244,7 @@ export interface DesktopSessionApi {
 	callMcpAppTool(request: DesktopMcpAppToolCall): Promise<unknown>;
 	readMcpAppResource(request: DesktopMcpAppResourceRead): Promise<unknown>;
 	releaseMcpAppSurface(id: string): Promise<boolean>;
+	onSandboxGrantResolved(handler: (event: { requestId: string; sessionId: string }) => void): () => void;
 	onSandboxGrantRequest(handler: (request: CodingAgentSandboxAuthorizationFunctionRequest) => void): () => void;
 	respondToSandboxGrant(requestId: string, decision: CodingAgentSandboxAuthorizationDecision): Promise<void>;
 	listSandboxGrants(sessionId: string): Promise<RuntimeSandboxGrantInfo[]>;

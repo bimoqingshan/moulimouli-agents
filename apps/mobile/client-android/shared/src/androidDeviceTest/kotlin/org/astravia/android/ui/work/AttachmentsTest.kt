@@ -1,5 +1,6 @@
 package org.astravia.android.ui.work
 
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
@@ -18,7 +19,9 @@ import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Rule
 import org.junit.runner.RunWith
 import org.astravia.android.app.ThemeMode
+import kotlinx.coroutines.runBlocking
 import org.astravia.android.domain.remote.AttachmentKind
+import org.astravia.android.domain.remote.RemoteApi
 import org.astravia.android.domain.work.PromptAttachment
 import org.astravia.android.domain.work.PromptDraft
 import org.astravia.android.resources.Res
@@ -50,13 +53,13 @@ class AttachmentsTest {
         val pixels = IntArray(4000) { random.nextInt() or (0xFF shl 24) }
         for (y in 0 until 3000) big.setPixels(pixels.also { it.shuffle(random) }, 0, 4000, 0, y, 4000, 1)
 
-        val jpeg = assertNotNull(ImageDownscaler.jpeg(big, PromptDraft.MAX_ATTACHMENT_BYTES))
-        assertTrue(jpeg.size <= PromptDraft.MAX_ATTACHMENT_BYTES)
+        val jpeg = assertNotNull(ImageDownscaler.jpeg(big, RemoteApi.MAX_UPLOAD_BYTES))
+        assertTrue(jpeg.size <= RemoteApi.MAX_UPLOAD_BYTES)
         val decoded = assertNotNull(BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size))
         assertEquals(4f / 3f, decoded.width.toFloat() / decoded.height, 0.01f, "the picture keeps its shape")
 
         val small = Bitmap.createBitmap(640, 480, Bitmap.Config.ARGB_8888)
-        val kept = assertNotNull(ImageDownscaler.jpeg(small, PromptDraft.MAX_ATTACHMENT_BYTES))
+        val kept = assertNotNull(ImageDownscaler.jpeg(small, RemoteApi.MAX_UPLOAD_BYTES))
         assertEquals(640, BitmapFactory.decodeByteArray(kept, 0, kept.size).width, "a picture that fits is not shrunk")
     }
 
@@ -74,6 +77,28 @@ class AttachmentsTest {
         } finally {
             fits.delete()
             tooBig.delete()
+        }
+    }
+
+    @Test
+    fun pickerAndShareKeepTheOriginalFileAndReportEmptyStreams() = runBlocking {
+        val pdf = File(context.cacheDir, "sample.pdf")
+        val empty = File(context.cacheDir, "empty.pdf")
+        val bytes = ByteArray(RemoteApi.MAX_UPLOAD_BYTES + 1) { it.toByte() }
+        try {
+            pdf.writeBytes(bytes)
+            empty.writeBytes(byteArrayOf())
+            val picked = assertIs<AttachmentPick.Picked>(AttachmentReader.read(context, Uri.fromFile(pdf)))
+            assertTrue(bytes.contentEquals(picked.attachments.single().data))
+            assertEquals(AttachmentPick.ReadFailed, AttachmentReader.read(context, Uri.fromFile(empty)))
+            val intent = Intent(Intent.ACTION_SEND_MULTIPLE)
+                .putParcelableArrayListExtra(Intent.EXTRA_STREAM, arrayListOf(Uri.fromFile(pdf), Uri.fromFile(empty)))
+            val share = assertNotNull(readShare(context, intent))
+            assertTrue(bytes.contentEquals(share.attachments.single().data))
+            assertEquals(1, share.skipped)
+        } finally {
+            pdf.delete()
+            empty.delete()
         }
     }
 

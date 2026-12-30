@@ -35,6 +35,10 @@ export interface RemotePairingSettingsModel {
 		readonly online: boolean;
 		readonly status: string;
 		readonly desktopControl: boolean;
+		readonly fileWrite: boolean;
+		readonly fileManagement: boolean;
+		readonly projectManagement: boolean;
+		readonly approvals: boolean;
 	}[];
 	readonly error?: string;
 	readonly labels: {
@@ -60,6 +64,15 @@ export interface RemotePairingSettingsModel {
 		};
 		readonly devices: {
 			readonly desktop: string;
+			readonly fileWrite: string;
+			readonly fileManagement: string;
+			readonly projectManagement: string;
+			readonly projectScope: string;
+			readonly allowProjects: string;
+			readonly fileScope: string;
+			readonly allowFiles: string;
+			readonly cancelGrant: string;
+			readonly approvals: string;
 			readonly empty: string;
 			readonly emptyHint: string;
 			readonly revoke: string;
@@ -118,6 +131,10 @@ export interface RemotePairingSettingsModel {
 		readonly revokeDevice: (id: string) => void;
 		readonly setCloudEnabled: (enabled: boolean) => void;
 		readonly setDesktopControl: (id: string, enabled: boolean) => void;
+		readonly setFileWrite: (id: string, enabled: boolean) => void;
+		readonly setFileManagement: (id: string, enabled: boolean) => void;
+		readonly setProjectManagement: (id: string, enabled: boolean) => void;
+		readonly setApprovals: (id: string, enabled: boolean) => void;
 		/** Another relay, or the default one for `undefined`; false when it was refused. */
 		readonly setRelay: (url: string | undefined) => Promise<boolean>;
 		readonly testRelay: (url: string) => Promise<RemoteRelayTestResult>;
@@ -259,6 +276,15 @@ export function useRemotePairingSettingsModel(): RemotePairingSettingsModel {
 				emptyHint: t("remote.devices.emptyHint"),
 				revoke: t("remote.devices.revoke"),
 				desktop: t("remote.devices.desktop"),
+				fileWrite: t("remote.devices.fileWrite"),
+				fileManagement: t("remote.devices.fileManagement"),
+				projectManagement: t("remote.devices.projectManagement"),
+				projectScope: t("remote.devices.projectScope"),
+				allowProjects: t("remote.devices.allowProjects"),
+				fileScope: t("remote.devices.fileScope"),
+				allowFiles: t("remote.devices.allowFiles"),
+				cancelGrant: t("remote.devices.cancelGrant"),
+				approvals: t("remote.devices.approvals"),
 			},
 			pairing: {
 				create: t("remote.pairing.create"),
@@ -311,6 +337,10 @@ export function useRemotePairingSettingsModel(): RemotePairingSettingsModel {
 									? t("remote.devices.lastSeen", { time: new Date(device.lastSeenAt).toLocaleString() })
 									: t("remote.devices.neverSeen"),
 						desktopControl: device.desktopControl,
+						fileWrite: device.fileWrite === true,
+						fileManagement: device.fileManagement === true,
+						projectManagement: device.projectManagement === true,
+						approvals: device.approvals === true,
 					};
 				}),
 		[state.devices, t],
@@ -327,6 +357,12 @@ export function useRemotePairingSettingsModel(): RemotePairingSettingsModel {
 			createInvite: () => void run(() => window.astravia.remotePairing.createInvite(), "create"),
 			revokeDevice: (id) => void run(() => window.astravia.remotePairing.revokeDevice(id)),
 			setCloudEnabled: (enabled) => void run(() => window.astravia.remotePairing.setCloudEnabled(enabled)),
+			setFileWrite: (id, enabled) => void run(() => window.astravia.remotePairing.setFileWrite(id, enabled)),
+			setFileManagement: (id, enabled) =>
+				void run(() => window.astravia.remotePairing.setFileManagement(id, enabled)),
+			setProjectManagement: (id, enabled) =>
+				void run(() => window.astravia.remotePairing.setProjectManagement(id, enabled)),
+			setApprovals: (id, enabled) => void run(() => window.astravia.remotePairing.setApprovals(id, enabled)),
 			setDesktopControl: (id, enabled) =>
 				void run(() => window.astravia.remotePairing.setDesktopControl(id, enabled)),
 			setRelay: async (url) => {

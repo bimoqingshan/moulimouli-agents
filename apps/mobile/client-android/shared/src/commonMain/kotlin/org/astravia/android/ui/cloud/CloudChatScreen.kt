@@ -29,6 +29,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDownward
@@ -41,6 +42,7 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
@@ -63,6 +65,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -92,10 +95,16 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.stringResource
 import org.astravia.android.domain.cloud.CloudAgentMode
+import org.astravia.android.domain.cloud.CloudAssetCacheKey
 import org.astravia.android.domain.cloud.CloudAttachment
+import org.astravia.android.domain.cloud.CloudDraftResult
+import org.astravia.android.domain.cloud.requiresCloudUpload
+import org.astravia.android.domain.cloud.MAX_CLOUD_ATTACHMENTS
 import org.astravia.android.domain.cloud.CloudMarketSkill
 import org.astravia.android.domain.cloud.CloudMediaOptions
 import org.astravia.android.domain.cloud.CloudMessage
@@ -106,8 +115,36 @@ import org.astravia.android.domain.cloud.CloudToolCallRecord
 import org.astravia.android.domain.remote.AttachmentKind
 import org.astravia.android.domain.work.PromptAttachment
 import org.astravia.android.resources.Res
+import org.astravia.android.resources.chat_attach_too_many
+import org.astravia.android.resources.chat_camera_denied
+import org.astravia.android.resources.chat_camera_unavailable
+import org.astravia.android.resources.cloud_chat_file_invalid
+import org.astravia.android.resources.cloud_chat_preparing
+import org.astravia.android.resources.cloud_chat_upload_original
+import org.astravia.android.resources.cloud_document_no_text
+import org.astravia.android.resources.cloud_document_unreadable
+import org.astravia.android.resources.cloud_document_too_large
+import org.astravia.android.resources.cloud_document_unsupported
+import org.astravia.android.resources.cloud_document_unavailable
+import org.astravia.android.resources.cloud_document_busy
+import org.astravia.android.resources.cloud_document_preview
+import org.astravia.android.resources.cloud_document_partial
+import org.astravia.android.resources.cloud_document_read
+import org.astravia.android.resources.cloud_chat_upload_budget
+import org.astravia.android.resources.cloud_chat_upload_failed
+import org.jetbrains.compose.resources.pluralStringResource
 import org.astravia.android.resources.cancel
 import org.astravia.android.resources.close
+import org.astravia.android.resources.feedback_submit
+import org.astravia.android.resources.report_action
+import org.astravia.android.resources.report_detail_hint
+import org.astravia.android.resources.report_reason_copyright
+import org.astravia.android.resources.report_reason_illegal
+import org.astravia.android.resources.report_reason_inappropriate
+import org.astravia.android.resources.report_reason_misinformation
+import org.astravia.android.resources.report_reason_other
+import org.astravia.android.resources.report_submitted
+import org.astravia.android.resources.report_title
 import org.astravia.android.resources.cloud_agent_effort_auto
 import org.astravia.android.resources.cloud_agent_effort_high
 import org.astravia.android.resources.cloud_agent_effort_low
@@ -162,6 +199,7 @@ import org.astravia.android.resources.cloud_chat_exported
 import org.astravia.android.resources.cloud_chat_generating_image
 import org.astravia.android.resources.cloud_chat_greeting
 import org.astravia.android.resources.cloud_chat_image_generated
+import org.astravia.android.resources.cloud_chat_image_retry
 import org.astravia.android.resources.cloud_chat_image_tag
 import org.astravia.android.resources.cloud_chat_market_skills
 import org.astravia.android.resources.cloud_chat_no_models
@@ -214,8 +252,29 @@ import org.astravia.android.ui.work.rememberDictation
 import org.astravia.android.ui.work.rememberFileExport
 import org.astravia.android.ui.work.workColors
 
-private const val MAX_CLOUD_ATTACHMENTS = 4
-private const val MAX_TEXT_ATTACHMENT_BYTES = 48_000
+private const val MAX_CACHED_IMAGE_BITMAPS = 16
+
+private object CloudBitmapMemoryCache {
+    private val lock = Any()
+    private val lru = LinkedHashMap<String, ImageBitmap>(16, 0.75f, true)
+
+    fun get(key: String): ImageBitmap? {
+        if (key.isBlank()) return null
+        return synchronized(lock) { lru[key] }
+    }
+
+    fun put(key: String, bitmap: ImageBitmap) {
+        if (key.isBlank()) return
+        synchronized(lock) {
+            lru[key] = bitmap
+            val iter = lru.entries.iterator()
+            while (lru.size > MAX_CACHED_IMAGE_BITMAPS && iter.hasNext()) {
+                iter.next()
+                iter.remove()
+            }
+        }
+    }
+}
 
 @Composable
 fun CloudChatScreen(
@@ -223,7 +282,9 @@ fun CloudChatScreen(
     onOpenHome: () -> Unit,
     onNewChat: () -> Unit,
     onSelectModel: (String) -> Unit,
-    onSend: (String, List<CloudAttachment>) -> Unit,
+    onSetDefaultImageModel: (String) -> Unit = {},
+    onSetDefaultVideoModel: (String) -> Unit = {},
+    onSend: (String, List<CloudAttachment>) -> Boolean,
     onStop: () -> Unit,
     onRegenerate: (String) -> Unit = {},
     onEditAndResend: (String, String) -> Unit = { _, _ -> },
@@ -237,23 +298,26 @@ fun CloudChatScreen(
     onWebSearchChange: (Boolean) -> Unit = {},
     onLoadAssetBytes: suspend (String) -> ByteArray = { ByteArray(0) },
     onOpenAccount: () -> Unit = {},
-    pendingShare: Pair<String, List<CloudAttachment>>? = null,
-    onConsumePendingShare: () -> Unit = {},
+    onAddAttachments: (List<PromptAttachment>) -> Int,
+    onRemoveAttachment: (String) -> Unit,
+    onSendDraft: suspend () -> CloudDraftResult,
     onSwitchToComputer: () -> Unit,
     onClearError: () -> Unit,
     voiceRate: Float = 1.0f,
     voiceAutoRead: Boolean = false,
+    onReportMessage: suspend (CloudMessage, String, String) -> Unit = { _, _, _ -> },
 ) {
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
     val fileExport = rememberFileExport()
     val readAloud = rememberReadAloud()
-    var input by remember { mutableStateOf(state.draftText) }
-    var attachments by remember { mutableStateOf<List<CloudAttachment>>(emptyList()) }
+    val input = state.draftText
+    val attachments = state.draftAttachments
     var modelSheetOpen by remember { mutableStateOf(false) }
     var attachSheetOpen by remember { mutableStateOf(false) }
     var settingsSheetOpen by remember { mutableStateOf(false) }
     var editingMessage by remember { mutableStateOf<CloudMessage?>(null) }
+    var reportingMessage by remember { mutableStateOf<CloudMessage?>(null) }
     var previewImage by remember { mutableStateOf<ImageBitmap?>(null) }
     var previewVideo by remember { mutableStateOf<CloudAttachment?>(null) }
     var previewArtifact by remember { mutableStateOf<CloudAttachment?>(null) }
@@ -262,6 +326,7 @@ fun CloudChatScreen(
     val dictation = rememberDictation()
     val voiceFailedText = stringResource(Res.string.cloud_chat_voice_failed)
     val exportedText = stringResource(Res.string.cloud_chat_exported)
+    val reportSubmittedText = stringResource(Res.string.report_submitted)
 
     val isNearBottom by remember {
         derivedStateOf {
@@ -271,26 +336,22 @@ fun CloudChatScreen(
         }
     }
 
-    val launchers =
-        rememberAttachmentLaunchers { pick ->
-            if (pick is AttachmentPick.Picked) {
-                val added = pick.attachments.mapNotNull(::toCloudAttachment)
-                if (added.isNotEmpty()) {
-                    attachments = (attachments + added).take(MAX_CLOUD_ATTACHMENTS)
-                }
-            }
+    var draftError by remember { mutableStateOf<String?>(null) }
+    val noModelText = stringResource(Res.string.cloud_chat_no_models)
+    val uploadBudget = stringResource(Res.string.cloud_chat_upload_budget)
+    val uploadFailed = stringResource(Res.string.cloud_chat_upload_failed)
+    val invalidFile = stringResource(Res.string.cloud_chat_file_invalid)
+    val tooMany = pluralStringResource(Res.plurals.chat_attach_too_many, MAX_CLOUD_ATTACHMENTS, MAX_CLOUD_ATTACHMENTS)
+    val denied = stringResource(Res.string.chat_camera_denied)
+    val noCamera = stringResource(Res.string.chat_camera_unavailable)
+    val launchers = rememberAttachmentLaunchers { pick ->
+        when (pick) {
+            is AttachmentPick.Picked -> if (onAddAttachments(pick.attachments) > 0) draftError = tooMany
+            is AttachmentPick.TooLarge, AttachmentPick.ReadFailed -> draftError = invalidFile
+            AttachmentPick.TooMany -> draftError = tooMany
+            AttachmentPick.CameraDenied -> draftError = denied
+            AttachmentPick.CameraUnavailable -> draftError = noCamera
         }
-
-    LaunchedEffect(pendingShare) {
-        val share = pendingShare ?: return@LaunchedEffect
-        if (share.first.isNotBlank()) {
-            input = if (input.isBlank()) share.first else "$input\n${share.first}"
-            onDraftTextChange(input)
-        }
-        if (share.second.isNotEmpty()) {
-            attachments = (attachments + share.second).take(MAX_CLOUD_ATTACHMENTS)
-        }
-        onConsumePendingShare()
     }
 
     val lastMsgContent = state.messages.lastOrNull()?.content.orEmpty()
@@ -383,7 +444,7 @@ fun CloudChatScreen(
                     CloudWelcomeEmpty(
                         onPickPrompt = { prompt ->
                             onClearError()
-                            onSend(prompt, emptyList())
+                            if (!state.preparingDraft && !onSend(prompt, emptyList())) draftError = noModelText
                         },
                     )
                 }
@@ -406,6 +467,7 @@ fun CloudChatScreen(
                                 onPreviewArtifact = { previewArtifact = it },
                                 onEdit = { editingMessage = msg },
                                 onRegenerate = { onRegenerate(msg.id) },
+                                onReport = { reportingMessage = msg },
                                 isReadingAloud = readAloud.speakingId == msg.id,
                                 onToggleReadAloud = {
                                     if (readAloud.speakingId == msg.id) {
@@ -451,6 +513,15 @@ fun CloudChatScreen(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.workColors.green,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
+            )
+        }
+
+        if (state.preparingDraft || draftError != null) {
+            Text(
+                if (state.preparingDraft) stringResource(Res.string.cloud_chat_preparing) else draftError.orEmpty(),
+                style = MaterialTheme.typography.bodySmall,
+                color = if (state.preparingDraft) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
             )
         }
 
@@ -514,6 +585,14 @@ fun CloudChatScreen(
 
         // Attachment chip strip
         if (attachments.isNotEmpty()) {
+            if (remember(attachments) { attachments.any { it.requiresCloudUpload } }) {
+                Text(
+                    stringResource(Res.string.cloud_chat_upload_original),
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -521,8 +600,10 @@ fun CloudChatScreen(
                     .padding(horizontal = 14.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                attachments.forEachIndexed { idx, att ->
-                    val thumb = remember(att.dataUrl) { decodeDataUrlBitmap(att.dataUrl) }
+                attachments.forEach { att ->
+                    val thumb = remember(att.id) {
+                        if (att.kind == AttachmentKind.Image) imageBitmapFromBytes(att.data) else null
+                    }
                     Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.workColors.card2) {
                         Row(
                             Modifier.padding(start = 6.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
@@ -542,7 +623,7 @@ fun CloudChatScreen(
                                 )
                             } else {
                                 Icon(
-                                    if (att.kind == "image") Icons.Filled.Image else Icons.Filled.Description,
+                                    if (att.kind == AttachmentKind.Image) Icons.Filled.Image else Icons.Filled.Description,
                                     contentDescription = null,
                                     modifier = Modifier.size(15.dp),
                                 )
@@ -555,7 +636,10 @@ fun CloudChatScreen(
                                 modifier = Modifier.widthIn(max = 110.dp),
                             )
                             IconButton(
-                                onClick = { attachments = attachments.filterIndexed { i, _ -> i != idx } },
+                                onClick = {
+                                    draftError = null
+                                    onRemoveAttachment(att.id)
+                                },
                                 modifier = Modifier.size(22.dp),
                             ) {
                                 Icon(
@@ -586,7 +670,11 @@ fun CloudChatScreen(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 IconButton(
-                    onClick = { attachSheetOpen = true },
+                    enabled = !state.preparingDraft && attachments.size < MAX_CLOUD_ATTACHMENTS,
+                    onClick = {
+                        draftError = null
+                        attachSheetOpen = true
+                    },
                     modifier = Modifier.size(36.dp).testTag("cloud.attach"),
                 ) {
                     Icon(Icons.Filled.Add, contentDescription = stringResource(Res.string.cloud_chat_attach))
@@ -603,7 +691,6 @@ fun CloudChatScreen(
                         value = if (dictation.listening && dictation.transcript.isNotBlank()) dictation.transcript else input,
                         onValueChange = {
                             if (!dictation.listening) {
-                                input = it
                                 onDraftTextChange(it)
                             }
                         },
@@ -619,7 +706,7 @@ fun CloudChatScreen(
                             if (dictation.listening) {
                                 val heard = dictation.stop().trim()
                                 if (heard.isNotEmpty()) {
-                                    input = if (input.isBlank()) heard else "$input $heard"
+                                    onDraftTextChange(if (input.isBlank()) heard else "$input $heard")
                                 }
                             } else {
                                 transientNotice = null
@@ -656,21 +743,23 @@ fun CloudChatScreen(
                         )
                     }
                 } else {
-                    val canSend = input.isNotBlank() || attachments.isNotEmpty()
+                    val canSend = !state.loadingMessages && !state.preparingDraft && (input.isNotBlank() || attachments.isNotEmpty())
                     Box(
                         Modifier
                             .size(36.dp)
                             .clip(CircleShape)
                             .background(if (canSend) MaterialTheme.workColors.pill else MaterialTheme.colorScheme.outlineVariant)
                             .clickable(enabled = canSend) {
-                                val text = input
-                                val sentAttachments = attachments
-                                input = ""
-                                onDraftTextChange("")
-                                attachments = emptyList()
                                 transientNotice = null
-                                onClearError()
-                                onSend(text, sentAttachments)
+                                draftError = null
+                                scope.launch {
+                                    when (onSendDraft()) {
+                                        CloudDraftResult.NoModel -> draftError = noModelText
+                                        CloudDraftResult.UploadFailed -> draftError = uploadFailed
+                                        CloudDraftResult.TooLarge -> draftError = uploadBudget
+                                        CloudDraftResult.Accepted, CloudDraftResult.Cancelled -> Unit
+                                    }
+                                }
                             }
                             .testTag("cloud.send"),
                         contentAlignment = Alignment.Center,
@@ -688,11 +777,18 @@ fun CloudChatScreen(
     }
 
     if (modelSheetOpen) {
-        CloudModelSheet(
+        CloudCategorizedModelPickerSheet(
             models = state.models,
-            selectedModelId = state.activeModel?.modelId.orEmpty(),
-            onSelect = {
-                onSelectModel(it)
+            selectedTextModelId = state.activeModel?.modelId.orEmpty(),
+            defaultTextModelId = state.activeDefaultTextModel?.modelId.orEmpty(),
+            defaultImageModelId = state.activeDefaultImageModel?.modelId.orEmpty(),
+            defaultVideoModelId = state.activeDefaultVideoModel?.modelId.orEmpty(),
+            onSelectCategoryModel = { category, modelId ->
+                when (category) {
+                    "image" -> onSetDefaultImageModel(modelId)
+                    "video" -> onSetDefaultVideoModel(modelId)
+                    else -> onSelectModel(modelId)
+                }
                 modelSheetOpen = false
             },
             onDismiss = { modelSheetOpen = false },
@@ -880,6 +976,72 @@ fun CloudChatScreen(
         }
     }
 
+    reportingMessage?.let { targetMsg ->
+        var selectedReason by remember(targetMsg.id) { mutableStateOf("inappropriate") }
+        var detail by remember(targetMsg.id) { mutableStateOf("") }
+        var busy by remember(targetMsg.id) { mutableStateOf(false) }
+        val reasons =
+            listOf(
+                "inappropriate" to stringResource(Res.string.report_reason_inappropriate),
+                "illegal" to stringResource(Res.string.report_reason_illegal),
+                "misinformation" to stringResource(Res.string.report_reason_misinformation),
+                "copyright" to stringResource(Res.string.report_reason_copyright),
+                "other" to stringResource(Res.string.report_reason_other),
+            )
+        AlertDialog(
+            onDismissRequest = { if (!busy) reportingMessage = null },
+            title = { Text(stringResource(Res.string.report_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    reasons.forEach { (key, label) ->
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clickable { selectedReason = key }
+                                .padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(selected = selectedReason == key, onClick = { selectedReason = key })
+                            Text(label, style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                    OutlinedTextField(
+                        value = detail,
+                        onValueChange = { detail = it },
+                        label = { Text(stringResource(Res.string.report_detail_hint)) },
+                        minLines = 2,
+                        maxLines = 4,
+                        modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !busy,
+                    onClick = {
+                        busy = true
+                        scope.launch {
+                            try {
+                                onReportMessage(targetMsg, selectedReason, detail.trim())
+                                transientNotice = reportSubmittedText
+                            } catch (e: Throwable) {
+                                transientNotice = e.message
+                            } finally {
+                                busy = false
+                                reportingMessage = null
+                            }
+                        }
+                    },
+                ) { Text(stringResource(Res.string.feedback_submit)) }
+            },
+            dismissButton = {
+                TextButton(enabled = !busy, onClick = { reportingMessage = null }) {
+                    Text(stringResource(Res.string.cancel))
+                }
+            },
+        )
+    }
+
     editingMessage?.let { target ->
         var draft by remember(target.id) { mutableStateOf(target.content) }
         AlertDialog(
@@ -929,31 +1091,6 @@ private fun decodeDataUrlBitmap(dataUrl: String): ImageBitmap? {
         imageBitmapFromBytes(bytes)
     }.getOrNull()
 }
-
-@OptIn(ExperimentalEncodingApi::class)
-private fun toCloudAttachment(attachment: PromptAttachment): CloudAttachment? =
-    when (attachment.kind) {
-        AttachmentKind.Image ->
-            CloudAttachment(
-                kind = "image",
-                name = attachment.name,
-                mimeType = attachment.mimeType.ifBlank { "image/jpeg" },
-                dataUrl = "data:${attachment.mimeType.ifBlank { "image/jpeg" }};base64,${Base64.encode(attachment.data)}",
-            )
-        AttachmentKind.File -> {
-            val text =
-                attachment.data
-                    .take(MAX_TEXT_ATTACHMENT_BYTES)
-                    .toByteArray()
-                    .decodeToString()
-            CloudAttachment(
-                kind = "file",
-                name = attachment.name,
-                mimeType = attachment.mimeType.ifBlank { "text/plain" },
-                textContent = text,
-            )
-        }
-    }
 
 @Composable
 private fun CloudWelcomeEmpty(onPickPrompt: (String) -> Unit) {
@@ -1012,6 +1149,7 @@ private fun CloudMessageItem(
     onPreviewArtifact: (CloudAttachment) -> Unit,
     onEdit: () -> Unit,
     onRegenerate: () -> Unit,
+    onReport: () -> Unit = {},
     isReadingAloud: Boolean = false,
     onToggleReadAloud: () -> Unit = {},
 ) {
@@ -1023,7 +1161,7 @@ private fun CloudMessageItem(
     if (isUser) {
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (message.attachments.isNotEmpty()) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     message.attachments.forEach { att ->
                         val bitmap = remember(att.dataUrl) { decodeDataUrlBitmap(att.dataUrl) }
                         if (bitmap != null) {
@@ -1037,6 +1175,8 @@ private fun CloudMessageItem(
                                         .clip(RoundedCornerShape(16.dp))
                                         .clickable { onPreviewImage(bitmap) },
                             )
+                        } else if (att.kind == "file" && att.assetId.isNotBlank()) {
+                            CloudDocumentChip(att)
                         } else {
                             Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.workColors.card2) {
                                 Row(
@@ -1167,11 +1307,30 @@ private fun CloudMessageItem(
             message.attachments.forEach { att ->
                 when (att.kind) {
                     "image" -> {
-                        var remoteBitmap by remember(att.assetUrl) { mutableStateOf<ImageBitmap?>(null) }
+                        val cacheKey = att.assetId.ifBlank { CloudAssetCacheKey.fromUrl(att.assetUrl) }
                         val inlineBitmap = remember(att.dataUrl) { decodeDataUrlBitmap(att.dataUrl) }
-                        LaunchedEffect(att.assetUrl, inlineBitmap) {
-                            if (inlineBitmap == null && att.assetUrl.isNotBlank()) {
-                                remoteBitmap = runCatching { imageBitmapFromBytes(onLoadAssetBytes(att.assetUrl)) }.getOrNull()
+                        var remoteBitmap by remember(cacheKey) { mutableStateOf(CloudBitmapMemoryCache.get(cacheKey)) }
+                        var loadFailed by remember(cacheKey) { mutableStateOf(false) }
+                        var retryNonce by remember(cacheKey) { mutableStateOf(0) }
+                        LaunchedEffect(cacheKey, att.assetUrl, inlineBitmap, retryNonce) {
+                            if (inlineBitmap != null || att.assetUrl.isBlank()) return@LaunchedEffect
+                            if (retryNonce == 0 && remoteBitmap != null) return@LaunchedEffect
+                            loadFailed = false
+                            val loaded =
+                                runCatching {
+                                    val bytes = onLoadAssetBytes(att.assetUrl)
+                                    if (bytes.isEmpty()) {
+                                        null
+                                    } else {
+                                        withContext(Dispatchers.Default) { imageBitmapFromBytes(bytes) }
+                                    }
+                                }.getOrNull()
+                            if (loaded != null) {
+                                CloudBitmapMemoryCache.put(cacheKey, loaded)
+                                remoteBitmap = loaded
+                                loadFailed = false
+                            } else {
+                                loadFailed = true
                             }
                         }
                         val bitmap = inlineBitmap ?: remoteBitmap
@@ -1187,6 +1346,38 @@ private fun CloudMessageItem(
                                         .clip(RoundedCornerShape(16.dp))
                                         .clickable { onPreviewImage(bitmap) },
                             )
+                        } else if (att.assetUrl.isNotBlank() && loadFailed) {
+                            Box(
+                                Modifier
+                                    .size(width = 200.dp, height = 120.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(MaterialTheme.workColors.card2)
+                                    .clickable {
+                                        loadFailed = false
+                                        retryNonce += 1
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.padding(12.dp),
+                                ) {
+                                    Icon(
+                                        Icons.Filled.Refresh,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                    Text(
+                                        stringResource(Res.string.cloud_chat_image_retry),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
                         } else if (att.assetUrl.isNotBlank()) {
                             Box(
                                 Modifier.size(width = 180.dp, height = 120.dp).clip(RoundedCornerShape(16.dp)).background(MaterialTheme.workColors.card2),
@@ -1399,6 +1590,17 @@ private fun CloudMessageItem(
                         modifier = Modifier.size(15.dp),
                     )
                 }
+                IconButton(
+                    onClick = onReport,
+                    modifier = Modifier.size(28.dp),
+                ) {
+                    Icon(
+                        Icons.Filled.Flag,
+                        contentDescription = stringResource(Res.string.report_action),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(15.dp),
+                    )
+                }
             }
         }
     }
@@ -1525,88 +1727,6 @@ private fun CloudConversationSettingsSheet(
 }
 
 @Composable
-private fun CloudModelSheet(
-    models: List<CloudModelOption>,
-    selectedModelId: String,
-    onSelect: (String) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val grouped =
-        listOf(
-            stringResource(Res.string.cloud_chat_model_group_text) to models.filter { it.category == "text" },
-            stringResource(Res.string.cloud_chat_model_group_image) to models.filter { it.category == "image" },
-            stringResource(Res.string.cloud_chat_model_group_video) to models.filter { it.category == "video" },
-        ).filter { it.second.isNotEmpty() }
-
-    AstraviaSheet(onDismiss = onDismiss, title = stringResource(Res.string.cloud_chat_select_model)) { _ ->
-        if (models.isEmpty()) {
-            Text(
-                stringResource(Res.string.cloud_chat_no_models),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(20.dp),
-            )
-        } else {
-            LazyColumn(
-                Modifier.fillMaxWidth().navigationBarsPadding(),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                grouped.forEach { (groupTitle, groupItems) ->
-                    item(key = "header-$groupTitle") {
-                        Text(
-                            groupTitle,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(start = 6.dp, top = 8.dp, bottom = 2.dp),
-                        )
-                    }
-                    val keyedModels = groupItems.withUniqueKeys { it.modelId }
-                    items(keyedModels, key = { it.first }) { (_, model) ->
-                        val selected = model.modelId == selectedModelId
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = if (selected) MaterialTheme.workColors.card2 else MaterialTheme.astraviaExtra.pageBackground,
-                            modifier = Modifier.fillMaxWidth().clickable { onSelect(model.modelId) },
-                        ) {
-                            Row(
-                                Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(model.displayName, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    val meta =
-                                        listOfNotNull(
-                                            model.vendor.takeIf { it.isNotBlank() },
-                                            when (model.category) {
-                                                "image" -> stringResource(Res.string.cloud_chat_image_tag)
-                                                "video" -> stringResource(Res.string.cloud_chat_video_tag)
-                                                else -> null
-                                            },
-                                            if (model.reasoning) stringResource(Res.string.cloud_agent_reasoning_header) else null,
-                                            model.contextWindow.takeIf { it > 0 }?.let { "${it / 1000}K" },
-                                        ).joinToString(" · ")
-                                    if (meta.isNotBlank()) {
-                                        Text(
-                                            meta,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-                                }
-                                if (selected) {
-                                    Icon(Icons.Filled.Check, contentDescription = null, tint = MaterialTheme.workColors.green)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
 private fun toolCallLabel(name: String): String =
     when (name) {
         "web_search" -> stringResource(Res.string.cloud_chat_tool_web_search)
@@ -1621,3 +1741,36 @@ private fun toolCallLabel(name: String): String =
         "create_pdf" -> stringResource(Res.string.cloud_chat_tool_create_pdf)
         else -> name
     }
+
+@Composable
+internal fun CloudDocumentChip(attachment: CloudAttachment) {
+    var preview by remember(attachment.assetId) { mutableStateOf(false) }
+    val count = remember(attachment.textContent) { attachment.textContent.count { !it.isLowSurrogate() } }
+    val summary = when {
+        attachment.textStatus == "partial" && count > 0 -> stringResource(Res.string.cloud_document_partial, count)
+        attachment.textStatus == "read" && count > 0 -> stringResource(Res.string.cloud_document_read, count)
+        attachment.textStatus == "no_text" -> stringResource(Res.string.cloud_document_no_text)
+        attachment.textStatus == "unreadable" -> stringResource(Res.string.cloud_document_unreadable)
+        attachment.textStatus == "too_large" -> stringResource(Res.string.cloud_document_too_large)
+        attachment.textStatus == "busy" -> stringResource(Res.string.cloud_document_busy)
+        attachment.textStatus == "unsupported" -> stringResource(Res.string.cloud_document_unsupported)
+        else -> stringResource(Res.string.cloud_document_unavailable)
+    }
+    Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.workColors.card2) {
+        Column(Modifier.widthIn(max = 300.dp).padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(attachment.name, style = MaterialTheme.typography.labelLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(summary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (count > 0) {
+                TextButton(onClick = { preview = true }) { Text(stringResource(Res.string.cloud_document_preview)) }
+            }
+        }
+    }
+    if (preview) {
+        AstraviaSheet(onDismiss = { preview = false }, title = attachment.name, expanded = true) {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(summary, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                SelectionContainer { Text(attachment.textContent) }
+            }
+        }
+    }
+}

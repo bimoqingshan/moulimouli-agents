@@ -23,6 +23,11 @@ private enum DrawerRecentItem: Identifiable {
 		}
 	}
 
+	var waiting: Bool {
+		if case let .desktop(session) = self { return session.status == .waitingInput }
+		return false
+	}
+
 	var pinned: Bool {
 		switch self {
 		case let .cloud(conv): conv.pinned
@@ -46,8 +51,18 @@ struct CloudDrawerView: View {
 	@State private var deleting: CloudConversationSummary?
 	@State private var renaming: CloudConversationSummary?
 	@State private var renameDraft = ""
+	@State private var renamingDesktop: RemoteSessionSummary?
+	@State private var desktopRenameDraft = ""
+	@State private var deletingDesktop: RemoteSessionSummary?
+	@State private var scheduling: RemoteSessionSummary?
+	@State private var creatingSpace = false
+	@State private var newSpaceName = ""
+	@State private var renamingSpace: RemoteSpace?
+	@State private var renameSpaceDraft = ""
+	@State private var deletingSpace: RemoteSpace?
 	@State private var moreExpanded = false
 	@State private var filter: DrawerRecentFilter = .all
+	@State private var selectedSpaceId: String?
 
 	private var unreadAnnouncements: Int {
 		cloud.announcements.filter { !$0.read }.count
@@ -59,9 +74,13 @@ struct CloudDrawerView: View {
 			items += cloud.conversations.map(DrawerRecentItem.cloud)
 		}
 		if filter != .cloud {
-			items += model.sessions.map(DrawerRecentItem.desktop)
+			let desktopSessions = selectedSpaceId.map { spaceId in
+				model.sessions.filter { $0.spaceId == spaceId }
+			} ?? model.sessions
+			items += desktopSessions.map(DrawerRecentItem.desktop)
 		}
 		return items.sorted { a, b in
+			if a.waiting != b.waiting { return a.waiting }
 			if a.pinned != b.pinned { return a.pinned && !b.pinned }
 			return a.updatedAt > b.updatedAt
 		}
@@ -91,6 +110,7 @@ struct CloudDrawerView: View {
 						.foregroundStyle(Theme.ink)
 				}
 				.accessibilityLabel(L10n.MouliUI.searchTitle)
+				.accessibilityIdentifier("drawer.search")
 			}
 			.padding(.horizontal, 20)
 			.padding(.top, 12)
@@ -126,8 +146,7 @@ struct CloudDrawerView: View {
 						Image(systemName: "square.and.pencil")
 							.font(.system(size: 18, weight: .medium))
 					} action: {
-						cloud.setMode(.computer, persist: model.paired)
-						if model.paired { router.startNewSession() }
+						if model.paired { router.startNewSession() } else { cloud.setMode(.computer, persist: false) }
 						router.closeDrawer()
 					}
 
@@ -155,6 +174,30 @@ struct CloudDrawerView: View {
 						router.openFeature(.memory)
 					}
 
+					navRow(selected: false, label: L10n.MouliUI.drawerResources) {
+						Image(systemName: "tray.full")
+							.font(.system(size: 18, weight: .medium))
+					} action: {
+						router.closeDrawer()
+						router.openFeature(.resources)
+					}
+
+					navRow(selected: false, label: L10n.MouliUI.drawerKnowledge) {
+						Image(systemName: "books.vertical")
+							.font(.system(size: 18, weight: .medium))
+					} action: {
+						router.closeDrawer()
+						router.openFeature(.knowledge)
+					}
+
+					navRow(selected: false, label: L10n.MouliUI.drawerTeams) {
+						Image(systemName: "person.3")
+							.font(.system(size: 18, weight: .medium))
+					} action: {
+						router.closeDrawer()
+						router.openFeature(.teams)
+					}
+
 					navRow(selected: false, label: moreExpanded ? L10n.MouliUI.drawerLess : L10n.MouliUI.drawerMore) {
 						Image(systemName: moreExpanded ? "chevron.up" : "ellipsis")
 							.font(.system(size: 18, weight: .medium))
@@ -169,9 +212,65 @@ struct CloudDrawerView: View {
 									router.closeDrawer()
 									router.openBoard()
 								}
+								if model.link.desktop?.approvals != nil {
+									subRow(symbol: "checkmark.shield", label: L10n.Approvals.title) {
+										router.closeDrawer()
+										router.openApprovals()
+									}
+								}
 								subRow(symbol: "display", label: L10n.MouliUI.drawerRemoteDesktop) {
 									router.closeDrawer()
 									router.openRemote()
+								}
+								if model.link.desktop?.projectManagement != nil {
+									subRow(symbol: "folder", label: L10n.ProjectTools.title) {
+										router.closeDrawer()
+										router.openFeature(.projectManagement)
+									}
+									.accessibilityIdentifier("projects.open")
+								}
+								subRow(symbol: "checklist", label: L10n.MouliUI.drawerBatchTasks) {
+									router.closeDrawer()
+									router.openFeature(.batchTasks)
+								}
+								subRow(symbol: "archivebox", label: L10n.MouliUI.drawerArchived) {
+									router.closeDrawer()
+									router.openFeature(.archivedSessions)
+								}
+								if model.link.desktop?.workspaceAdmin == true {
+									HStack {
+										Text(L10n.MouliUI.spaceManage)
+											.font(.caption)
+											.foregroundStyle(Theme.dim)
+										Spacer()
+										Button {
+											newSpaceName = ""
+											creatingSpace = true
+										} label: {
+											Image(systemName: "plus.circle")
+												.font(.subheadline)
+												.foregroundStyle(Theme.blue)
+										}
+									}
+									.padding(.horizontal, 12)
+									.padding(.top, 6)
+									ForEach(model.spaces) { space in
+										let isSelectedSpace = selectedSpaceId == space.id
+										subRow(symbol: isSelectedSpace ? "folder.fill" : "folder", label: space.name) {
+											selectedSpaceId = isSelectedSpace ? nil : space.id
+											filter = .computer
+										}
+										.background(isSelectedSpace ? Theme.card2 : Color.clear, in: .rect(cornerRadius: 10))
+										.contextMenu {
+											Button(L10n.MouliUI.spaceRename, systemImage: "pencil") {
+												renamingSpace = space
+												renameSpaceDraft = space.name
+											}
+											Button(L10n.MouliUI.spaceDelete, systemImage: "trash", role: .destructive) {
+												deletingSpace = space
+											}
+										}
+									}
 								}
 							}
 							if !cloud.onlineDesktops.isEmpty {
@@ -195,9 +294,7 @@ struct CloudDrawerView: View {
 											Button(L10n.Cloud.drawerConnect) {
 												Task {
 													if let uri = await cloud.pairWithOnlineDesktop(desktop.deviceId) {
-														cloud.setMode(.computer)
-														router.closeDrawer()
-														_ = await model.pairWithCode(uri)
+														if await model.pairWithCode(uri) { router.startNewSession() }
 													}
 												}
 											}
@@ -239,73 +336,36 @@ struct CloudDrawerView: View {
 					.padding(.horizontal, 12)
 					.padding(.bottom, 4)
 
-					if recentItems.isEmpty {
-						Text(L10n.Cloud.emptyHistory)
-							.font(.subheadline)
-							.foregroundStyle(Theme.dim)
-							.padding(.horizontal, 12)
-							.padding(.vertical, 10)
-					} else {
-						ForEach(recentItems) { item in
-							let isSelected: Bool = {
-								if case let .cloud(conv) = item {
-									return cloud.mode == .cloud && conv.id == cloud.activeConversationId
-								}
-								return false
-							}()
-							Button {
-								switch item {
-								case let .cloud(conv):
-									cloud.setMode(.cloud, persist: true)
-									cloud.selectConversation(conv.id)
-									router.closeDrawer()
-								case let .desktop(session):
-									cloud.setMode(.computer, persist: true)
-									router.show(session.id)
-								}
-							} label: {
-								HStack(spacing: 8) {
-									if item.pinned {
-										Image(systemName: "pin.fill")
-											.font(.system(size: 11))
-											.foregroundStyle(Theme.blue)
-									} else if case .desktop = item {
-										Image(systemName: "laptopcomputer")
-											.font(.system(size: 12))
-											.foregroundStyle(Theme.dim)
-									}
-									Text(item.title.isEmpty ? L10n.Cloud.untitled : item.title)
-										.font(.system(size: 15.5, weight: isSelected ? .semibold : .regular))
-										.foregroundStyle(Theme.ink)
-										.lineLimit(1)
-									Spacer(minLength: 0)
-								}
-								.padding(.horizontal, 12)
-								.padding(.vertical, 11)
-								.background(isSelected ? Theme.card2 : Color.clear, in: .rect(cornerRadius: 12))
+					if let activeSpaceId = selectedSpaceId,
+					   let activeSpace = model.spaces.first(where: { $0.id == activeSpaceId })
+					{
+						Button {
+							selectedSpaceId = nil
+						} label: {
+							HStack(spacing: 6) {
+								Image(systemName: "folder.fill").font(.caption2)
+								Text(activeSpace.name).font(.caption.weight(.medium))
+								Image(systemName: "xmark.circle.fill").font(.caption2)
 							}
-							.buttonStyle(.plain)
-							.contextMenu {
-								if case let .cloud(conv) = item {
-									Button(L10n.Cloud.rename, systemImage: "pencil") {
-										renaming = conv
-										renameDraft = conv.title
-									}
-									Button(conv.pinned ? L10n.Cloud.unpin : L10n.Cloud.pin, systemImage: "pin") {
-										cloud.pinConversation(conv.id, pinned: !conv.pinned)
-									}
-									Button(L10n.Cloud.delete, systemImage: "trash", role: .destructive) {
-										deleting = conv
-									}
-								}
-							}
+							.foregroundStyle(Theme.blue)
+							.padding(.horizontal, 10)
+							.padding(.vertical, 4)
+							.background(Theme.card2, in: .capsule)
 						}
+						.buttonStyle(.plain)
+						.padding(.horizontal, 12)
+						.padding(.bottom, 4)
 					}
+					recentRows
 				}
 				.padding(.horizontal, 12)
 				.padding(.bottom, 16)
 			}
-			.refreshable { cloud.refreshWorkspace() }
+			.accessibilityIdentifier("drawer.scroll")
+			.refreshable {
+				cloud.refreshWorkspace()
+				if model.online { await model.refreshSessions(reloadOlder: true) }
+			}
 
 			Divider()
 			// Fixed bottom bar: Avatar + Username > | Scan  Bell(dot)  Settings
@@ -396,6 +456,166 @@ struct CloudDrawerView: View {
 		} message: {
 			Text(L10n.Cloud.deleteConfirm)
 		}
+		.sessionAutomationEditor($scheduling, model: model)
+		.alert(L10n.Session.renameTitle, isPresented: Binding(get: { renamingDesktop != nil }, set: { if !$0 { renamingDesktop = nil } })) {
+			TextField(L10n.Session.renameTitle, text: $desktopRenameDraft)
+			Button(L10n.Common.cancel, role: .cancel) { renamingDesktop = nil }
+			Button(L10n.Common.save) {
+				if let id = renamingDesktop?.id {
+					let next = desktopRenameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+					if !next.isEmpty { Task { await model.rename(id, to: next) } }
+				}
+				renamingDesktop = nil
+			}
+		}
+		.alert(L10n.Cloud.delete, isPresented: Binding(get: { deletingDesktop != nil }, set: { if !$0 { deletingDesktop = nil } })) {
+			Button(L10n.Common.cancel, role: .cancel) { deletingDesktop = nil }
+			Button(L10n.Cloud.delete, role: .destructive) {
+				if let id = deletingDesktop?.id { Task { await model.deleteSession(id) } }
+				deletingDesktop = nil
+			}
+		} message: {
+			Text(L10n.Cloud.deleteConfirm)
+		}
+		.alert(L10n.MouliUI.spaceCreate, isPresented: $creatingSpace) {
+			TextField(L10n.MouliUI.spaceNameLabel, text: $newSpaceName)
+			Button(L10n.Common.cancel, role: .cancel) {}
+			Button(L10n.Common.save) {
+				let name = newSpaceName.trimmingCharacters(in: .whitespacesAndNewlines)
+				if !name.isEmpty { Task { _ = await model.createSpace(name: name) } }
+			}
+		}
+		.alert(L10n.MouliUI.spaceRename, isPresented: Binding(get: { renamingSpace != nil }, set: { if !$0 { renamingSpace = nil } })) {
+			TextField(L10n.MouliUI.spaceNameLabel, text: $renameSpaceDraft)
+			Button(L10n.Common.cancel, role: .cancel) { renamingSpace = nil }
+			Button(L10n.Common.save) {
+				if let id = renamingSpace?.id {
+					let name = renameSpaceDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+					if !name.isEmpty { Task { _ = await model.renameSpace(id: id, name: name) } }
+				}
+				renamingSpace = nil
+			}
+		}
+		.alert(deletingSpace?.name ?? "", isPresented: Binding(get: { deletingSpace != nil }, set: { if !$0 { deletingSpace = nil } })) {
+			Button(L10n.Common.cancel, role: .cancel) { deletingSpace = nil }
+			Button(L10n.MouliUI.spaceDelete, role: .destructive) {
+				if let id = deletingSpace?.id { Task { _ = await model.deleteSpace(id: id) } }
+				deletingSpace = nil
+			}
+		} message: {
+			Text(L10n.MouliUI.spaceDeleteConfirm)
+		}
+	}
+
+	@ViewBuilder
+	private var recentRows: some View {
+		let items = recentItems
+		if items.isEmpty {
+			Text(L10n.Cloud.emptyHistory)
+				.font(.subheadline)
+				.foregroundStyle(Theme.dim)
+				.padding(.horizontal, 12)
+				.padding(.vertical, 10)
+		} else {
+			ForEach(items) { item in
+				let isSelected: Bool = {
+					if case let .cloud(conv) = item {
+						return cloud.mode == .cloud && conv.id == cloud.activeConversationId
+					}
+					if case let .desktop(session) = item, cloud.mode == .computer, case let .session(id) = router.slot {
+						return session.id == model.resolve(id)
+					}
+					return false
+				}()
+				Button {
+					switch item {
+					case let .cloud(conv):
+						cloud.setMode(.cloud, persist: true)
+						cloud.selectConversation(conv.id)
+						router.closeDrawer()
+					case let .desktop(session):
+						router.show(session.id)
+					}
+				} label: {
+					HStack(spacing: 8) {
+						if item.pinned {
+							Image(systemName: "pin.fill")
+								.font(.system(size: 11))
+								.foregroundStyle(Theme.blue)
+						} else if case .desktop = item {
+							Image(systemName: "laptopcomputer")
+								.font(.system(size: 12))
+								.foregroundStyle(Theme.dim)
+						}
+						VStack(alignment: .leading, spacing: 3) {
+							Text(item.title.isEmpty ? L10n.Cloud.untitled : item.title)
+								.font(.system(size: 15.5, weight: isSelected ? .semibold : .regular))
+								.foregroundStyle(Theme.ink)
+								.lineLimit(1)
+							if case let .desktop(session) = item { SessionWorktreeLabel(session: session) }
+						}
+						Spacer(minLength: 0)
+						if case let .desktop(session) = item, session.pendingPlanReview == true {
+							Label(L10n.MouliUI.reviewPlan, systemImage: "list.clipboard")
+								.font(.caption.weight(.semibold))
+								.foregroundStyle(.orange)
+						}
+					}
+					.padding(.horizontal, 12)
+					.padding(.vertical, 11)
+					.background(isSelected ? Theme.card2 : Color.clear, in: .rect(cornerRadius: 12))
+				}
+				.buttonStyle(.plain)
+				.accessibilityIdentifier("drawer.session.\(item.id)")
+				.contextMenu {
+					if case let .cloud(conv) = item {
+						Button(L10n.Cloud.rename, systemImage: "pencil") {
+							renaming = conv
+							renameDraft = conv.title
+						}
+						Button(conv.pinned ? L10n.Cloud.unpin : L10n.Cloud.pin, systemImage: "pin") {
+							cloud.pinConversation(conv.id, pinned: !conv.pinned)
+						}
+						Button(L10n.Cloud.delete, systemImage: "trash", role: .destructive) {
+							deleting = conv
+						}
+					} else if case let .desktop(session) = item {
+						Button(L10n.Session.rename, systemImage: "pencil") {
+							renamingDesktop = session
+							desktopRenameDraft = session.title
+						}
+						.disabled(!model.online)
+						Button(session.pinned ? L10n.Session.unpin : L10n.Session.pin, systemImage: session.pinned ? "pin.slash" : "pin") {
+							Task { await model.setPinned(session.id, !session.pinned) }
+						}
+						.disabled(!model.online)
+						SessionAutomationButton(chat: session, selection: $scheduling)
+						if model.link.desktop?.workspaceAdmin == true {
+							if !model.spaces.isEmpty {
+								Menu(L10n.MouliUI.spaceMoveTo) {
+									Button(L10n.MouliUI.spaceMain) {
+										Task { _ = await model.moveSessionToSpace(session.id, spaceId: nil) }
+									}
+									ForEach(model.spaces) { space in
+										Button(space.name) {
+											Task { _ = await model.moveSessionToSpace(session.id, spaceId: space.id) }
+										}
+									}
+								}
+							}
+							Button(L10n.MouliUI.archivedAction, systemImage: "archivebox") {
+								Task { _ = await model.archiveSession(session.id, archived: true) }
+							}
+						}
+						Button(L10n.Cloud.delete, systemImage: "trash", role: .destructive) {
+							deletingDesktop = session
+						}
+						.disabled(!model.online)
+					}
+				}
+			}
+		}
+		if filter != .cloud { MoreDesktopSessionsButton() }
 	}
 
 	private func navRow<Leading: View>(

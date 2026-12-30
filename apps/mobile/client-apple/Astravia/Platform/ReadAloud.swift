@@ -7,6 +7,7 @@ import AstraviaKit
 final class ReadAloud {
 	static let shared = ReadAloud()
 	static let autoReadKey = "astravia.autoRead"
+	static let voiceRateKey = "moulimouli.prefs.voice_rate"
 
 	/// The turn being read, for its button.
 	private(set) var turnId: String?
@@ -25,14 +26,14 @@ final class ReadAloud {
 	}
 
 	/// Reads a finished answer from the start, or stops if it is the one being read.
-	func toggle(turnId: String, markdown: String) {
+	func toggle(turnId: String, markdown: String, rate: Float? = nil) {
 		if self.turnId == turnId { return stop() }
 		stop()
-		enqueue([SpeakableText.plain(markdown)], turnId: turnId)
+		enqueue([SpeakableText.plain(markdown)], turnId: turnId, rate: rate)
 	}
 
 	/// Adds the next sentences of a reply being written; another turn's reading stops first.
-	func enqueue(_ lines: [String], turnId: String) {
+	func enqueue(_ lines: [String], turnId: String, rate: Float? = nil) {
 		let lines = lines.filter { !$0.isEmpty }
 		guard !lines.isEmpty else { return }
 		if self.turnId != turnId {
@@ -44,13 +45,29 @@ final class ReadAloud {
 			chinese = false
 		}
 		if queued.isEmpty { activate() }
+		let resolvedRate = Self.avSpeechRate(for: rate)
 		for line in lines {
 			if line.contains(/\p{Han}/) { chinese = true }
 			let utterance = AVSpeechUtterance(string: line)
 			utterance.voice = AVSpeechSynthesisVoice(language: chinese ? Self.chineseVoice : "en-US")
+			utterance.rate = resolvedRate
 			queued.insert(ObjectIdentifier(utterance))
 			synthesizer.speak(utterance)
 		}
+	}
+
+	private static func avSpeechRate(for requestedMultiplier: Float?) -> Float {
+		let stored: Float? = {
+			if let raw = UserDefaults.standard.string(forKey: voiceRateKey), let val = Float(raw) {
+				return val
+			}
+			if let obj = UserDefaults.standard.object(forKey: voiceRateKey) as? NSNumber {
+				return obj.floatValue
+			}
+			return nil
+		}()
+		let multiplier = min(1.8, max(0.5, requestedMultiplier ?? stored ?? 1.0))
+		return min(AVSpeechUtteranceMaximumSpeechRate, max(AVSpeechUtteranceMinimumSpeechRate, AVSpeechUtteranceDefaultSpeechRate * multiplier))
 	}
 
 	func stop() {

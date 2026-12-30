@@ -7,6 +7,7 @@ import android.os.Build
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.astravia.android.domain.work.IncomingShare
+import org.astravia.android.domain.work.PromptDraft
 
 /** Whether an intent is another app sharing something into Astravia. */
 fun isShareIntent(intent: Intent): Boolean = intent.action == Intent.ACTION_SEND || intent.action == Intent.ACTION_SEND_MULTIPLE
@@ -25,9 +26,9 @@ suspend fun readShare(context: Context, intent: Intent): IncomingShare? {
         ).distinct().joinToString("\n")
     val uris = streams(intent)
     return withContext(Dispatchers.IO) {
-        var skipped = 0
+        var skipped = (uris.size - PromptDraft.MAX_ATTACHMENTS).coerceAtLeast(0)
         val attachments =
-            uris.flatMap { uri ->
+            uris.take(PromptDraft.MAX_ATTACHMENTS).flatMap { uri ->
                 when (val pick = runCatching { AttachmentReader.read(context, uri) }.getOrNull()) {
                     is AttachmentPick.Picked -> pick.attachments
                     else -> {

@@ -1,16 +1,206 @@
+import AVKit
+import QuickLook
 import SwiftUI
+import UIKit
+import UniformTypeIdentifiers
+import WebKit
 import AstraviaKit
 
 // MARK: - Automations
+
+private extension AutomationListFilter {
+	var title: String {
+		switch self {
+		case .all: L10n.MouliUI.searchTabAll
+		case .enabled: L10n.TaskFilter.enabled
+		case .paused: L10n.TaskFilter.paused
+		case .done: L10n.TaskFilter.done
+		}
+	}
+}
+
+extension RemoteAutomationTask {
+	var listStatus: String {
+		if running { return "" }
+		switch suspendedReason {
+		case "session-deleted": return L10n.TaskFilter.sessionDeleted
+		case "project-removed": return L10n.TaskFilter.projectRemoved
+		default: return listCategory.title
+		}
+	}
+}
+
+private extension AutomationProjectScope {
+	var label: String {
+		if isConversation { return L10n.Home.conversation }
+		return name.isEmpty || name == cwd ? cwd : "\(name) · \(cwd)"
+	}
+}
+
+private struct AutomationHistorySelection: Identifiable {
+	let id: AutomationHistorySource
+	let title: String
+}
 
 struct AutomationsView: View {
 	@Environment(AppModel.self) private var model
 	@Environment(Router.self) private var router
 	@State private var createOpen = false
 	@State private var deleting: RemoteAutomationTask?
+	@State private var editing: RemoteAutomationTask?
+	@State private var history: AutomationHistorySelection?
+	@State private var query = ""
+	@State private var filter = AutomationListFilter.all
+	@State private var scope: AutomationProjectScope?
+	@State private var focusedTaskID: String?
+
+	init(initialProject: AutomationProjectScope? = nil, taskID: String? = nil) {
+		_scope = State(initialValue: initialProject)
+		_focusedTaskID = State(initialValue: taskID)
+	}
 
 	private var supported: Bool { model.link.desktop?.automations == true }
 	private var canManage: Bool { model.paired && model.online && supported }
+
+	private var projectControl: some View {
+		let options = AutomationProjectScope.choices(projects: model.projects, tasks: model.automations)
+		return HStack {
+			Menu {
+				Button(L10n.TaskScope.all) { scope = nil }
+				ForEach(options, id: \.cwd) { project in
+					Button(project.label) { scope = project }
+				}
+			} label: {
+				HStack {
+					Text(scope?.label ?? L10n.TaskScope.all).lineLimit(1).truncationMode(.middle)
+					Image(systemName: "chevron.down").font(.caption)
+				}
+				.font(.subheadline.weight(.medium))
+				.frame(minHeight: 44)
+			}
+			.accessibilityIdentifier("automation.scope")
+			if let scope, model.link.desktop?.automationProjectHistory == true,
+			   model.projects.contains(where: { $0.cwd == scope.cwd }) {
+				Spacer(minLength: 8)
+				Button(L10n.TaskScopeHistory.title) {
+					history = AutomationHistorySelection(id: .project(scope.cwd), title: scope.label)
+				}
+				.font(.subheadline)
+				.layoutPriority(1)
+				.accessibilityIdentifier("automation.projectHistory")
+			}
+		}
+		.buttonStyle(.borderless)
+	}
+
+	@ViewBuilder private var refreshFailure: some View {
+		if model.automationLoad == .failed {
+			HStack {
+				Text(L10n.TaskOverview.failed).font(.subheadline)
+				Spacer()
+				Button(L10n.TaskOverview.retry) { Task { await model.refreshAutomations() } }
+			}
+		}
+	}
+
+	private func taskCard(_ task: RemoteAutomationTask) -> some View {
+		VStack(alignment: .leading, spacing: 8) {
+			HStack {
+				VStack(alignment: .leading, spacing: 2) {
+					Text(task.name).font(.headline)
+					let meta = [task.listStatus, task.scheduleLabel, task.projectName].filter { !$0.isEmpty }.joined(separator: " · ")
+					if !meta.isEmpty {
+						Text(meta).font(.caption).foregroundStyle(Theme.dim)
+					}
+				}
+				Spacer()
+				Toggle(task.name, isOn: Binding(
+					get: { task.enabled },
+					set: { next in Task { _ = await model.toggleAutomation(task.id, enabled: next) } }
+				))
+				.labelsHidden()
+				.accessibilityIdentifier("automation.toggle.\(task.id)")
+			}
+			AutomationRunTimes(task: task)
+			if task.agentProfileId != nil && task.boundSessionId == nil {
+				Label(task.agentName ?? L10n.TaskAgent.unavailable, systemImage: "person.crop.circle")
+					.font(.caption).foregroundStyle(Theme.dim)
+					.accessibilityIdentifier("automation.agent.\(task.id)")
+			}
+			if let choice = task.model {
+				Label(choice.taskLabel, systemImage: "cpu").font(.caption).foregroundStyle(Theme.dim)
+					.accessibilityIdentifier("automation.model.\(task.id)")
+			}
+			let instruction = AutomationInstruction(task.prompt)
+			if let skill = instruction.skill {
+				Label("\(L10n.TaskSkill.title) · \(skill.name)", systemImage: "sparkles")
+					.font(.caption).foregroundStyle(Theme.dim)
+					.accessibilityIdentifier("automation.skill.\(task.id)")
+			}
+			if !instruction.body.isEmpty {
+				if focusedTaskID != nil {
+					MarkdownView(text: instruction.body)
+				} else {
+					Text(instruction.body)
+						.font(.subheadline)
+						.foregroundStyle(Theme.dim)
+						.lineLimit(2)
+				}
+			}
+			if let summary = task.policy?.summary(includeDisabled: false), !summary.isEmpty {
+				Text(summary)
+					.font(.caption).foregroundStyle(Theme.dim)
+					.accessibilityIdentifier("automation.policy.\(task.id)")
+			}
+			AutomationChatLink(task: task)
+				.id(model.desktop?.pairingId)
+			AutomationRunControls(task: task)
+				.id(model.desktop?.pairingId)
+			if model.link.desktop?.automationManagement == true {
+				HStack {
+					Button(L10n.Scheduled.history, systemImage: "clock.arrow.circlepath") {
+						history = AutomationHistorySelection(id: .task(task.id), title: task.name)
+					}
+					.accessibilityIdentifier("automation.history.\(task.id)")
+					Spacer()
+					if task.updatedAt != nil && task.targetMode != nil {
+						Button(L10n.Scheduled.edit, systemImage: "pencil") { editing = task }
+							.accessibilityIdentifier("automation.edit.\(task.id)")
+					}
+				}
+				.font(.caption.weight(.medium))
+			}
+		}
+		.buttonStyle(.borderless)
+		.padding(.vertical, 4)
+		.swipeActions(edge: .trailing) {
+			Button(L10n.Cloud.delete, role: .destructive) { deleting = task }
+		}
+	}
+
+	private func detail(in project: AutomationProjectScope, id: String) -> some View {
+		List {
+			HStack {
+				Text(project.label).lineLimit(2).truncationMode(.middle)
+				Spacer()
+				Button(L10n.ProjectTask.all) { focusedTaskID = nil }
+					.buttonStyle(.borderless).layoutPriority(1)
+					.accessibilityIdentifier("automation.all")
+			}
+			.font(.subheadline)
+			refreshFailure
+			if let task = project.task(id: id, in: model.automations) {
+				taskCard(task)
+			} else if model.automationLoad == .ready {
+				Text(L10n.ProjectTask.missing)
+					.accessibilityIdentifier("automation.missing")
+			} else if model.automationLoad != .failed {
+				ProgressView()
+			}
+		}
+		.listStyle(.insetGrouped)
+		.refreshable { await model.refreshAutomations() }
+	}
 
 	var body: some View {
 		Group {
@@ -22,86 +212,104 @@ struct AutomationsView: View {
 				) { router.openPairing() }
 			} else if !supported {
 				featureNotice(symbol: "clock", message: L10n.MouliUI.automationsUnsupportedDesktop)
-			} else if model.loadingAutomations && model.automations.isEmpty {
-				ProgressView()
+			} else if let focusedTaskID, let scope {
+				detail(in: scope, id: focusedTaskID)
 			} else if model.automations.isEmpty {
-				featureNotice(
-					symbol: "clock",
-					message: L10n.MouliUI.automationsEmpty,
-					hint: L10n.MouliUI.automationsEmptyHint,
-					actionTitle: L10n.MouliUI.automationsNew
-				) { createOpen = true }
-			} else {
-				List {
-					ForEach(model.automations) { task in
-						VStack(alignment: .leading, spacing: 8) {
-							HStack {
-								VStack(alignment: .leading, spacing: 2) {
-									Text(task.name).font(.headline)
-									let meta = [task.scheduleSummary, task.projectName].filter { !$0.isEmpty }.joined(separator: " · ")
-									if !meta.isEmpty {
-										Text(meta).font(.caption).foregroundStyle(Theme.dim)
-									}
-								}
-								Spacer()
-								Toggle("", isOn: Binding(
-									get: { task.enabled },
-									set: { next in Task { _ = await model.toggleAutomation(task.id, enabled: next) } }
-								))
-								.labelsHidden()
-							}
-							if !task.prompt.isEmpty {
-								Text(task.prompt)
-									.font(.subheadline)
-									.foregroundStyle(Theme.dim)
-									.lineLimit(2)
-							}
-							HStack {
-								if task.running {
-									Text(L10n.MouliUI.automationsRunning).font(.caption).foregroundStyle(Theme.blue)
-								} else if let status = task.lastStatus, !status.isEmpty {
-									Text(status).font(.caption).foregroundStyle(Theme.dim)
-								}
-								Spacer()
-								Button {
-									Task { _ = await model.runAutomation(task.id) }
-								} label: {
-									Label(L10n.MouliUI.automationsRunNow, systemImage: "play.fill")
-										.font(.caption.weight(.medium))
-								}
-								.disabled(task.running)
-							}
+				VStack {
+					projectControl
+					switch model.automationLoad {
+					case .loading, .idle:
+						ProgressView()
+					case .failed:
+						featureNotice(symbol: "exclamationmark.triangle", message: L10n.TaskOverview.failed, actionTitle: L10n.TaskOverview.retry) {
+							Task { await model.refreshAutomations() }
 						}
-						.padding(.vertical, 4)
-						.swipeActions(edge: .trailing) {
-							Button(L10n.Cloud.delete, role: .destructive) { deleting = task }
-						}
+					case .ready:
+						featureNotice(
+							symbol: "clock",
+							message: scope == nil ? L10n.MouliUI.automationsEmpty : L10n.TaskOverview.empty,
+							hint: L10n.MouliUI.automationsEmptyHint,
+							actionTitle: L10n.MouliUI.automationsNew
+						) { createOpen = true }
 					}
 				}
+			} else {
+				let visible = filter.matching(model.automations, query: query, projectCwd: scope?.cwd)
+				List {
+					projectControl
+					refreshFailure
+					Picker(L10n.TaskFilter.status, selection: $filter) {
+						ForEach(AutomationListFilter.allCases, id: \.self) { choice in
+							Text(choice.title).tag(choice)
+						}
+					}
+					.pickerStyle(.segmented)
+					.accessibilityIdentifier("automation.filter")
+					if visible.isEmpty {
+						ContentUnavailableView {
+							let emptyProject = scope != nil && filter == .all && query.isEmpty
+							Label(emptyProject ? L10n.TaskOverview.empty : L10n.TaskFilter.noMatch, systemImage: emptyProject ? "clock" : "magnifyingglass")
+						} actions: {
+							if scope != nil && filter == .all && query.isEmpty {
+								Button(L10n.MouliUI.automationsNew) { createOpen = true }
+							}
+							Button(L10n.TaskFilter.reset) {
+								query = ""
+								filter = .all
+								scope = nil
+							}
+							.accessibilityIdentifier("automation.reset")
+						}
+					}
+					ForEach(visible) { task in taskCard(task) }
+				}
 				.listStyle(.insetGrouped)
+				.searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: L10n.TaskFilter.search)
 				.refreshable { await model.refreshAutomations() }
 			}
 		}
 		.frame(maxWidth: .infinity, maxHeight: .infinity)
 		.background(Theme.pageSettings.ignoresSafeArea())
-		.navigationTitle(L10n.MouliUI.automationsTitle)
+		.navigationTitle(focusedTaskID == nil ? L10n.MouliUI.automationsTitle : L10n.ProjectTask.detail)
 		.navigationBarTitleDisplayMode(.inline)
 		.toolbar {
-			if canManage {
+			if canManage && focusedTaskID == nil {
 				ToolbarItem(placement: .topBarTrailing) {
 					Button { createOpen = true } label: { Image(systemName: "plus") }
 						.accessibilityLabel(L10n.MouliUI.automationsNew)
+						.accessibilityIdentifier("automation.new")
 				}
 			}
 		}
-		.task(id: canManage) {
+		.task(id: canManage ? model.automationChanges : nil) {
 			if canManage { await model.refreshAutomations() }
 		}
+		.onChange(of: model.desktop?.pairingId) { _, _ in
+			createOpen = false
+			query = ""
+			filter = .all
+			scope = nil
+			editing = nil
+			focusedTaskID = nil
+			history = nil
+			deleting = nil
+		}
 		.sheet(isPresented: $createOpen) {
-			CreateAutomationSheet { req in
-				Task {
-					if await model.createAutomation(req) { createOpen = false }
-				}
+			AutomationEditor(projects: model.projects, initialProjectCwd: scope?.creationCwd) { req in
+				guard await model.createAutomation(req) else { return .failed }
+				if !req.enabled, filter == .enabled || filter == .done { filter = .paused }
+				return .saved
+			}
+		}
+		.sheet(item: $editing) { task in
+			AutomationEditor(projects: model.projects, editing: task) { req in
+				await model.updateAutomation(task, with: req)
+			}
+		}
+		.sheet(item: $history) { selection in
+			AutomationHistoryView(source: selection.id, title: selection.title) { id in
+				history = nil
+				router.show(id)
 			}
 		}
 		.alert(deleting?.name ?? "", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })) {
@@ -118,64 +326,163 @@ struct AutomationsView: View {
 	}
 }
 
-private struct CreateAutomationSheet: View {
-	@Environment(\.dismiss) private var dismiss
-	@State private var name = ""
-	@State private var prompt = ""
-	@State private var scheduleKind = "daily"
-	@State private var timeText = "09:00"
-	@State private var intervalText = "60"
-
-	var onCreate: (RemoteAutomationCreateRequest) -> Void
+private struct AutomationRunTimes: View {
+	let task: RemoteAutomationTask
 
 	var body: some View {
-		NavigationStack {
-			Form {
-				Section {
-					TextField(L10n.MouliUI.automationsNameLabel, text: $name)
-					TextField(L10n.MouliUI.automationsPromptLabel, text: $prompt, axis: .vertical)
-						.lineLimit(3...6)
+		if let last = task.lastRunDate {
+			line(L10n.TaskTime.last, last)
+				.accessibilityIdentifier("automation.last.\(task.id)")
+		}
+		let now = Date.now
+		if let next = task.upcomingRun(after: now) {
+			TimelineView(.explicit(AutomationCountdown.ticks(from: now, through: next))) { tick in
+				if let countdown = AutomationCountdown(remaining: next.timeIntervalSince(tick.date)) {
+					line("\(L10n.TaskTime.next) · \(countdown.label)", next)
+						.accessibilityIdentifier("automation.next.\(task.id)")
 				}
-				Section {
-					Picker("", selection: $scheduleKind) {
-						Text(L10n.MouliUI.automationsScheduleDaily).tag("daily")
-						Text(L10n.MouliUI.automationsScheduleWeekly).tag("weekly")
-						Text(L10n.MouliUI.automationsScheduleInterval).tag("interval")
+			}
+			.id(next)
+		}
+	}
+
+	private func line(_ label: String, _ date: Date) -> some View {
+		let time = date.formatted(.dateTime.year().month().day().hour().minute().timeZone(.localizedGMT(.short)))
+		return Text(verbatim: "\(label) · \(time)").font(.caption).foregroundStyle(Theme.dim)
+	}
+}
+
+private struct AutomationChatLink: View {
+	@Environment(AppModel.self) private var model
+	@Environment(Router.self) private var router
+	let task: RemoteAutomationTask
+	@State private var looking = false
+	@State private var problem: String?
+
+	var body: some View {
+		if let id = task.boundSessionId, let chat = model.session(id), chat.worktree?.removed != true {
+			Button { router.show(id) } label: {
+				Label([L10n.AutomationTarget.open, chat.title].filter { !$0.isEmpty }.joined(separator: " · "), systemImage: "bubble.left")
+					.lineLimit(2)
+			}
+			.font(.caption.weight(.medium))
+			.accessibilityIdentifier("automation.bound.\(task.id)")
+		} else if task.awaitingSession && model.link.desktop?.automationDedicated == true {
+			Text(L10n.DedicatedTask.pending).font(.caption).foregroundStyle(Theme.dim)
+				.accessibilityIdentifier("automation.pending.\(task.id)")
+		} else if model.link.desktop?.automationLatest == true,
+		          task.boundSessionId != nil || (task.targetMode == "new-session" && (task.lastRunAt != nil || task.running)) {
+			Button { problem = nil; looking = true } label: {
+				let title = task.boundSessionId == nil ? L10n.LatestRun.open : L10n.AutomationTarget.open
+				Label(looking ? L10n.LatestRun.looking : title, systemImage: "bubble.left")
+			}
+			.font(.caption.weight(.medium))
+			.accessibilityIdentifier("automation.latest.\(task.id)")
+			.disabled(looking)
+			.task(id: looking) {
+				guard looking else { return }
+				let result = await model.latestAutomationSession(task)
+				looking = false
+				guard !Task.isCancelled else { return }
+				switch result {
+				case .available(let id): router.show(id)
+				case .unavailable: problem = L10n.LatestRun.missing
+				case .failed: problem = L10n.LatestRun.failed
+				}
+			}
+			if let problem { Text(problem).font(.caption).foregroundStyle(Theme.red) }
+		} else if task.targetMode == "same-session" {
+			Text(L10n.AutomationTarget.sameSession).font(.caption).foregroundStyle(Theme.dim)
+		}
+	}
+}
+
+private struct AutomationRunControls: View {
+	@Environment(AppModel.self) private var model
+	let task: RemoteAutomationTask
+	@State private var pending: RemoteAutomationTask?
+	@State private var submitting = false
+	@State private var stopNotice: String?
+	@State private var startAccepted: Bool?
+
+	private var starting: Bool { model.startingAutomations.contains(task.id) }
+
+	private var canStop: Bool { model.online && task.running && task.runId != nil && model.link.desktop?.automationAbort == true }
+
+	var body: some View {
+		HStack {
+			if task.running {
+				Text(L10n.MouliUI.automationsRunning).font(.caption).foregroundStyle(Theme.blue)
+			} else if let status = task.lastStatus, !status.isEmpty {
+				// The task summary groups failed and aborted executions. Run history distinguishes them.
+				Text(status == "failed" ? L10n.AutomationStop.incomplete : automationStatus(status))
+					.font(.caption).foregroundStyle(Theme.dim)
+			}
+			Spacer()
+			if canStop {
+				Button(L10n.AutomationStop.action, systemImage: "stop.fill", role: .destructive) {
+					pending = task
+				}
+				.disabled(submitting)
+				.accessibilityIdentifier("automation.stop.\(task.id)")
+			} else {
+				Button(starting ? L10n.TaskStart.sending : L10n.MouliUI.automationsRunNow, systemImage: "play.fill") {
+					pending = task
+				}
+				.disabled(task.running || starting || submitting)
+				.accessibilityIdentifier("automation.run.\(task.id)")
+			}
+		}
+		.font(.caption.weight(.medium))
+		.onChange(of: task) { _, next in
+			pending = nil
+			startAccepted = nil
+			if next.running { stopNotice = nil }
+		}
+		.onChange(of: starting) { _, active in if active { pending = nil } }
+		.onChange(of: canStop) { _, allowed in if !allowed { pending = nil } }
+		.alert(pending?.name ?? "", isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }), presenting: pending) { original in
+			Button(L10n.Common.cancel, role: .cancel) { pending = nil }
+			if original.running {
+				Button(L10n.AutomationStop.action, role: .destructive) {
+					submitting = true
+					Task {
+						defer { submitting = false }
+						switch await model.stopAutomation(original) {
+						case .requested: stopNotice = L10n.AutomationStop.requested
+						case .changed: stopNotice = L10n.AutomationStop.changed
+						case .failed: stopNotice = L10n.AutomationStop.failed
+						}
 					}
-					.pickerStyle(.segmented)
-					if scheduleKind == "interval" {
-						TextField(L10n.MouliUI.automationsIntervalLabel, text: $intervalText)
-							.keyboardType(.numberPad)
-					} else {
-						TextField(L10n.MouliUI.automationsTimeLabel, text: $timeText)
+				}
+			} else {
+				Button(L10n.MouliUI.automationsRunNow) {
+					stopNotice = nil
+					startAccepted = nil
+					Task {
+						let accepted = await model.runAutomation(original)
+						guard model.automations.contains(original) else { return }
+						startAccepted = accepted
 					}
 				}
 			}
-			.navigationTitle(L10n.MouliUI.automationsNew)
-			.navigationBarTitleDisplayMode(.inline)
-			.toolbar {
-				ToolbarItem(placement: .topBarLeading) {
-					Button(L10n.Common.cancel) { dismiss() }
-				}
-				ToolbarItem(placement: .topBarTrailing) {
-					Button(L10n.MouliUI.automationsCreateAction) {
-						let parts = timeText.split(separator: ":")
-						let hour = min(max(Int(parts.first ?? "") ?? 9, 0), 23)
-						let minute = min(max(Int(parts.dropFirst().first ?? "") ?? 0, 0), 59)
-						let every = min(max(Int(intervalText) ?? 60, 5), 7 * 24 * 60)
-						onCreate(RemoteAutomationCreateRequest(
-							name: name.trimmingCharacters(in: .whitespacesAndNewlines),
-							prompt: prompt.trimmingCharacters(in: .whitespacesAndNewlines),
-							scheduleKind: scheduleKind,
-							hour: hour,
-							minute: minute,
-							weekdays: [1],
-							everyMinutes: every
-						))
-					}
-					.disabled(name.trimmingCharacters(in: .whitespaces).isEmpty || prompt.trimmingCharacters(in: .whitespaces).isEmpty)
-				}
+		} message: { original in
+			if original.running {
+				Text(L10n.AutomationStop.warning)
+			} else {
+				let path = original.projectCwd
+				let name = original.projectName
+				let project = [name, name == path ? "" : path].filter { !$0.isEmpty }.joined(separator: " · ")
+				Text(project.isEmpty ? L10n.TaskStart.warning : "\(project)\n\n\(L10n.TaskStart.warning)")
 			}
+		}
+		if let startAccepted {
+			Text(startAccepted ? L10n.TaskStart.accepted : L10n.TaskStart.unconfirmed)
+				.font(.caption).foregroundStyle(Theme.dim)
+				.accessibilityIdentifier("automation.run.notice.\(task.id)")
+		} else if let stopNotice {
+			Text(stopNotice).font(.caption).foregroundStyle(Theme.dim)
+				.accessibilityIdentifier("automation.stop.notice.\(task.id)")
 		}
 	}
 }
@@ -189,6 +496,7 @@ struct AbilitiesView: View {
 	@State private var tab = 0
 	@State private var filter = "all"
 	@State private var query = ""
+	@State private var uninstalling: RemoteSkillOption?
 
 	private var filteredMarket: [CloudMarketSkill] {
 		let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -263,12 +571,20 @@ struct AbilitiesView: View {
 								cloud.setMode(.cloud, persist: true)
 								cloud.newConversation()
 								cloud.setDraftText(item.prompt.isEmpty ? item.description : item.prompt)
+								router.activeFeature = nil
 								router.showSettings = false
 							}
 							.buttonStyle(.borderedProminent)
 							.controlSize(.small)
 						}
 						.padding(.vertical, 2)
+						.contextMenu {
+							if model.paired && model.online && model.link.desktop?.workspaceAdmin == true && item.type.lowercased() == "skill" {
+								Button(L10n.MouliUI.skillInstallToComputer, systemImage: "arrow.down.circle") {
+									Task { _ = await model.installMarketSkill(slug: item.slug) }
+								}
+							}
+						}
 					}
 					.listStyle(.insetGrouped)
 					.scrollContentBackground(.hidden)
@@ -284,18 +600,60 @@ struct AbilitiesView: View {
 			} else {
 				List(computerSkills) { skill in
 					HStack(spacing: 12) {
-						SettingsIconBadge(systemName: "wand.and.stars", color: MouliBadgeColors.blue, size: 36)
+						SettingsIconBadge(systemName: "wand.and.stars", color: skill.enabled ? MouliBadgeColors.blue : MouliBadgeColors.slate, size: 36)
 						VStack(alignment: .leading, spacing: 2) {
-							Text(skill.displayName).font(.headline).lineLimit(1)
+							Text(skill.displayName)
+								.font(.headline)
+								.foregroundStyle(skill.enabled ? Theme.ink : Theme.dim)
+								.lineLimit(1)
 							if !skill.description.isEmpty {
 								Text(skill.description).font(.caption).foregroundStyle(Theme.dim).lineLimit(2)
 							}
+							if !skill.source.isEmpty {
+								let stateLabel = skill.enabled ? L10n.MouliUI.skillEnabled : L10n.MouliUI.skillDisabled
+								Text("\(skill.source) · \(stateLabel)").font(.caption2).foregroundStyle(Theme.faint)
+							}
 						}
 						Spacer()
+						if model.link.desktop?.workspaceAdmin == true && skill.source != "builtin" {
+							Toggle("", isOn: Binding(
+								get: { skill.enabled },
+								set: { _ in Task { _ = await model.toggleSkill(name: skill.name) } }
+							))
+							.labelsHidden()
+						}
+					}
+					.swipeActions(edge: .trailing) {
+						if model.link.desktop?.workspaceAdmin == true && skill.source != "builtin" {
+							Button(L10n.MouliUI.skillUninstall, role: .destructive) {
+								uninstalling = skill
+							}
+						}
+					}
+					.contextMenu {
+						if model.link.desktop?.workspaceAdmin == true && skill.source != "builtin" {
+							Button(skill.enabled ? L10n.MouliUI.skillDisabled : L10n.MouliUI.skillEnabled, systemImage: "power") {
+								Task { _ = await model.toggleSkill(name: skill.name) }
+							}
+							Button(L10n.MouliUI.skillUninstall, systemImage: "trash", role: .destructive) {
+								uninstalling = skill
+							}
+						}
 					}
 				}
 				.listStyle(.insetGrouped)
 				.scrollContentBackground(.hidden)
+				.alert(uninstalling?.displayName ?? "", isPresented: Binding(get: { uninstalling != nil }, set: { if !$0 { uninstalling = nil } })) {
+					Button(L10n.Common.cancel, role: .cancel) { uninstalling = nil }
+					Button(L10n.MouliUI.skillUninstall, role: .destructive) {
+						if let name = uninstalling?.name {
+							Task { _ = await model.uninstallSkill(name: name) }
+						}
+						uninstalling = nil
+					}
+				} message: {
+					Text(L10n.MouliUI.skillUninstallConfirm)
+				}
 			}
 		}
 		.searchable(text: $query, prompt: L10n.MouliUI.abilitiesSearchHint)
@@ -325,13 +683,11 @@ struct MemoryView: View {
 	@Environment(CloudChatModel.self) private var cloud
 	@Environment(AppModel.self) private var model
 	@State private var cloudDraft = ""
-	@State private var desktopDraft = ""
 	@State private var scope = "user"
+	@State private var selectedProjectCwd: String?
 	@State private var notice: String?
 
-	private var defaultProjectCwd: String? {
-		model.projects.first { !$0.isConversation }?.cwd
-	}
+	private var projects: [RemoteProjectSummary] { model.projects.filter { !$0.isConversation } }
 
 	var body: some View {
 		Form {
@@ -366,23 +722,27 @@ struct MemoryView: View {
 						.font(.subheadline)
 						.foregroundStyle(Theme.dim)
 				} else {
-					if defaultProjectCwd != nil {
+					if !projects.isEmpty {
 						Picker("", selection: $scope) {
 							Text(L10n.MouliUI.memoryScopeUser).tag("user")
 							Text(L10n.MouliUI.memoryScopeProject).tag("project")
 						}
 						.pickerStyle(.segmented)
 					}
-					TextEditor(text: $desktopDraft)
-						.frame(minHeight: 130)
-					Button(L10n.Common.save) {
-						let cwd = scope == "project" ? defaultProjectCwd : nil
-						Task {
-							let ok = await model.saveMemory(scope: scope, content: desktopDraft, cwd: cwd)
-							notice = ok ? L10n.MouliUI.memorySaved : L10n.MouliUI.memorySaveFailed
+					if scope == "project" && !projects.isEmpty {
+						Picker(L10n.Home.pickProject, selection: $selectedProjectCwd) {
+							Text(L10n.Home.pickProject).tag(String?.none)
+							ForEach(projects, id: \.cwd) { project in
+								Text("\(project.name) · \(project.cwd)").tag(Optional(project.cwd))
+							}
 						}
+						.accessibilityIdentifier("memory.project")
+						if let cwd = selectedProjectCwd, projects.contains(where: { $0.cwd == cwd }) {
+							DesktopMemoryEditor(cwd: cwd).id(cwd)
+						}
+					} else {
+						DesktopMemoryEditor(cwd: nil)
 					}
-					.frame(maxWidth: .infinity)
 				}
 			}
 		}
@@ -394,17 +754,60 @@ struct MemoryView: View {
 			cloudDraft = cloud.cloudMemoryText
 		}
 		.task(id: model.online) {
-			if model.paired && model.online && model.link.desktop?.memory == true {
-				await model.loadMemory(cwd: defaultProjectCwd)
-				syncDesktopDraft()
+			if model.online { await model.refreshProjects() }
+		}
+	}
+}
+
+/// The editor is keyed by the chosen project. A previous read or save must
+/// never populate an editor for another project, even when switching back.
+private struct DesktopMemoryEditor: View {
+	let cwd: String?
+	@Environment(AppModel.self) private var model
+	@State private var draft = ""
+	@State private var ready = false
+	@State private var saving = false
+	@State private var saved: Bool?
+
+	var body: some View {
+		Group {
+			if ready && model.memoryProjectCwd == cwd {
+				TextEditor(text: $draft)
+					.frame(minHeight: 130)
+					.disabled(saving)
+					.onChange(of: draft) { _, _ in saved = nil }
+					.accessibilityIdentifier("memory.editor")
+				Button(L10n.Common.save) {
+					let content = draft
+					saving = true
+					Task {
+						saved = await model.saveMemory(scope: cwd == nil ? "user" : "project", content: content, cwd: cwd)
+						saving = false
+					}
+				}
+				.frame(maxWidth: .infinity)
+				.disabled(saving)
+				.accessibilityIdentifier("memory.save")
+				if let saved {
+					Text(saved ? L10n.MouliUI.memorySaved : L10n.MouliUI.memorySaveFailed)
+						.font(.footnote)
+						.foregroundStyle(saved ? Theme.green : Theme.red)
+				}
+			} else if model.loadingMemory {
+				ProgressView()
+			} else {
+				Button(L10n.Common.retry) { Task { await load() } }
 			}
 		}
-		.onChange(of: scope) { _, _ in syncDesktopDraft() }
-		.onChange(of: model.memory) { _, _ in syncDesktopDraft() }
+		.task { await load() }
 	}
 
-	private func syncDesktopDraft() {
-		desktopDraft = scope == "project" ? (model.memory?.project?.content ?? "") : (model.memory?.user.content ?? "")
+	private func load() async {
+		await model.loadMemory(cwd: cwd)
+		guard !Task.isCancelled, model.memoryProjectCwd == cwd,
+		      let file = cwd == nil ? model.memory?.user : model.memory?.project else { return }
+		draft = file.content
+		ready = true
 	}
 }
 
@@ -416,15 +819,18 @@ struct GlobalSearchView: View {
 	@Environment(Router.self) private var router
 	@State private var query = ""
 	@State private var tab = 0
+	@State private var desktopSearch = DesktopSessionSearch()
 
 	var body: some View {
 		let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
 		let cloudHits = (tab == 0 || tab == 1) && !q.isEmpty
 			? cloud.conversations.filter { $0.title.lowercased().contains(q) || $0.lastMessagePreview.lowercased().contains(q) }
 			: []
-		let desktopHits = (tab == 0 || tab == 2) && !q.isEmpty
-			? model.sessions.filter { $0.title.lowercased().contains(q) || ($0.preview ?? "").lowercased().contains(q) || $0.projectName.lowercased().contains(q) }
-			: []
+		let includesDesktop = tab == 0 || tab == 2
+		let request = DesktopSessionSearch.Request(query, model: model, enabled: includesDesktop)
+		let status = desktopSearch.status(for: request)
+		let desktopHits = desktopSearch.hits(for: request, in: model.sessions)
+		let desktopKey = model.desktop?.desktopIdentityKey
 		let projectHits = (tab == 0 || tab == 3) && !q.isEmpty
 			? model.projects.filter { !$0.isConversation && ($0.name.lowercased().contains(q) || $0.cwd.lowercased().contains(q)) }
 			: []
@@ -441,7 +847,7 @@ struct GlobalSearchView: View {
 
 			if q.isEmpty {
 				Spacer()
-				Text(L10n.MouliUI.searchEmptyPrompt)
+				Text(includesDesktop && model.online && model.link.desktop?.sessionSearch == true ? L10n.MouliUI.searchMessages : L10n.MouliUI.searchEmptyPrompt)
 					.font(.subheadline)
 					.foregroundStyle(Theme.dim)
 					.multilineTextAlignment(.center)
@@ -449,7 +855,8 @@ struct GlobalSearchView: View {
 				Spacer()
 			} else if cloudHits.isEmpty && desktopHits.isEmpty && projectHits.isEmpty {
 				Spacer()
-				Text(L10n.MouliUI.searchNoResults).foregroundStyle(Theme.dim)
+				searchFeedback(status, request: request, empty: true)
+				if includesDesktop, status == .idle || status == .failed { MoreDesktopSessionsButton() }
 				Spacer()
 			} else {
 				List {
@@ -459,6 +866,7 @@ struct GlobalSearchView: View {
 								Button {
 									cloud.setMode(.cloud, persist: true)
 									cloud.selectConversation(conv.id)
+									router.activeFeature = nil
 									router.showSettings = false
 								} label: {
 									HStack(spacing: 12) {
@@ -474,23 +882,27 @@ struct GlobalSearchView: View {
 							}
 						}
 					}
-					if !desktopHits.isEmpty {
+					if !desktopHits.isEmpty || status != .idle {
 						Section(L10n.MouliUI.searchTabComputer) {
-							ForEach(desktopHits) { session in
+							ForEach(desktopHits) { hit in
+								let session = hit.session
 								Button {
-									cloud.setMode(.computer, persist: true)
-									router.showSettings = false
-									router.show(session.id)
+									if model.prepareSearchHit(hit, from: desktopKey) { router.show(session.id) }
 								} label: {
 									HStack(spacing: 12) {
 										SettingsIconBadge(systemName: "desktopcomputer", color: MouliBadgeColors.teal, size: 32)
 										VStack(alignment: .leading, spacing: 2) {
-											Text(session.title.isEmpty ? (session.preview ?? "") : session.title).foregroundStyle(Theme.ink).lineLimit(1)
+											Text(session.title.isEmpty ? (session.preview ?? L10n.Home.untitled) : session.title).foregroundStyle(Theme.ink).lineLimit(1)
+											if !hit.snippet.isEmpty {
+												Text(hit.snippet).font(.subheadline).foregroundStyle(Theme.ink).lineLimit(3)
+											}
 											Text(session.projectName).font(.caption).foregroundStyle(Theme.dim).lineLimit(1)
 										}
 									}
 								}
+								.accessibilityIdentifier("search.desktop.\(hit.id)")
 							}
+							searchFeedback(status, request: request, empty: false)
 						}
 					}
 					if !projectHits.isEmpty {
@@ -507,18 +919,42 @@ struct GlobalSearchView: View {
 										}
 									}
 								}
+								.accessibilityIdentifier("search.project.\(proj.cwd)")
 							}
 						}
 					}
+					if includesDesktop, status == .idle || status == .failed { MoreDesktopSessionsButton() }
 				}
 				.listStyle(.insetGrouped)
 				.scrollContentBackground(.hidden)
 			}
 		}
+		.task(id: request) { await desktopSearch.search(request, using: model) }
 		.searchable(text: $query, prompt: L10n.MouliUI.searchPlaceholder)
 		.background(Theme.pageSettings.ignoresSafeArea())
 		.navigationTitle(L10n.MouliUI.searchTitle)
 		.navigationBarTitleDisplayMode(.inline)
+	}
+
+	@ViewBuilder
+	private func searchFeedback(_ status: DesktopSessionSearch.Status, request: DesktopSessionSearch.Request, empty: Bool) -> some View {
+		switch status {
+		case .loading:
+			ProgressView(L10n.MouliUI.searchLoading)
+		case .failed:
+			VStack {
+				Text(L10n.MouliUI.searchFailed).foregroundStyle(Theme.dim)
+				Button(L10n.Common.retry) {
+					Task { await desktopSearch.search(request, using: model, delay: .zero) }
+				}
+			}
+		case .tooLong:
+			Text(L10n.MouliUI.searchTooLong).foregroundStyle(Theme.dim)
+		case let .loaded(result) where result.hasMore:
+			Text(L10n.MouliUI.searchLimit).font(.footnote).foregroundStyle(Theme.dim)
+		case .idle, .loaded:
+			if empty { Text(L10n.MouliUI.searchNoResults).foregroundStyle(Theme.dim) }
+		}
 	}
 }
 
@@ -598,7 +1034,10 @@ struct VoiceSettingsView: View {
 			Section {
 				Toggle(L10n.MouliUI.voiceAutoRead, isOn: Binding(
 					get: { cloud.voiceAutoRead },
-					set: { cloud.setVoiceAutoRead($0) }
+					set: { enabled in
+						cloud.setVoiceAutoRead(enabled)
+						UserDefaults.standard.set(enabled, forKey: ReadAloud.autoReadKey)
+					}
 				))
 				Text(L10n.MouliUI.voiceAutoReadHint)
 					.font(.caption)
@@ -618,7 +1057,7 @@ struct VoiceSettingsView: View {
 				.pickerStyle(.segmented)
 
 				Button {
-					ReadAloud.shared.toggle(turnId: "voice.sample", markdown: L10n.MouliUI.voiceSampleText)
+					ReadAloud.shared.toggle(turnId: "voice.sample", markdown: L10n.MouliUI.voiceSampleText, rate: cloud.voiceRate)
 				} label: {
 					HStack {
 						Spacer()
@@ -775,4 +1214,1796 @@ private func featureNotice(
 	.padding(28)
 	.background(Theme.card, in: .rect(cornerRadius: 22))
 	.padding(24)
+}
+
+// MARK: - Resource Library
+
+struct ResourceLibraryView: View {
+	@Environment(CloudChatModel.self) private var cloud
+	@Environment(AppModel.self) private var model
+	@Environment(Router.self) private var router
+	@State private var sourceFilter: ResourceSourceFilter = .all
+	@State private var category: ResourceCategory = .all
+	@State private var groupMode: ResourceGroupMode = .timeline
+	@State private var query = ""
+	@State private var previewCloudItem: ResourceLibraryItem?
+	@State private var previewDesktopItem: ResourceLibraryItem?
+	@State private var deletingItem: ResourceLibraryItem?
+
+	private var allItems: [ResourceLibraryItem] {
+		ResourceLibraryCatalog.merge(cloud: cloud.cloudResources, desktop: model.resources)
+	}
+
+	private var counts: [ResourceCategory: Int] {
+		ResourceLibraryCatalog.counts(for: allItems, source: sourceFilter, query: query)
+	}
+
+	private var filteredItems: [ResourceLibraryItem] {
+		ResourceLibraryCatalog.filter(allItems, source: sourceFilter, category: category, query: query)
+	}
+
+	private var groupedItems: [ResourceConversationGroup] {
+		ResourceLibraryCatalog.groupByConversation(filteredItems)
+	}
+
+	private var useMediaGrid: Bool {
+		groupMode == .timeline && (category == .image || category == .video)
+	}
+
+	private var isLoading: Bool {
+		(cloud.loadingResources || model.loadingResources) && allItems.isEmpty
+	}
+
+	private var computerHint: String? {
+		guard sourceFilter == .all || sourceFilter == .computer else { return nil }
+		if !model.paired || !model.online {
+			return L10n.MouliUI.resourcesComputerOfflineHint
+		}
+		if model.link.desktop?.resources != true {
+			return L10n.MouliUI.resourcesComputerUnsupportedHint
+		}
+		return nil
+	}
+
+	var body: some View {
+		VStack(spacing: 10) {
+			Picker("", selection: $sourceFilter) {
+				Text(L10n.MouliUI.resourcesSourceAll).tag(ResourceSourceFilter.all)
+				Text(L10n.MouliUI.resourcesSourceCloud).tag(ResourceSourceFilter.cloud)
+				Text(L10n.MouliUI.resourcesSourceComputer).tag(ResourceSourceFilter.computer)
+			}
+			.pickerStyle(.segmented)
+			.padding(.horizontal, 16)
+
+			ScrollView(.horizontal, showsIndicators: false) {
+				HStack(spacing: 8) {
+					ForEach(ResourceCategory.allCases) { cat in
+						let count = counts[cat] ?? 0
+						Button {
+							category = cat
+						} label: {
+							HStack(spacing: 5) {
+								Text(categoryLabel(cat))
+									.font(.caption.weight(.medium))
+								if count > 0 {
+									Text("\(count)")
+										.font(.caption2.weight(.semibold))
+										.opacity(0.75)
+								}
+							}
+							.foregroundStyle(category == cat ? Theme.pillInk : Theme.ink)
+							.padding(.horizontal, 13)
+							.padding(.vertical, 7)
+							.background(category == cat ? Theme.pill : Theme.card, in: .capsule)
+						}
+						.buttonStyle(.plain)
+					}
+				}
+				.padding(.horizontal, 16)
+			}
+
+			if let hint = computerHint, sourceFilter == .computer {
+				Text(hint)
+					.font(.caption)
+					.foregroundStyle(Theme.dim)
+					.padding(.horizontal, 16)
+					.frame(maxWidth: .infinity, alignment: .leading)
+			}
+
+			if isLoading {
+				Spacer()
+				ProgressView()
+				Spacer()
+			} else if filteredItems.isEmpty {
+				Spacer()
+				featureNotice(
+					symbol: "tray.full",
+					message: L10n.MouliUI.resourcesEmpty,
+					hint: computerHint ?? L10n.MouliUI.resourcesEmptyHint
+				)
+				Spacer()
+			} else if useMediaGrid {
+				ScrollView {
+					LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+						ForEach(filteredItems) { item in
+							mediaGridCard(item)
+						}
+					}
+					.padding(.horizontal, 16)
+					.padding(.vertical, 8)
+				}
+				.refreshable { await refreshAll() }
+			} else if groupMode == .conversation {
+				List {
+					ForEach(groupedItems) { group in
+						Section {
+							ForEach(group.items) { item in
+								resourceRow(item)
+							}
+						} header: {
+							HStack(spacing: 8) {
+								Image(systemName: group.source == .cloud ? "cloud" : "laptopcomputer")
+									.font(.caption)
+								Text(group.title.isEmpty ? L10n.Cloud.untitled : group.title)
+									.lineLimit(1)
+								Spacer()
+								Text(L10n.MouliUI.resourcesItemsCount(group.items.count))
+									.font(.caption2)
+									.foregroundStyle(Theme.faint)
+								if !group.conversationId.isEmpty {
+									Button(L10n.MouliUI.resourcesOpenConversation) {
+										openConversation(source: group.source, conversationId: group.conversationId)
+									}
+									.font(.caption.weight(.medium))
+								}
+							}
+						}
+					}
+				}
+				.listStyle(.insetGrouped)
+				.scrollContentBackground(.hidden)
+				.refreshable { await refreshAll() }
+			} else {
+				List {
+					if let hint = computerHint {
+						Section {
+							Text(hint)
+								.font(.caption)
+								.foregroundStyle(Theme.dim)
+						}
+					}
+					Section {
+						ForEach(filteredItems) { item in
+							resourceRow(item)
+						}
+					}
+				}
+				.listStyle(.insetGrouped)
+				.scrollContentBackground(.hidden)
+				.refreshable { await refreshAll() }
+			}
+		}
+		.searchable(text: $query, prompt: L10n.MouliUI.resourcesSearchPlaceholder)
+		.background(Theme.pageSettings.ignoresSafeArea())
+		.navigationTitle(L10n.MouliUI.resourcesTitle)
+		.navigationBarTitleDisplayMode(.inline)
+		.toolbar {
+			ToolbarItem(placement: .topBarLeading) {
+				Menu {
+					Button {
+						groupMode = .timeline
+					} label: {
+						Label(L10n.MouliUI.resourcesGroupTimeline, systemImage: groupMode == .timeline ? "checkmark" : "clock")
+					}
+					Button {
+						groupMode = .conversation
+					} label: {
+						Label(L10n.MouliUI.resourcesGroupConversation, systemImage: groupMode == .conversation ? "checkmark" : "bubble.left.and.bubble.right")
+					}
+				} label: {
+					Image(systemName: groupMode == .conversation ? "list.bullet.indent" : "clock")
+				}
+			}
+			ToolbarItem(placement: .topBarTrailing) {
+				Button {
+					Task { await refreshAll() }
+				} label: {
+					Image(systemName: "arrow.clockwise")
+				}
+			}
+		}
+		.task(id: "\(cloud.authenticated)-\(model.online)-\(model.link.desktop?.resources == true)") {
+			await refreshAll()
+		}
+		.sheet(item: $previewCloudItem) { item in
+			CloudResourcePreviewSheet(item: item)
+		}
+		.sheet(item: $previewDesktopItem) { item in
+			NavigationStack {
+				FilePreviewScreen(sessionId: item.conversationId, path: item.desktopPath, title: item.displayName)
+					.toolbar {
+						ToolbarItem(placement: .topBarTrailing) {
+							Button(L10n.Common.close, systemImage: "xmark") { previewDesktopItem = nil }
+						}
+					}
+			}
+			.presentationDragIndicator(.visible)
+			.presentationSizing(.page)
+		}
+		.alert(deletingItem?.displayName ?? "", isPresented: Binding(get: { deletingItem != nil }, set: { if !$0 { deletingItem = nil } })) {
+			Button(L10n.Common.cancel, role: .cancel) { deletingItem = nil }
+			Button(L10n.MouliUI.resourcesDelete, role: .destructive) {
+				if let id = deletingItem?.cloudAssetId, !id.isEmpty {
+					Task { _ = await cloud.deleteCloudResource(id) }
+				}
+				deletingItem = nil
+			}
+		} message: {
+			Text(L10n.MouliUI.resourcesDeleteConfirm)
+		}
+	}
+
+	private func refreshAll() async {
+		async let cloudTask: Void = cloud.refreshCloudResources()
+		async let desktopTask: Void = model.refreshResources()
+		_ = await (cloudTask, desktopTask)
+	}
+
+	private func openItem(_ item: ResourceLibraryItem) {
+		switch item.source {
+		case .computer:
+			previewDesktopItem = item
+		case .cloud:
+			previewCloudItem = item
+		}
+	}
+
+	private func openConversation(source: ResourceSource, conversationId: String) {
+		guard !conversationId.isEmpty else { return }
+		switch source {
+		case .cloud:
+			router.activeFeature = nil
+			cloud.setMode(.cloud, persist: true)
+			cloud.selectConversation(conversationId)
+		case .computer:
+			router.show(conversationId)
+		}
+	}
+
+	@ViewBuilder
+	private func resourceRow(_ item: ResourceLibraryItem) -> some View {
+		Button {
+			openItem(item)
+		} label: {
+			HStack(spacing: 12) {
+				resourceThumbnail(item, size: 42)
+				VStack(alignment: .leading, spacing: 3) {
+					Text(item.displayName)
+						.font(.subheadline.weight(.medium))
+						.foregroundStyle(Theme.ink)
+						.lineLimit(1)
+						.truncationMode(.middle)
+					let metaParts: [String] = [
+						item.source == .cloud ? L10n.MouliUI.resourcesSourceCloud : L10n.MouliUI.resourcesSourceComputer,
+						item.sizeBytes > 0 ? FileIcon.size(Double(item.sizeBytes)) : "",
+						item.createdAtMs > 0 ? TimeFormat.relative(Double(item.createdAtMs)) : "",
+					].filter { !$0.isEmpty }
+					Text(metaParts.joined(separator: " · "))
+						.font(.caption2)
+						.foregroundStyle(Theme.dim)
+						.lineLimit(1)
+					if groupMode == .timeline, !item.conversationTitle.isEmpty {
+						Text(item.conversationTitle)
+							.font(.caption2)
+							.foregroundStyle(Theme.faint)
+							.lineLimit(1)
+					}
+				}
+				Spacer(minLength: 4)
+				Text(originLabel(item.origin))
+					.font(.caption2)
+					.foregroundStyle(Theme.dim)
+					.padding(.horizontal, 8)
+					.padding(.vertical, 3)
+					.background(Theme.card2, in: .capsule)
+			}
+			.contentShape(.rect)
+		}
+		.buttonStyle(.plain)
+		.contextMenu {
+			if !item.conversationId.isEmpty {
+				Button(L10n.MouliUI.resourcesOpenConversation, systemImage: "bubble.left") {
+					openConversation(source: item.source, conversationId: item.conversationId)
+				}
+			}
+			if item.source == .cloud, item.deletable, !item.cloudAssetId.isEmpty {
+				Button(L10n.MouliUI.resourcesDelete, systemImage: "trash", role: .destructive) {
+					deletingItem = item
+				}
+			}
+		}
+		.swipeActions(edge: .trailing) {
+			if item.source == .cloud, item.deletable, !item.cloudAssetId.isEmpty {
+				Button(L10n.MouliUI.resourcesDelete, role: .destructive) {
+					deletingItem = item
+				}
+			}
+		}
+	}
+
+	private func mediaGridCard(_ item: ResourceLibraryItem) -> some View {
+		Button {
+			openItem(item)
+		} label: {
+			VStack(alignment: .leading, spacing: 6) {
+				ZStack(alignment: .bottomTrailing) {
+					if item.source == .cloud, item.category == .image {
+						if let url = URL(string: item.cloudAssetUrl), !item.cloudAssetUrl.isEmpty {
+							AsyncImage(url: url) { phase in
+								if let image = phase.image {
+									image.resizable().scaledToFill()
+								} else {
+									categoryPlaceholder(item)
+								}
+							}
+						} else if let img = decodeInlineResourceImage(item.cloudDataUrl) {
+							Image(uiImage: img).resizable().scaledToFill()
+						} else {
+							categoryPlaceholder(item)
+						}
+					} else {
+						categoryPlaceholder(item)
+					}
+					Text(item.source == .cloud ? L10n.MouliUI.resourcesSourceCloud : L10n.MouliUI.resourcesSourceComputer)
+						.font(.system(size: 10, weight: .medium))
+						.foregroundStyle(.white)
+						.padding(.horizontal, 6)
+						.padding(.vertical, 2)
+						.background(.black.opacity(0.6), in: .capsule)
+						.padding(6)
+				}
+				.frame(height: 128)
+				.frame(maxWidth: .infinity)
+				.clipped()
+				.background(Theme.card2)
+				.clipShape(.rect(cornerRadius: 12))
+
+				Text(item.displayName)
+					.font(.caption.weight(.medium))
+					.foregroundStyle(Theme.ink)
+					.lineLimit(1)
+				Text(item.conversationTitle.isEmpty ? TimeFormat.relative(Double(item.createdAtMs)) : item.conversationTitle)
+					.font(.caption2)
+					.foregroundStyle(Theme.dim)
+					.lineLimit(1)
+			}
+			.padding(8)
+			.background(Theme.card, in: .rect(cornerRadius: 16))
+		}
+		.buttonStyle(.plain)
+		.contextMenu {
+			if !item.conversationId.isEmpty {
+				Button(L10n.MouliUI.resourcesOpenConversation, systemImage: "bubble.left") {
+					openConversation(source: item.source, conversationId: item.conversationId)
+				}
+			}
+			if item.source == .cloud, item.deletable, !item.cloudAssetId.isEmpty {
+				Button(L10n.MouliUI.resourcesDelete, systemImage: "trash", role: .destructive) {
+					deletingItem = item
+				}
+			}
+		}
+	}
+
+	@ViewBuilder
+	private func resourceThumbnail(_ item: ResourceLibraryItem, size: CGFloat) -> some View {
+		if item.source == .cloud, item.category == .image {
+			if let url = URL(string: item.cloudAssetUrl), !item.cloudAssetUrl.isEmpty {
+				AsyncImage(url: url) { phase in
+					if let image = phase.image {
+						image.resizable().scaledToFill()
+					} else {
+						SettingsIconBadge(systemName: categorySymbol(item.category), color: categoryColor(item.category), size: size)
+					}
+				}
+				.frame(width: size, height: size)
+				.clipShape(.rect(cornerRadius: 10))
+			} else if let img = decodeInlineResourceImage(item.cloudDataUrl) {
+				Image(uiImage: img)
+					.resizable()
+					.scaledToFill()
+					.frame(width: size, height: size)
+					.clipShape(.rect(cornerRadius: 10))
+			} else {
+				SettingsIconBadge(systemName: categorySymbol(item.category), color: categoryColor(item.category), size: size)
+			}
+		} else {
+			SettingsIconBadge(systemName: categorySymbol(item.category), color: categoryColor(item.category), size: size)
+		}
+	}
+
+	private func categoryPlaceholder(_ item: ResourceLibraryItem) -> some View {
+		ZStack {
+			categoryColor(item.category).opacity(0.14)
+			Image(systemName: categorySymbol(item.category))
+				.font(.system(size: 28))
+				.foregroundStyle(categoryColor(item.category))
+		}
+		.frame(maxWidth: .infinity, maxHeight: .infinity)
+	}
+
+	private func categoryLabel(_ category: ResourceCategory) -> String {
+		switch category {
+		case .all: L10n.MouliUI.resourcesCategoryAll
+		case .image: L10n.MouliUI.resourcesCategoryImage
+		case .video: L10n.MouliUI.resourcesCategoryVideo
+		case .document: L10n.MouliUI.resourcesCategoryDocument
+		case .code: L10n.MouliUI.resourcesCategoryCode
+		case .other: L10n.MouliUI.resourcesCategoryOther
+		}
+	}
+
+	private func categorySymbol(_ category: ResourceCategory) -> String {
+		switch category {
+		case .all: "tray.full"
+		case .image: "photo"
+		case .video: "film"
+		case .document: "doc.richtext"
+		case .code: "chevron.left.forwardslash.chevron.right"
+		case .other: "doc"
+		}
+	}
+
+	private func categoryColor(_ category: ResourceCategory) -> Color {
+		switch category {
+		case .all: MouliBadgeColors.slate
+		case .image: MouliBadgeColors.blue
+		case .video: MouliBadgeColors.violet
+		case .document: MouliBadgeColors.orange
+		case .code: MouliBadgeColors.teal
+		case .other: MouliBadgeColors.slate
+		}
+	}
+
+	private func originLabel(_ origin: ResourceOrigin) -> String {
+		switch origin {
+		case .upload: L10n.MouliUI.resourcesOriginUpload
+		case .generated, .toolMedia: L10n.MouliUI.resourcesOriginGenerated
+		case .toolFile, .replyLink: L10n.MouliUI.resourcesOriginFile
+		}
+	}
+}
+
+private func decodeInlineResourceImage(_ dataUrl: String) -> UIImage? {
+	guard dataUrl.hasPrefix("data:"), let comma = dataUrl.firstIndex(of: ",") else { return nil }
+	let encoded = String(dataUrl[dataUrl.index(after: comma)...])
+	guard let data = Data(base64Encoded: encoded) else { return nil }
+	return UIImage(data: data)
+}
+
+private struct CloudResourcePreviewSheet: View {
+	let item: ResourceLibraryItem
+	@Environment(CloudChatModel.self) private var cloud
+	@Environment(\.dismiss) private var dismiss
+	@State private var localURL: URL?
+	@State private var textPreview: String?
+	@State private var imagePreview: UIImage?
+	@State private var htmlPreview: String?
+	@State private var loading = false
+	@State private var loadError: String?
+
+	var body: some View {
+		NavigationStack {
+			Group {
+				if loading {
+					ProgressView(L10n.Files.loading)
+				} else if let loadError {
+					ContentUnavailableView(loadError, systemImage: "exclamationmark.triangle")
+				} else if item.category == .video, let url = URL(string: item.cloudAssetUrl), !item.cloudAssetUrl.isEmpty {
+					VideoPlayer(player: AVPlayer(url: url))
+						.ignoresSafeArea(edges: .bottom)
+				} else if let imagePreview {
+					ScrollView([.horizontal, .vertical]) {
+						Image(uiImage: imagePreview)
+							.resizable()
+							.scaledToFit()
+							.frame(maxWidth: .infinity)
+					}
+				} else if let htmlPreview {
+					ResourceHTMLWebView(html: htmlPreview)
+				} else if let textPreview {
+					if ["md", "markdown", "mdx"].contains(FileNames.extensionOf(item.name)) {
+						ScrollView {
+							MarkdownView(text: textPreview)
+								.padding(20)
+						}
+					} else {
+						ScrollView {
+							Text(textPreview)
+								.font(.system(size: 13, design: .monospaced))
+								.textSelection(.enabled)
+								.frame(maxWidth: .infinity, alignment: .leading)
+								.padding(16)
+						}
+					}
+				} else if let localURL {
+					ResourceQuickLookView(url: localURL)
+				} else {
+					ContentUnavailableView(L10n.Files.unsupported, systemImage: FileIcon.symbol(for: item.name))
+				}
+			}
+			.frame(maxWidth: .infinity, maxHeight: .infinity)
+			.background(Theme.page)
+			.navigationTitle(item.displayName)
+			.navigationBarTitleDisplayMode(.inline)
+			.toolbar {
+				ToolbarItem(placement: .topBarLeading) {
+					Button(L10n.Common.close) { dismiss() }
+				}
+				if let localURL {
+					ToolbarItem(placement: .topBarTrailing) {
+						ShareLink(item: localURL) {
+							Image(systemName: "square.and.arrow.up")
+						}
+						.accessibilityLabel(L10n.MouliUI.resourcesShare)
+					}
+				}
+			}
+			.task { await loadContent() }
+		}
+		.presentationDragIndicator(.visible)
+		.presentationSizing(.page)
+	}
+
+	private func loadContent() async {
+		if item.category == .video && !item.cloudAssetUrl.isEmpty {
+			return
+		}
+		loading = true
+		defer { loading = false }
+
+		if !item.cloudTextContent.isEmpty {
+			let data = Data(item.cloudTextContent.utf8)
+			localURL = try? writeTempResource(name: item.name, data: data)
+			let ext = FileNames.extensionOf(item.name)
+			if item.kind == "html" || item.kind == "slides" || ext == "html" || ext == "htm" {
+				htmlPreview = item.cloudTextContent
+			} else {
+				textPreview = item.cloudTextContent
+			}
+			return
+		}
+
+		if let inlineImg = decodeInlineResourceImage(item.cloudDataUrl) {
+			imagePreview = inlineImg
+			if let png = inlineImg.pngData() {
+				localURL = try? writeTempResource(name: item.name, data: png)
+			}
+			return
+		}
+
+		let targetURL = !item.cloudPreviewUrl.isEmpty && ["pptx", "docx", "xlsx"].contains(item.kind)
+			? item.cloudPreviewUrl
+			: item.cloudAssetUrl
+		guard !targetURL.isEmpty else {
+			loadError = L10n.Files.notFound
+			return
+		}
+
+		do {
+			let data = try await cloud.downloadCloudAssetData(url: targetURL)
+			let saved = try writeTempResource(name: item.name, data: data)
+			localURL = saved
+			let ext = FileNames.extensionOf(item.name)
+			if item.category == .image, let img = UIImage(data: data) {
+				imagePreview = img
+			} else if (item.kind == "html" || item.kind == "slides" || ext == "html" || ext == "htm"),
+			          let text = FileText.decode(data)
+			{
+				htmlPreview = text
+			} else if (item.category == .code || ["md", "markdown", "mdx", "txt"].contains(ext)),
+			          let text = FileText.decode(data)
+			{
+				textPreview = text
+			}
+		} catch {
+			loadError = error.localizedDescription
+		}
+	}
+
+	private func writeTempResource(name: String, data: Data) throws -> URL {
+		let dir = FileManager.default.temporaryDirectory
+			.appendingPathComponent("cloud-resources", isDirectory: true)
+			.appendingPathComponent(UUID().uuidString, isDirectory: true)
+		try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+		let safeName = name.split(separator: "/").last.map(String.init) ?? "resource"
+		let fileURL = dir.appendingPathComponent(safeName)
+		try data.write(to: fileURL, options: .atomic)
+		return fileURL
+	}
+}
+
+private struct ResourceHTMLWebView: UIViewRepresentable {
+	let html: String
+
+	func makeUIView(context: Context) -> WKWebView {
+		let config = WKWebViewConfiguration()
+		config.websiteDataStore = .nonPersistent()
+		let webView = WKWebView(frame: .zero, configuration: config)
+		webView.loadHTMLString(html, baseURL: nil)
+		return webView
+	}
+
+	func updateUIView(_ uiView: WKWebView, context: Context) {}
+}
+
+private struct ResourceQuickLookView: UIViewControllerRepresentable {
+	let url: URL
+
+	func makeCoordinator() -> Coordinator { Coordinator(url: url) }
+
+	func makeUIViewController(context: Context) -> QLPreviewController {
+		let controller = QLPreviewController()
+		controller.dataSource = context.coordinator
+		return controller
+	}
+
+	func updateUIViewController(_ uiViewController: QLPreviewController, context: Context) {
+		context.coordinator.url = url
+		uiViewController.reloadData()
+	}
+
+	final class Coordinator: NSObject, QLPreviewControllerDataSource {
+		var url: URL
+		init(url: URL) { self.url = url }
+		func numberOfPreviewItems(in controller: QLPreviewController) -> Int { 1 }
+		func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> QLPreviewItem {
+			url as NSURL
+		}
+	}
+}
+
+// MARK: - Knowledge Base
+
+private struct KnowledgeRecordsLink: View {
+	@Environment(AppModel.self) private var model
+	@State private var showing = false
+
+	var body: some View {
+		if model.online, model.link.desktop?.knowledge == true, model.link.desktop?.knowledgeRecords == true {
+			Button { showing = true } label: {
+				Label(L10n.KnowledgeRecords.title, systemImage: "clock.arrow.circlepath")
+					.font(.subheadline.weight(.medium))
+					.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+					.padding(.horizontal)
+			}
+			.background(.bar)
+			.accessibilityIdentifier("knowledge.records")
+			.sheet(isPresented: $showing) { KnowledgeRecordsView() }
+		}
+	}
+}
+
+private struct KnowledgeRecordsView: View {
+	@Environment(AppModel.self) private var model
+	@Environment(\.dismiss) private var dismiss
+	@State private var record: RemoteKnowledgeRecord?
+	@State private var loading = true
+	@State private var failed = false
+	@State private var cursor: String?
+
+	var body: some View {
+		NavigationStack {
+			VStack(spacing: 0) {
+				HStack {
+					Button(L10n.KnowledgeRecords.older) { show(record?.olderId) }
+						.disabled(record?.olderId == nil)
+						.accessibilityIdentifier("knowledge.records.older")
+					Spacer()
+					Button(L10n.KnowledgeRecords.latest) { show(nil) }
+						.accessibilityIdentifier("knowledge.records.latest")
+					Spacer()
+					Button(L10n.KnowledgeRecords.newer) { show(record?.newerId) }
+						.disabled(record?.newerId == nil)
+						.accessibilityIdentifier("knowledge.records.newer")
+				}
+				.disabled(loading)
+				.padding(.horizontal)
+				.frame(minHeight: 44)
+				if loading { ProgressView().padding(8) }
+				if failed {
+					VStack(spacing: 6) {
+						Text(L10n.KnowledgeRecords.failed)
+						Button(L10n.Common.retry) { show(cursor) }
+					}
+					.font(.subheadline).padding()
+				}
+				List {
+					Text(L10n.KnowledgeRecords.scope).font(.footnote).foregroundStyle(.secondary)
+					if let record {
+						Section(Date(timeIntervalSince1970: record.updatedAt / 1000).formatted(date: .abbreviated, time: .standard)) {
+							if record.truncated { Text(L10n.KnowledgeRecords.truncated).font(.footnote) }
+							if record.items.isEmpty { Text(L10n.KnowledgeRecords.noDetails) }
+							ForEach(record.items.indices, id: \.self) { index in
+								let item = record.items[index]
+								VStack(alignment: .leading, spacing: 6) {
+									Text(title(item.kind))
+										.font(.subheadline.weight(.medium))
+										.foregroundStyle(item.kind == .reply ? Theme.dim : Theme.red)
+									if !item.text.isEmpty { Text(item.text).textSelection(.enabled) }
+								}
+							}
+						}
+					} else if !failed && !loading {
+						Text(L10n.KnowledgeRecords.empty)
+					}
+				}
+				.id(record?.id)
+			}
+			.navigationTitle(L10n.KnowledgeRecords.title)
+			.navigationBarTitleDisplayMode(.inline)
+			.toolbar {
+				ToolbarItem(placement: .confirmationAction) {
+					Button(L10n.Common.close) { dismiss() }.accessibilityIdentifier("knowledge.records.close")
+				}
+			}
+			.task(id: loading) {
+				guard loading else { return }
+				let result = await model.knowledgeRecord(cursor)
+				guard !Task.isCancelled else { return }
+				switch result {
+				case .loaded(let page): record = page
+				case .empty: record = nil
+				case .failed: failed = true
+				}
+				loading = false
+			}
+		}
+	}
+
+	private func show(_ id: String?) {
+		cursor = id
+		failed = false
+		loading = true
+	}
+
+	private func title(_ kind: RemoteKnowledgeRecord.Item.Kind) -> String {
+		switch kind {
+		case .reply: L10n.KnowledgeRecords.reply
+		case .tool: L10n.KnowledgeRecords.tool
+		case .auth: L10n.KnowledgeRecords.auth
+		case .billing: L10n.KnowledgeRecords.billing
+		case .rate: L10n.KnowledgeRecords.rate
+		case .context: L10n.KnowledgeRecords.context
+		case .model: L10n.KnowledgeRecords.model
+		case .network: L10n.KnowledgeRecords.network
+		case .timeout: L10n.KnowledgeRecords.timeout
+		case .aborted: L10n.KnowledgeRecords.aborted
+		case .error: L10n.KnowledgeRecords.error
+		}
+	}
+}
+
+struct KnowledgeBaseView: View {
+	@Environment(AppModel.self) private var model
+	@Environment(Router.self) private var router
+	@State private var createOpen = false
+	@State private var newBaseName = ""
+	@State private var deletingBase: RemoteKnowledgeBase?
+	@State private var renamingBase: RemoteKnowledgeBase?
+	@State private var renameBaseDraft = ""
+
+	private var supported: Bool { model.paired && model.online && model.link.desktop?.knowledge == true }
+
+	var body: some View {
+		Group {
+			if !supported {
+				featureNotice(symbol: "books.vertical", message: L10n.MouliUI.knowledgeOffline, actionTitle: L10n.Cloud.drawerPairQR) {
+					router.openPairing()
+				}
+			} else if model.loadingKnowledge && model.knowledgeBases.isEmpty {
+				ProgressView()
+			} else if model.knowledgeBases.isEmpty {
+				featureNotice(symbol: "books.vertical", message: L10n.MouliUI.knowledgeEmpty)
+			} else {
+				List {
+					if model.knowledgeProcessing {
+						Section {
+							HStack(spacing: 10) {
+								ProgressView().controlSize(.small)
+								Text(L10n.MouliUI.knowledgeScanning).font(.subheadline).foregroundStyle(Theme.blue)
+							}
+						}
+					}
+					Section {
+						ForEach(model.knowledgeBases) { base in
+							NavigationLink {
+								KnowledgeDirView(model: model, kbId: base.id, relPath: "", title: base.name)
+							} label: {
+								HStack(spacing: 12) {
+									SettingsIconBadge(systemName: base.isDefault ? "person.crop.square" : "books.vertical", color: MouliBadgeColors.teal, size: 36)
+									VStack(alignment: .leading, spacing: 2) {
+										Text(base.name).font(.headline)
+										Text(L10n.MouliUI.resourcesItemsCount(base.fileCount)).font(.caption).foregroundStyle(Theme.dim)
+									}
+								}
+							}
+							.accessibilityIdentifier("knowledge.base.\(base.id)")
+							.swipeActions(edge: .trailing) {
+								if !base.isDefault {
+									Button(L10n.Cloud.delete, role: .destructive) { deletingBase = base }
+									Button(L10n.MouliUI.knowledgeRename) {
+										renamingBase = base
+										renameBaseDraft = base.name
+									}
+									.tint(Theme.blue)
+								}
+							}
+						}
+					}
+				}
+				.listStyle(.insetGrouped)
+				.refreshable { await model.refreshKnowledge() }
+			}
+		}
+		.frame(maxWidth: .infinity, maxHeight: .infinity)
+		.background(Theme.pageSettings.ignoresSafeArea())
+		.safeAreaInset(edge: .top, spacing: 0) { KnowledgeRecordsLink().id(model.desktop?.pairingId) }
+		.navigationTitle(L10n.MouliUI.knowledgeTitle)
+		.navigationBarTitleDisplayMode(.inline)
+		.toolbar {
+			if supported {
+				ToolbarItem(placement: .topBarTrailing) {
+					HStack {
+						Button {
+							Task { _ = await model.retryFailedKnowledge() }
+						} label: {
+							Image(systemName: "exclamationmark.arrow.circlepath")
+						}
+						.accessibilityLabel(L10n.MouliUI.knowledgeRetryFailed)
+						Button {
+							Task { _ = await model.scanKnowledge() }
+						} label: {
+							Image(systemName: "arrow.triangle.2.circlepath")
+						}
+						.accessibilityLabel(L10n.MouliUI.knowledgeScan)
+						Button {
+							newBaseName = ""
+							createOpen = true
+						} label: {
+							Image(systemName: "plus")
+						}
+						.accessibilityLabel(L10n.MouliUI.knowledgeNewBase)
+					}
+				}
+			}
+		}
+		.task(id: supported) {
+			if supported { await model.refreshKnowledge() }
+		}
+		.alert(L10n.MouliUI.knowledgeNewBase, isPresented: $createOpen) {
+			TextField(L10n.MouliUI.knowledgeBaseName, text: $newBaseName)
+			Button(L10n.Common.cancel, role: .cancel) {}
+			Button(L10n.Common.save) {
+				let name = newBaseName.trimmingCharacters(in: .whitespacesAndNewlines)
+				if !name.isEmpty { Task { _ = await model.createKnowledgeBase(name: name) } }
+			}
+		}
+		.alert(deletingBase?.name ?? "", isPresented: Binding(get: { deletingBase != nil }, set: { if !$0 { deletingBase = nil } })) {
+			Button(L10n.Common.cancel, role: .cancel) { deletingBase = nil }
+			Button(L10n.Cloud.delete, role: .destructive) {
+				if let id = deletingBase?.id { Task { _ = await model.deleteKnowledge(kbId: id) } }
+				deletingBase = nil
+			}
+		} message: {
+			Text(L10n.MouliUI.knowledgeDeleteConfirm)
+		}
+		.alert(L10n.MouliUI.knowledgeRename, isPresented: Binding(get: { renamingBase != nil }, set: { if !$0 { renamingBase = nil } })) {
+			TextField(L10n.MouliUI.knowledgeBaseName, text: $renameBaseDraft)
+			Button(L10n.Common.cancel, role: .cancel) { renamingBase = nil }
+			Button(L10n.Common.save) {
+				if let id = renamingBase?.id {
+					let next = renameBaseDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+					if !next.isEmpty { Task { _ = await model.renameKnowledge(kbId: id, newName: next) } }
+				}
+				renamingBase = nil
+			}
+		}
+	}
+}
+
+private struct KnowledgeDirView: View {
+	let kbId: String
+	let relPath: String
+	let title: String
+	@Environment(AppModel.self) private var model
+	@State private var directory: KnowledgeDirectory
+	@State private var confirming = false
+
+	init(model: AppModel, kbId: String, relPath: String, title: String) {
+		self.kbId = kbId
+		self.relPath = relPath
+		self.title = title
+		_directory = State(initialValue: KnowledgeDirectory(model: model, kbId: kbId, relPath: relPath))
+	}
+
+	@State private var previewTarget: (entry: RemoteKnowledgeEntry, wiki: Bool)?
+	@State private var deletingEntry: RemoteKnowledgeEntry?
+	@State private var renamingEntry: RemoteKnowledgeEntry?
+	@State private var renameDraft = ""
+	@State private var importerOpen = false
+	@State private var uploadError: String?
+
+	var body: some View {
+		VStack(spacing: 0) {
+			if directory.loadFailed {
+				HStack {
+					Text(L10n.KnowledgeBatch.loadFailed).font(.subheadline)
+					Spacer()
+					Button(L10n.Common.retry) { Task { await directory.load() } }
+				}
+				.padding()
+			}
+			if directory.working { ProgressView().padding(8) }
+			if directory.loading && directory.entries.isEmpty {
+				ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+			} else if directory.entries.isEmpty && !directory.loadFailed {
+				ContentUnavailableView(L10n.MouliUI.knowledgeEmpty, systemImage: "doc")
+			} else {
+				List {
+					if let notice = directory.notice {
+						Text(notice).font(.footnote).foregroundStyle(.secondary)
+							.accessibilityIdentifier("knowledge.notice")
+					}
+					ForEach(directory.entries) { entry in
+						row(entry)
+					}
+				}
+				.listStyle(.plain)
+				.refreshable { await directory.load() }
+				.disabled(directory.working)
+			}
+			if directory.entries.isEmpty, let notice = directory.notice, !directory.loadFailed {
+				Text(notice).font(.footnote).foregroundStyle(.secondary).padding()
+			}
+			if directory.selecting { selectionBar }
+		}
+		.safeAreaInset(edge: .top, spacing: 0) {
+			if !directory.selecting { KnowledgeRecordsLink().id(model.desktop?.pairingId) }
+		}
+		.navigationTitle(title)
+		.navigationBarTitleDisplayMode(.inline)
+		.toolbar {
+			ToolbarItemGroup(placement: .topBarTrailing) {
+				if directory.selecting {
+					Button(L10n.Common.cancel) { directory.finishSelection() }
+						.disabled(directory.working)
+						.accessibilityIdentifier("knowledge.cancel")
+				} else {
+					if directory.canManage, !directory.selectable.isEmpty {
+						Button(L10n.KnowledgeBatch.select) { directory.startSelection() }
+							.disabled(directory.loading || directory.working)
+							.accessibilityIdentifier("knowledge.select")
+					}
+					Button { importerOpen = true } label: { Image(systemName: "plus.doc") }
+						.disabled(directory.working)
+						.accessibilityLabel(L10n.MouliUI.knowledgeUpload)
+				}
+			}
+		}
+		.onChange(of: model.link.desktop?.knowledgeBatch) { _, enabled in
+			if enabled != true { directory.finishSelection(); confirming = false }
+		}
+		.alert(directory.pending?.title ?? "", isPresented: $confirming, presenting: directory.pending) { batch in
+			Button(L10n.Common.cancel, role: .cancel) { directory.cancel() }
+			Button(batch.action == .deleteWiki ? L10n.KnowledgeBatch.wiki : L10n.KnowledgeBatch.sources, role: .destructive) {
+				Task { await directory.confirm() }
+			}
+		} message: { batch in Text(batch.message) }
+		.fileImporter(isPresented: $importerOpen, allowedContentTypes: [.item]) { result in
+			guard case let .success(url) = result else { return }
+			let name = url.lastPathComponent
+			let desktop = model.desktop?.desktopIdentityKey
+			let limit = PromptDraft.maxAttachmentBytes
+			Task {
+				let data: Data
+				do {
+					data = try await Task.detached(priority: .userInitiated) {
+						try AttachmentFile.read(url, maxBytes: limit)
+					}.value
+				} catch PromptAttachmentError.tooLarge {
+					uploadError = L10n.MouliUI.knowledgeUploadTooLarge
+					return
+				} catch {
+					uploadError = L10n.Common.unknownError
+					return
+				}
+				guard let desktop, model.desktop?.desktopIdentityKey == desktop else { return }
+				if await model.uploadKnowledgeFile(kbId: kbId, name: name, data: data) {
+					await directory.load()
+				} else {
+					uploadError = model.lastError ?? L10n.Common.unknownError
+					model.clearError()
+				}
+			}
+		}
+		.alert(uploadError ?? "", isPresented: Binding(get: { uploadError != nil }, set: { if !$0 { uploadError = nil } })) {
+			Button(L10n.Common.confirm, role: .cancel) { uploadError = nil }
+		}
+		.alert(L10n.MouliUI.knowledgeRename, isPresented: Binding(get: { renamingEntry != nil }, set: { if !$0 { renamingEntry = nil } })) {
+			TextField(L10n.MouliUI.knowledgeBaseName, text: $renameDraft)
+			Button(L10n.Common.cancel, role: .cancel) { renamingEntry = nil }
+			Button(L10n.Common.save) {
+				if let entry = renamingEntry {
+					let next = renameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+					if !next.isEmpty {
+						Task {
+							if await model.renameKnowledge(kbId: kbId, newName: next, relPath: entry.id) { await directory.load() }
+						}
+					}
+				}
+				renamingEntry = nil
+			}
+		}
+		.task { await directory.load() }
+		.sheet(isPresented: Binding(get: { previewTarget != nil }, set: { if !$0 { previewTarget = nil } })) {
+			if let target = previewTarget {
+				KnowledgeFilePreviewSheet(kbId: kbId, entry: target.entry, initialWiki: target.wiki)
+			}
+		}
+		.alert(deletingEntry?.name ?? "", isPresented: Binding(get: { deletingEntry != nil }, set: { if !$0 { deletingEntry = nil } })) {
+			Button(L10n.Common.cancel, role: .cancel) { deletingEntry = nil }
+			Button(L10n.Cloud.delete, role: .destructive) {
+				if let id = deletingEntry?.id {
+					Task {
+						if await model.deleteKnowledge(kbId: kbId, relPath: id) { await directory.load() }
+					}
+				}
+				deletingEntry = nil
+			}
+		} message: {
+			Text(L10n.MouliUI.knowledgeDeleteConfirm)
+		}
+	}
+
+	private func prepare(_ change: KnowledgeChange, entry: RemoteKnowledgeEntry? = nil) {
+		directory.prepare(change, entry: entry)
+		confirming = directory.pending != nil
+	}
+
+	private var selectionBar: some View {
+		VStack(spacing: 10) {
+			HStack {
+				Text(L10n.KnowledgeBatch.selected(directory.selected.count)).font(.subheadline.weight(.medium))
+				Spacer()
+				if directory.selectable.count <= KnowledgeDirectory.limit {
+					Button(directory.selected.count == directory.selectable.count ? L10n.KnowledgeBatch.clear : L10n.KnowledgeBatch.all) {
+						directory.toggleAll()
+					}
+					.accessibilityIdentifier("knowledge.all")
+				} else {
+					Text(L10n.KnowledgeBatch.limit).font(.caption).foregroundStyle(.secondary)
+				}
+			}
+			HStack(spacing: 14) {
+				Button(L10n.KnowledgeBatch.wiki) { prepare(.deleteWiki) }
+					.disabled(directory.wikiCount == 0)
+					.accessibilityIdentifier("knowledge.wiki")
+				Spacer()
+				Button(L10n.KnowledgeBatch.sources, role: .destructive) { prepare(.deleteEntries) }
+					.disabled(directory.selected.isEmpty)
+					.accessibilityIdentifier("knowledge.sources")
+			}
+			.buttonStyle(.bordered)
+		}
+		.padding(.horizontal, 16).padding(.vertical, 12)
+		.background(.bar)
+		.disabled(directory.working || directory.loading || !directory.canManage)
+	}
+
+	@ViewBuilder private func row(_ entry: RemoteKnowledgeEntry) -> some View {
+		if directory.selecting {
+			let checked = directory.selected.contains(entry.id)
+			Button { directory.toggle(entry) } label: {
+				HStack(spacing: 10) {
+					Image(systemName: checked ? "checkmark.circle.fill" : "circle").foregroundStyle(Theme.blue)
+					rowLabel(entry)
+				}
+				.contentShape(Rectangle())
+			}
+			.buttonStyle(.plain)
+			.disabled(entry.revision == nil || !directory.canManage || directory.loading)
+			.accessibilityAddTraits(checked ? .isSelected : [])
+			.accessibilityIdentifier("knowledge.pick.\(entry.id)")
+		} else {
+			Group {
+				if entry.isDirectory {
+					NavigationLink {
+						KnowledgeDirView(model: model, kbId: kbId, relPath: entry.id, title: entry.name)
+					} label: { rowLabel(entry) }
+				} else {
+					Button { previewTarget = (entry, entry.hasWiki) } label: { rowLabel(entry) }
+						.buttonStyle(.plain)
+				}
+			}
+			.contextMenu {
+				if !entry.isDirectory {
+					Button(L10n.MouliUI.knowledgeViewRaw) { previewTarget = (entry, false) }
+					if entry.hasWiki { Button(L10n.MouliUI.knowledgeViewWiki) { previewTarget = (entry, true) } }
+				}
+				if directory.canManage, entry.hasWiki, entry.revision != nil {
+					Button(L10n.KnowledgeBatch.wiki, systemImage: "doc.badge.minus") { prepare(.deleteWiki, entry: entry) }
+				}
+				Button(L10n.MouliUI.knowledgeRename, systemImage: "pencil") {
+					renamingEntry = entry
+					renameDraft = entry.name
+				}
+				if model.link.desktop?.knowledgeBatch == true {
+					Button(L10n.Cloud.delete, role: .destructive) { prepare(.deleteEntries, entry: entry) }
+						.disabled(!directory.canManage || entry.revision == nil)
+				} else if !entry.isDirectory {
+					Button(L10n.Cloud.delete, role: .destructive) { deletingEntry = entry }
+				}
+			}
+		}
+	}
+
+	private func rowLabel(_ entry: RemoteKnowledgeEntry) -> some View {
+		HStack(spacing: 12) {
+			Image(systemName: entry.isDirectory ? "folder.fill" : FileIcon.symbol(for: entry.name))
+				.foregroundStyle(entry.isDirectory ? Theme.blue : Theme.dim)
+			VStack(alignment: .leading, spacing: 2) {
+				Text(entry.name).font(.subheadline.weight(.medium)).foregroundStyle(Theme.ink).lineLimit(1)
+				if !entry.isDirectory {
+					Text(statusLabel(entry.status)).font(.caption2).foregroundStyle(statusColor(entry.status))
+				}
+			}
+			Spacer()
+			if entry.isDirectory { Text(entry.childCount.formatted()).font(.caption).foregroundStyle(Theme.dim) }
+			if entry.hasWiki {
+				Text(L10n.MouliUI.knowledgeViewWiki)
+					.font(.caption2.weight(.medium))
+					.foregroundStyle(Theme.blue)
+					.padding(.horizontal, 8).padding(.vertical, 3)
+					.background(Theme.blue.opacity(0.12), in: .capsule)
+			}
+		}
+	}
+
+	private func statusLabel(_ status: String?) -> String {
+		switch status {
+		case "processed": L10n.MouliUI.knowledgeStatusProcessed
+		case "stale": L10n.MouliUI.knowledgeStatusStale
+		case "failed": L10n.MouliUI.knowledgeStatusFailed
+		default: L10n.MouliUI.knowledgeStatusUnprocessed
+		}
+	}
+
+	private func statusColor(_ status: String?) -> Color {
+		switch status {
+		case "processed": Theme.green
+		case "stale": .orange
+		case "failed": Theme.red
+		default: Theme.dim
+		}
+	}
+}
+
+private struct KnowledgeFilePreviewSheet: View {
+	let kbId: String
+	let entry: RemoteKnowledgeEntry
+	let initialWiki: Bool
+	@Environment(AppModel.self) private var model
+	@Environment(\.dismiss) private var dismiss
+	@State private var showWiki = false
+	@State private var file: RemoteKnowledgeReadResponse?
+	@State private var localURL: URL?
+	@State private var loading = false
+
+	var body: some View {
+		NavigationStack {
+			Group {
+				if loading {
+					ProgressView()
+				} else if let file, let data = file.data {
+					if let img = UIImage(data: data), file.mimeType.hasPrefix("image/") {
+						ScrollView([.horizontal, .vertical]) {
+							Image(uiImage: img)
+								.resizable()
+								.scaledToFit()
+								.frame(maxWidth: .infinity)
+						}
+					} else if let text = FileText.decode(data),
+					          (file.isWiki || file.mimeType.hasPrefix("text/") || ["md", "markdown", "mdx", "json", "xml", "yaml", "yml", "txt", "csv"].contains(FileNames.extensionOf(file.name)))
+					{
+						ScrollView {
+							if file.isWiki || ["md", "markdown", "mdx"].contains(FileNames.extensionOf(file.name)) {
+								MarkdownView(text: text).padding(16)
+							} else {
+								Text(text)
+									.font(.system(size: 13, design: .monospaced))
+									.textSelection(.enabled)
+									.frame(maxWidth: .infinity, alignment: .leading)
+									.padding(16)
+							}
+						}
+					} else if let localURL {
+						ResourceQuickLookView(url: localURL)
+					} else {
+						ContentUnavailableView(L10n.Files.unsupported, systemImage: "doc")
+					}
+				} else {
+					ContentUnavailableView(L10n.Files.unsupported, systemImage: "doc")
+				}
+			}
+			.navigationTitle(entry.name)
+			.navigationBarTitleDisplayMode(.inline)
+			.toolbar {
+				ToolbarItem(placement: .topBarLeading) { Button(L10n.Common.close) { dismiss() } }
+				ToolbarItem(placement: .topBarTrailing) {
+					HStack {
+						if let localURL {
+							ShareLink(item: localURL) {
+								Image(systemName: "square.and.arrow.up")
+							}
+						}
+						if entry.hasWiki {
+							Picker("", selection: $showWiki) {
+								Text(L10n.MouliUI.knowledgeViewWiki).tag(true)
+								Text(L10n.MouliUI.knowledgeViewRaw).tag(false)
+							}
+							.pickerStyle(.segmented)
+							.frame(width: 140)
+						}
+					}
+				}
+			}
+			.onAppear { showWiki = initialWiki && entry.hasWiki }
+			.task(id: showWiki) {
+				loading = true
+				defer { loading = false }
+				let loaded = await model.readKnowledgeFile(kbId: kbId, relPath: entry.id, wiki: showWiki)
+				file = loaded
+				if let loaded, let data = loaded.data {
+					let dir = FileManager.default.temporaryDirectory
+						.appendingPathComponent("kb-preview", isDirectory: true)
+						.appendingPathComponent(UUID().uuidString, isDirectory: true)
+					try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+					let safeName = loaded.name.split(separator: "/").last.map(String.init) ?? "file"
+					let url = dir.appendingPathComponent(safeName)
+					if (try? data.write(to: url, options: .atomic)) != nil {
+						localURL = url
+					}
+				}
+			}
+		}
+		.presentationDragIndicator(.visible)
+		.presentationSizing(.page)
+	}
+}
+
+// MARK: - Agent Teams
+
+struct AgentTeamsView: View {
+	@Environment(AppModel.self) private var model
+	@Environment(Router.self) private var router
+	@State private var tab = 0
+	@State private var editingTeam: RemoteTeamSummary?
+	@State private var activeSession: RemoteTeamSessionSummary?
+	@State private var renamingSession: RemoteTeamSessionSummary?
+	@State private var renameSessionDraft = ""
+	@State private var deletingSession: RemoteTeamSessionSummary?
+
+	private var supported: Bool { model.paired && model.online && model.link.desktop?.teams == true }
+
+	var body: some View {
+		VStack(spacing: 10) {
+			if !supported {
+				Spacer()
+				featureNotice(symbol: "person.3", message: L10n.MouliUI.teamsOffline, actionTitle: L10n.Cloud.drawerPairQR) {
+					router.openPairing()
+				}
+				Spacer()
+			} else {
+				Picker("", selection: $tab) {
+					Text(L10n.MouliUI.teamsTabTeams).tag(0)
+					Text(L10n.MouliUI.teamsTabSessions).tag(1)
+					Text(L10n.MouliUI.teamsTabAgents).tag(2)
+				}
+				.pickerStyle(.segmented)
+				.padding(.horizontal, 16)
+
+				if model.loadingTeams && model.agentTeams.isEmpty && model.teamSessions.isEmpty {
+					Spacer()
+					ProgressView()
+					Spacer()
+				} else if tab == 0 {
+					if model.agentTeams.isEmpty {
+						Spacer(); Text(L10n.MouliUI.teamsEmpty).foregroundStyle(Theme.dim); Spacer()
+					} else {
+						List(model.agentTeams) { team in
+							VStack(alignment: .leading, spacing: 8) {
+								HStack {
+									Text(team.name).font(.headline)
+									Spacer()
+									Button(L10n.MouliUI.teamsNewSession) {
+										Task {
+											if let snap = await model.createTeamSession(teamId: team.id) {
+												activeSession = snap.session
+											}
+										}
+									}
+									.buttonStyle(.borderedProminent)
+									.controlSize(.small)
+								}
+								if model.link.desktop?.teamMembers == true && team.canEditMembers {
+									Button(L10n.TeamEditor.title, systemImage: "person.2.badge.gearshape") { editingTeam = team }
+										.buttonStyle(.borderless)
+										.accessibilityIdentifier("team.edit.\(team.id)")
+								}
+								if !team.description.isEmpty {
+									Text(team.description).font(.caption).foregroundStyle(Theme.dim)
+								}
+								ScrollView(.horizontal, showsIndicators: false) {
+									HStack(spacing: 6) {
+										ForEach(team.members) { member in
+											Text(member.isLeader ? "\(member.name) · \(L10n.MouliUI.teamsLeader)" : member.name)
+												.font(.caption2.weight(.medium))
+												.padding(.horizontal, 8)
+												.padding(.vertical, 3)
+												.background(Theme.card2, in: .capsule)
+										}
+									}
+								}
+							}
+							.padding(.vertical, 4)
+						}
+						.listStyle(.insetGrouped)
+						.scrollContentBackground(.hidden)
+						.refreshable { await model.refreshTeams() }
+					}
+				} else if tab == 1 {
+					if model.teamSessions.isEmpty {
+						Spacer(); Text(L10n.MouliUI.teamsEmpty).foregroundStyle(Theme.dim); Spacer()
+					} else {
+						List(model.teamSessions) { session in
+							Button {
+								activeSession = session
+							} label: {
+								VStack(alignment: .leading, spacing: 2) {
+									Text(session.title.isEmpty ? session.teamName : session.title).font(.headline).foregroundStyle(Theme.ink)
+									Text(session.teamName).font(.caption).foregroundStyle(Theme.dim)
+								}
+							}
+							.contextMenu {
+								Button(L10n.MouliUI.teamsRenameSession, systemImage: "pencil") {
+									renamingSession = session
+									renameSessionDraft = session.title
+								}
+								Button(L10n.MouliUI.teamsDeleteSession, systemImage: "trash", role: .destructive) {
+									deletingSession = session
+								}
+							}
+							.swipeActions(edge: .trailing) {
+								Button(L10n.MouliUI.teamsDeleteSession, role: .destructive) {
+									deletingSession = session
+								}
+								Button(L10n.MouliUI.teamsRenameSession) {
+									renamingSession = session
+									renameSessionDraft = session.title
+								}
+								.tint(Theme.blue)
+							}
+						}
+						.listStyle(.insetGrouped)
+						.scrollContentBackground(.hidden)
+						.refreshable { await model.refreshTeams() }
+					}
+				} else {
+					if model.agentProfiles.isEmpty {
+						Spacer(); Text(L10n.MouliUI.teamsEmpty).foregroundStyle(Theme.dim); Spacer()
+					} else {
+						List(model.agentProfiles) { agent in
+							HStack(spacing: 12) {
+								SettingsIconBadge(systemName: "person.fill", color: MouliBadgeColors.violet, size: 36)
+								VStack(alignment: .leading, spacing: 2) {
+									Text(agent.name).font(.headline)
+									if !agent.description.isEmpty {
+										Text(agent.description).font(.caption).foregroundStyle(Theme.dim).lineLimit(2)
+									}
+								}
+							}
+						}
+						.listStyle(.insetGrouped)
+						.scrollContentBackground(.hidden)
+					}
+				}
+			}
+		}
+		.background(Theme.pageSettings.ignoresSafeArea())
+		.navigationTitle(L10n.MouliUI.teamsTitle)
+		.navigationBarTitleDisplayMode(.inline)
+		.task(id: supported) {
+			if supported { await model.refreshTeams() }
+		}
+		.sheet(item: $editingTeam) { team in TeamMembersEditor(team: team) }
+		.sheet(item: $activeSession) { session in
+			TeamChatSheet(session: session)
+		}
+		.alert(L10n.MouliUI.teamsRenameSession, isPresented: Binding(get: { renamingSession != nil }, set: { if !$0 { renamingSession = nil } })) {
+			TextField(L10n.MouliUI.teamsRenameSession, text: $renameSessionDraft)
+			Button(L10n.Common.cancel, role: .cancel) { renamingSession = nil }
+			Button(L10n.Common.save) {
+				if let s = renamingSession {
+					let next = renameSessionDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+					if !next.isEmpty {
+						Task { _ = await model.renameTeamSession(sessionId: s.id, title: next, coordinationSessionPath: s.coordinationSessionPath) }
+					}
+				}
+				renamingSession = nil
+			}
+		}
+		.alert(deletingSession?.title ?? "", isPresented: Binding(get: { deletingSession != nil }, set: { if !$0 { deletingSession = nil } })) {
+			Button(L10n.Common.cancel, role: .cancel) { deletingSession = nil }
+			Button(L10n.MouliUI.teamsDeleteSession, role: .destructive) {
+				if let s = deletingSession {
+					Task { _ = await model.deleteTeamSession(sessionId: s.id, coordinationSessionPath: s.coordinationSessionPath) }
+				}
+				deletingSession = nil
+			}
+		} message: {
+			Text(L10n.MouliUI.teamsDeleteConfirm)
+		}
+	}
+}
+
+private struct TeamChatSheet: View {
+	let session: RemoteTeamSessionSummary
+	@Environment(AppModel.self) private var model
+	@Environment(\.dismiss) private var dismiss
+	@State private var snapshot: RemoteTeamSessionSnapshot?
+	@State private var draft = ""
+	@State private var sending = false
+
+	private var teamMembers: [RemoteTeamMemberSummary] {
+		model.agentTeams.first { $0.id == session.teamId }?.members ?? []
+	}
+
+	var body: some View {
+		NavigationStack {
+			VStack(spacing: 0) {
+				if let activities = snapshot?.activities, !activities.isEmpty {
+					ScrollView(.horizontal, showsIndicators: false) {
+						HStack(spacing: 6) {
+							ForEach(activities) { act in
+								Text("\(act.memberName) · \(act.status)")
+									.font(.caption2.weight(.medium))
+									.foregroundStyle(act.status == "running" ? Theme.blue : Theme.dim)
+									.padding(.horizontal, 8)
+									.padding(.vertical, 4)
+									.background(Theme.card2, in: .capsule)
+							}
+						}
+						.padding(.horizontal, 14)
+						.padding(.vertical, 6)
+					}
+				}
+				ScrollView {
+					LazyVStack(alignment: .leading, spacing: 10) {
+						ForEach(snapshot?.messages ?? []) { msg in
+							VStack(alignment: msg.role == "user" ? .trailing : .leading, spacing: 3) {
+								if let sender = msg.senderName, !sender.isEmpty {
+									Text(sender).font(.caption2.weight(.semibold)).foregroundStyle(Theme.dim)
+								}
+								if msg.role == "user" {
+									Text(msg.content)
+										.font(.subheadline)
+										.padding(.horizontal, 12)
+										.padding(.vertical, 8)
+										.background(Theme.userBubble, in: .rect(cornerRadius: 14))
+										.foregroundStyle(.white)
+								} else {
+									MarkdownView(text: msg.content)
+										.padding(.horizontal, 12)
+										.padding(.vertical, 8)
+										.background(Theme.card2, in: .rect(cornerRadius: 14))
+								}
+							}
+							.frame(maxWidth: .infinity, alignment: msg.role == "user" ? .trailing : .leading)
+						}
+					}
+					.padding(16)
+				}
+				if !teamMembers.isEmpty {
+					ScrollView(.horizontal, showsIndicators: false) {
+						HStack(spacing: 6) {
+							ForEach(teamMembers) { member in
+								Button("@\(member.handle)") {
+									draft += (draft.isEmpty || draft.hasSuffix(" ") ? "" : " ") + "@\(member.handle) "
+								}
+								.font(.caption)
+								.buttonStyle(.bordered)
+								.controlSize(.mini)
+							}
+						}
+						.padding(.horizontal, 14)
+						.padding(.vertical, 4)
+					}
+				}
+				HStack(spacing: 8) {
+					TextField(L10n.MouliUI.teamsMessagePlaceholder, text: $draft, axis: .vertical)
+						.textFieldStyle(.roundedBorder)
+						.lineLimit(1...4)
+					Button(L10n.MouliUI.teamsSend) {
+						let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+						guard !text.isEmpty else { return }
+						let targetIds = teamMembers.compactMap { member -> String? in
+							let token = "@\(member.handle)"
+							return text.contains(token) ? member.id : nil
+						}
+						draft = ""
+						sending = true
+						Task {
+							_ = await model.sendTeamMessage(sessionId: session.id, text: text, targetMemberIds: targetIds)
+							snapshot = await model.getTeamSession(sessionId: session.id, coordinationSessionPath: session.coordinationSessionPath)
+							sending = false
+						}
+					}
+					.buttonStyle(.borderedProminent)
+					.disabled(sending || draft.trimmingCharacters(in: .whitespaces).isEmpty)
+				}
+				.padding(12)
+			}
+			.navigationTitle(session.title.isEmpty ? session.teamName : session.title)
+			.navigationBarTitleDisplayMode(.inline)
+			.toolbar {
+				ToolbarItem(placement: .topBarLeading) { Button(L10n.Common.close) { dismiss() } }
+				ToolbarItem(placement: .topBarTrailing) {
+					HStack {
+						Button {
+							Task {
+								snapshot = await model.getTeamSession(sessionId: session.id, coordinationSessionPath: session.coordinationSessionPath)
+							}
+						} label: {
+							Image(systemName: "arrow.clockwise")
+						}
+						Button(L10n.MouliUI.teamsStop) {
+							Task { await model.abortTeamSession(sessionId: session.id) }
+						}
+					}
+				}
+			}
+			.task {
+				while !Task.isCancelled {
+					snapshot = await model.getTeamSession(sessionId: session.id, coordinationSessionPath: session.coordinationSessionPath)
+					try? await Task.sleep(for: .milliseconds(2500))
+				}
+			}
+		}
+		.presentationDragIndicator(.visible)
+		.presentationSizing(.page)
+	}
+}
+
+// MARK: - Batch Tasks
+
+struct BatchTasksView: View {
+	@Environment(AppModel.self) private var model
+	@Environment(Router.self) private var router
+	@State private var creatingBatch = false
+	@State private var deletingProject: RemoteBatchProjectSummary?
+	@State private var deletingTask: (projectId: String, task: RemoteBatchTaskItem)?
+
+	private var supported: Bool { model.paired && model.online && model.link.desktop?.batchTasks == true }
+
+	var body: some View {
+		Group {
+			if !supported {
+				featureNotice(symbol: "checklist", message: L10n.MouliUI.batchOffline, actionTitle: L10n.Cloud.drawerPairQR) {
+					router.openPairing()
+				}
+			} else if model.loadingBatch && model.batchProjects.isEmpty {
+				ProgressView()
+			} else if model.batchProjects.isEmpty {
+				featureNotice(symbol: "checklist", message: L10n.MouliUI.batchEmpty)
+			} else {
+				List {
+					ForEach(model.batchProjects) { project in
+						Section {
+							VStack(alignment: .leading, spacing: 8) {
+								if project.executionMode == "full-access" {
+									Text(L10n.BatchEditor.full).font(.caption).foregroundStyle(Theme.red)
+								} else if project.executionMode == "sandbox" {
+									Text(L10n.BatchEditor.sandbox).font(.caption).foregroundStyle(Theme.dim)
+								}
+								ProgressView(value: Double(project.completed), total: Double(max(1, project.total))) {
+									Text(L10n.MouliUI.batchProgressSummary(project.completed, project.total, project.running, project.failed))
+										.font(.caption)
+										.foregroundStyle(Theme.dim)
+								}
+								HStack(spacing: 8) {
+									Button(L10n.MouliUI.batchStart) {
+										Task { _ = await model.runBatchAction(action: "start_project", projectId: project.id) }
+									}
+									.buttonStyle(.borderedProminent)
+									.controlSize(.small)
+									Button(L10n.MouliUI.batchStop) {
+										Task { _ = await model.runBatchAction(action: "stop_project", projectId: project.id) }
+									}
+									.buttonStyle(.bordered)
+									.controlSize(.small)
+									Button(L10n.MouliUI.batchReset) {
+										Task { _ = await model.runBatchAction(action: "reset_project", projectId: project.id) }
+									}
+									.buttonStyle(.bordered)
+									.controlSize(.small)
+									Spacer()
+									Button(role: .destructive) {
+										deletingProject = project
+									} label: {
+										Image(systemName: "trash")
+									}
+									.buttonStyle(.borderless)
+									.accessibilityLabel(L10n.MouliUI.batchDeleteProject)
+								}
+							}
+							.padding(.vertical, 4)
+							ForEach(project.tasks) { task in
+								HStack {
+									VStack(alignment: .leading, spacing: 2) {
+										Text(task.name).font(.subheadline).lineLimit(1)
+										if let err = task.error, !err.isEmpty {
+											Text(err).font(.caption2).foregroundStyle(Theme.red).lineLimit(2)
+										}
+									}
+									Spacer()
+									if let sid = task.sessionId, !sid.isEmpty {
+										Button {
+											router.show(sid)
+										} label: {
+											Image(systemName: "bubble.left")
+										}
+										.buttonStyle(.borderless)
+										.accessibilityLabel(L10n.MouliUI.batchOpenSession)
+									}
+									Text(task.status).font(.caption2).foregroundStyle(Theme.dim)
+									if task.status == "failed" {
+										Button(L10n.MouliUI.batchRetry) {
+											Task { _ = await model.runBatchAction(action: "retry_task", projectId: project.id, taskId: task.id) }
+										}
+										.controlSize(.mini)
+										.buttonStyle(.bordered)
+									} else if task.status == "paused" {
+										Button(L10n.MouliUI.batchResume) {
+											Task { _ = await model.runBatchAction(action: "resume_task", projectId: project.id, taskId: task.id) }
+										}
+										.controlSize(.mini)
+										.buttonStyle(.borderedProminent)
+									} else if task.status == "running" {
+										Button(L10n.MouliUI.batchStop) {
+											Task { _ = await model.runBatchAction(action: "stop_task", projectId: project.id, taskId: task.id) }
+										}
+										.controlSize(.mini)
+										.buttonStyle(.bordered)
+									} else if task.status == "pending" {
+										Button(L10n.MouliUI.batchRun) {
+											Task { _ = await model.runBatchAction(action: "run_task", projectId: project.id, taskId: task.id) }
+										}
+										.controlSize(.mini)
+										.buttonStyle(.bordered)
+									}
+								}
+								.swipeActions(edge: .trailing) {
+									if task.status != "running" {
+										Button(L10n.MouliUI.batchDeleteTask, role: .destructive) {
+											deletingTask = (project.id, task)
+										}
+									}
+								}
+							}
+						} header: {
+							Text(project.name)
+						}
+					}
+				}
+				.listStyle(.insetGrouped)
+				.refreshable { await model.refreshBatchProjects() }
+			}
+		}
+		.frame(maxWidth: .infinity, maxHeight: .infinity)
+		.background(Theme.pageSettings.ignoresSafeArea())
+		.navigationTitle(L10n.MouliUI.batchTitle)
+		.navigationBarTitleDisplayMode(.inline)
+		.toolbar {
+			if supported && model.link.desktop?.batchCreate == true {
+				ToolbarItem(placement: .topBarTrailing) {
+					Button { creatingBatch = true } label: { Image(systemName: "plus") }
+						.accessibilityLabel(L10n.BatchEditor.title)
+						.accessibilityIdentifier("batch.new")
+				}
+			}
+		}
+		.sheet(isPresented: $creatingBatch) { BatchProjectEditor() }
+		.task(id: supported) {
+			guard supported else { return }
+			await model.refreshBatchProjects()
+			while !Task.isCancelled {
+				try? await Task.sleep(for: .milliseconds(3000))
+				if model.batchProjects.contains(where: { $0.running > 0 }) {
+					await model.refreshBatchProjects()
+				}
+			}
+		}
+		.alert(deletingProject?.name ?? "", isPresented: Binding(get: { deletingProject != nil }, set: { if !$0 { deletingProject = nil } })) {
+			Button(L10n.Common.cancel, role: .cancel) { deletingProject = nil }
+			Button(L10n.MouliUI.batchDeleteProject, role: .destructive) {
+				if let pid = deletingProject?.id {
+					Task { _ = await model.runBatchAction(action: "delete_project", projectId: pid) }
+				}
+				deletingProject = nil
+			}
+		} message: {
+			Text(L10n.MouliUI.batchDeleteConfirm)
+		}
+		.alert(deletingTask?.task.name ?? "", isPresented: Binding(get: { deletingTask != nil }, set: { if !$0 { deletingTask = nil } })) {
+			Button(L10n.Common.cancel, role: .cancel) { deletingTask = nil }
+			Button(L10n.MouliUI.batchDeleteTask, role: .destructive) {
+				if let target = deletingTask {
+					Task { _ = await model.runBatchAction(action: "delete_task", projectId: target.projectId, taskId: target.task.id) }
+				}
+				deletingTask = nil
+			}
+		} message: {
+			Text(L10n.MouliUI.batchDeleteConfirm)
+		}
+	}
+}
+
+// MARK: - Archived Sessions
+
+struct ArchivedSessionsView: View {
+	@Environment(AppModel.self) private var model
+	@Environment(Router.self) private var router
+
+	private var supported: Bool { model.paired && model.online && model.link.desktop?.workspaceAdmin == true }
+
+	var body: some View {
+		Group {
+			if !supported {
+				featureNotice(symbol: "archivebox", message: L10n.MouliUI.archivedOffline, actionTitle: L10n.Cloud.drawerPairQR) {
+					router.openPairing()
+				}
+			} else if model.loadingArchived && model.archivedSessions.isEmpty {
+				ProgressView()
+			} else if model.archivedSessions.isEmpty {
+				featureNotice(symbol: "archivebox", message: L10n.MouliUI.archivedEmpty)
+			} else {
+				List(model.archivedSessions) { item in
+					HStack {
+						VStack(alignment: .leading, spacing: 2) {
+							Text(item.title).font(.headline).lineLimit(1)
+							if item.archivedAt > 0 {
+								Text(TimeFormat.relative(item.archivedAt)).font(.caption).foregroundStyle(Theme.dim)
+							}
+						}
+						Spacer()
+						Button(L10n.MouliUI.archivedRestore) {
+							Task { _ = await model.unarchiveSession(path: item.path) }
+						}
+						.buttonStyle(.bordered)
+						.controlSize(.small)
+					}
+				}
+				.listStyle(.insetGrouped)
+				.refreshable { await model.refreshArchivedSessions() }
+			}
+		}
+		.frame(maxWidth: .infinity, maxHeight: .infinity)
+		.background(Theme.pageSettings.ignoresSafeArea())
+		.navigationTitle(L10n.MouliUI.archivedTitle)
+		.navigationBarTitleDisplayMode(.inline)
+		.task(id: supported) {
+			if supported { await model.refreshArchivedSessions() }
+		}
+	}
 }

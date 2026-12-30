@@ -17,8 +17,10 @@
       "type": "object", "additionalProperties": false, "required": ["chat", "sessionRead"],
       "properties": {
         "chat": { "type": "boolean" }, "sessionRead": { "type": "boolean" }, "fileRead": { "type": "boolean" },
-        "fileWrite": { "type": "boolean" }, "terminal": { "type": "boolean" }, "screen": { "type": "boolean" }, "input": { "type": "boolean" },
-        "toolResult": { "type": "boolean" }, "actions": { "type": "boolean" }, "pluginViews": { "type": "boolean" }
+        "fileWrite": { "type": "boolean" }, "projectManagement": { "type": "boolean" }, "fileReferences": { "type": "boolean" }, "goalMode": { "type": "boolean" }, "knowledgeBatch": { "type": "boolean" }, "queueAttachments": { "type": "boolean" }, "automationAbort": { "type": "boolean" }, "knowledgeRecords": { "type": "boolean" }, "messageDeletion": { "type": "boolean" }, "sessionTimeline": { "type": "boolean" }, "sessionExport": { "type": "boolean" }, "automationBinding": { "type": "boolean" }, "sessionAgents": { "type": "boolean" }, "automationModels": { "type": "boolean" }, "automationCalendar": { "type": "boolean" }, "automationAgents": { "type": "boolean" }, "automationDedicated": { "type": "boolean" }, "automationLatest": { "type": "boolean" }, "automationRetarget": { "type": "boolean" }, "automationEvents": { "type": "boolean" }, "automationProjectHistory": { "type": "boolean" }, "automationCron": { "type": "boolean" }, "taskOutput": { "type": "boolean" }, "fileManagement": { "type": "boolean" }, "messageVersions": { "type": "boolean" }, "queueEditing": { "type": "boolean" }, "teamMembers": { "type": "boolean" }, "batchCreate": { "type": "boolean" }, "automationManagement": { "type": "boolean" }, "approvals": { "type": "boolean" }, "gitDiff": { "type": "boolean" }, "terminal": { "type": "boolean" }, "screen": { "type": "boolean" }, "input": { "type": "boolean" },
+        "toolResult": { "type": "boolean" }, "actions": { "type": "boolean" }, "pluginViews": { "type": "boolean" },
+        "automations": { "type": "boolean" }, "memory": { "type": "boolean" }, "resources": { "type": "boolean" }, "activity": { "type": "boolean" }, "knowledge": { "type": "boolean" }, "teams": { "type": "boolean" }, "batchTasks": { "type": "boolean" }, "workspaceAdmin": { "type": "boolean" }, "chunkedUploads": { "type": "boolean" },
+        "sessionSearch": { "type": "boolean" }, "sessionQueue": { "type": "boolean" }
       }
     },
     "error": {
@@ -68,7 +70,7 @@
       "type": "object", "additionalProperties": false, "required": ["type", "requestId", "method"],
       "properties": {
         "type": { "const": "request" }, "requestId": { "$ref": "#/$defs/id" },
-        "method": { "enum": ["project.list", "session.list", "session.create", "session.open", "session.history", "session.prompt", "session.upload", "model.list", "skill.list", "session.configure", "session.rename", "session.pin", "session.delete", "session.respond", "session.abort", "session.resume", "diagnostics.snapshot", "file.list", "file.stat", "file.read", "screen.subscribe", "tool.result", "action.run", "plugin.views", "plugin.asset", "tool.call", "plugin.call"] },
+        "method": { "enum": ["project.list", "session.list", "session.create", "session.open", "session.history", "session.search", "session.queue", "session.versions", "session.versions.change", "session.queue.draft", "approval.list", "push.configure", "approval.respond", "session.prompt", "session.upload", "model.list", "skill.list", "session.configure", "session.rename", "session.pin", "session.delete", "session.respond", "session.abort", "session.resume", "diagnostics.snapshot", "file.list", "file.stat", "file.read", "file.references", "session.goal", "knowledge.batch", "session.prompt.recalled", "automation.bind", "automation.abort", "knowledge.records", "session.timeline", "session.export", "session.agents", "session.agent.create", "automation.models", "automation.preview", "automation.dedicate", "automation.latest", "automation.retarget", "session.task.output", "file.manage", "file.edit", "file.save", "project.git.diff", "project.catalog", "project.manage", "project.git.branches", "project.git.change", "screen.subscribe", "tool.result", "action.run", "plugin.views", "plugin.asset", "tool.call", "plugin.call", "automation.list", "automation.toggle", "automation.run", "automation.create", "automation.update", "automation.history", "automation.project.history", "automation.delete", "memory.read", "memory.write", "resource.list", "session.activity", "session.activity.action", "session.plan.respond", "session.retry", "session.compact", "knowledge.list", "knowledge.dir", "knowledge.scan", "knowledge.retry", "knowledge.create", "knowledge.rename", "knowledge.upload", "knowledge.delete", "knowledge.read", "team.catalog", "team.members.update", "team.session.get", "team.session.create", "team.session.send", "team.session.abort", "team.session.rename", "team.session.delete", "batch.list", "batch.create", "batch.action", "session.archive", "session.archived.list", "session.space", "space.create", "space.rename", "space.delete", "skill.uninstall", "skill.toggle", "skill.install", "project.git.status"] },
         "sessionId": { "$ref": "#/$defs/id" }, "payload": true
       }
     },
@@ -80,7 +82,7 @@
       "type": "object", "additionalProperties": false, "required": ["type", "eventId", "sequence", "name"],
       "properties": {
         "type": { "const": "event" }, "eventId": { "$ref": "#/$defs/id" }, "sequence": { "$ref": "#/$defs/sequence" },
-        "name": { "enum": ["device.status", "device.paired", "device.revoked", "session.list", "session.state", "session.message", "session.tool", "session.input", "session.resync", "diagnostics.updated", "screen.status", "screen.cursor", "plugin.views"] },
+        "name": { "enum": ["device.status", "device.paired", "device.revoked", "session.list", "session.state", "session.message", "session.tool", "session.input", "session.resync", "diagnostics.updated", "screen.status", "screen.cursor", "plugin.views", "automation.changed"] },
         "sessionId": { "$ref": "#/$defs/id" }, "payload": true
       }
     },

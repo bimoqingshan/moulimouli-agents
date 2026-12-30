@@ -41,6 +41,7 @@ import {
 } from "./remote-invite-mailbox.js";
 import { listLanEndpoints } from "./remote-lan-endpoints.js";
 import { watchNetworkChanges } from "./remote-network-watch.js";
+import { pushRoute, type RemoteAlert, type RemotePush, readPushSettings } from "./remote-push.js";
 import { probeRemoteRelay, type RemoteRelayProbeResult } from "./remote-relay-probe.js";
 import { RemoteScreenShare, type ScreenSharePermissions } from "./remote-screen-share.js";
 
@@ -52,6 +53,10 @@ export interface RemoteAccessDeviceView {
 	readonly channels: readonly RemoteChannel[];
 	/** May view and operate this desktop's screen. */
 	readonly desktopControl: boolean;
+	readonly fileWrite: boolean;
+	readonly fileManagement: boolean;
+	readonly projectManagement: boolean;
+	readonly approvals: boolean;
 	readonly createdAt: number;
 	readonly lastSeenAt?: number;
 }
@@ -140,13 +145,17 @@ export interface DesktopRemoteDesktopController {
 	}): Promise<DesktopRemoteDesktopHostHandle>;
 }
 
+type AccessMirror = Pick<DesktopRemoteMirror, "start" | "stop" | "forgetDevice" | "cancelProjectJob" | "handleRequest">;
+
 export interface DesktopRemoteAccessManagerOptions {
 	readonly store: RemoteDeviceStore;
+	readonly approvalInbox?: { onChanged(listener: (opened: boolean) => void): () => void };
+	readonly push?: RemotePush;
 	readonly createMirror: (
 		emit: DesktopRemoteDeviceHub["broadcast"],
-		deviceStatus: () => RemoteDeviceStatus,
+		deviceStatus: (deviceId?: string) => RemoteDeviceStatus,
 		emitTo: DesktopRemoteDeviceHub["emit"],
-	) => DesktopRemoteMirror;
+	) => AccessMirror;
 	readonly notifications: RemoteAccessNotifications;
 	readonly remoteDesktop?: DesktopRemoteDesktopController;
 	/** macOS privacy permissions the screen needs; granted everywhere when left out. */
@@ -208,7 +217,7 @@ const MANUAL_LINK_LINGER_MS = 3_000;
 export class DesktopRemoteAccessManager {
 	/** Runtime resources follow pairing IDs; public device IDs survive credential rotation. */
 	private readonly hub: DesktopRemoteDeviceHub;
-	private mirror: DesktopRemoteMirror | undefined;
+	private mirror: AccessMirror | undefined;
 	private currentConfig: RemoteControlConfig = { cloudEnabled: true, devices: [] };
 	private identityCache: RemoteIdentityKeyPair | undefined;
 	private lanServer: Pick<DesktopRemoteLanServer, "start" | "stop" | "listeningPort"> | undefined;
@@ -245,6 +254,9 @@ export class DesktopRemoteAccessManager {
 	private lastNotified: string | undefined;
 	private readonly now: () => number;
 	private readonly inviteTtlMs: number;
+	private approvalRevision = 0;
+	private readonly stopApprovalUpdates?: () => void;
+	private stopPush?: () => void;
 
 	constructor(private readonly options: DesktopRemoteAccessManagerOptions) {
 		this.now = options.now ?? Date.now;
@@ -271,6 +283,19 @@ export class DesktopRemoteAccessManager {
 			},
 			{ offlineGraceMs: options.hubGraceMs },
 		);
+		this.stopApprovalUpdates = options.approvalInbox?.onChanged((opened) => {
+			if (opened) this.sendPush({ kind: "approval" });
+			this.approvalRevision++;
+			for (const device of this.config.devices) {
+				const id = pairingIdOf(device);
+				if (!device.approvals || !this.hub.isOnline(id)) continue;
+				void this.hub
+					.emit(id, "device.status", this.deviceStatus(id))
+					.catch((error: unknown) =>
+						log.debug("remote approval status delivery failed", { error: describe(error) }),
+					);
+			}
+		});
 		this.screenShare = new RemoteScreenShare({
 			permissions: options.screenPermissions ?? { screenAllowed: () => true, inputAllowed: () => true },
 			hostFor: (deviceId) => this.desktopHosts.get(deviceId),
@@ -359,6 +384,10 @@ export class DesktopRemoteAccessManager {
 				online: this.hub.isOnline(pairingIdOf(device)),
 				channels: this.hub.onlineChannels(pairingIdOf(device)),
 				desktopControl: device.desktopControl !== false,
+				fileWrite: device.fileWrite === true,
+				fileManagement: device.fileManagement === true,
+				projectManagement: device.projectManagement === true,
+				approvals: device.approvals === true,
 				createdAt: device.createdAt,
 				lastSeenAt: device.lastSeenAt,
 			})),
@@ -421,7 +450,10 @@ export class DesktopRemoteAccessManager {
 	}
 
 	async shutdown(): Promise<void> {
+		this.stopApprovalUpdates?.();
 		await this.pairingMutation;
+		this.stopPush?.();
+		this.stopPush = undefined;
 		for (const timer of this.pendingTimers.values()) clearTimeout(timer);
 		this.pendingTimers.clear();
 		for (const connections of this.pendingLinks.values()) {
@@ -635,6 +667,42 @@ export class DesktopRemoteAccessManager {
 		return this.mutatePairings(() => this.updateSetDesktopControl(id, enabled));
 	}
 
+	setProjectManagement(id: string, enabled: boolean): Promise<RemoteAccessState> {
+		return this.setPhonePermission(id, "projectManagement", enabled);
+	}
+
+	setFileManagement(id: string, enabled: boolean): Promise<RemoteAccessState> {
+		return this.setPhonePermission(id, "fileManagement", enabled);
+	}
+
+	setFileWrite(id: string, enabled: boolean): Promise<RemoteAccessState> {
+		return this.setPhonePermission(id, "fileWrite", enabled);
+	}
+
+	setApprovals(id: string, enabled: boolean): Promise<RemoteAccessState> {
+		return this.setPhonePermission(id, "approvals", enabled);
+	}
+
+	private setPhonePermission(
+		id: string,
+		permission: "fileWrite" | "fileManagement" | "approvals" | "projectManagement",
+		enabled: boolean,
+	): Promise<RemoteAccessState> {
+		return this.mutatePairings(async () => {
+			const device = this.config.devices.find((entry) => entry.id === id);
+			if (!device?.mobileIdentityKey) return this.getState();
+			const pairingId = pairingIdOf(device);
+			await this.options.store.patchDevice(id, { [permission]: enabled }, pairingId);
+			this.config = await this.options.store.read();
+			if (permission === "projectManagement" && !enabled) this.mirror?.cancelProjectJob(pairingId);
+			this.stateChanged();
+			if (this.hub.isOnline(pairingId)) {
+				await this.hub.emit(pairingId, "device.status", this.deviceStatus(pairingId)).catch(() => undefined);
+			}
+			return this.getState();
+		});
+	}
+
 	private async updateSetDesktopControl(id: string, enabled: boolean): Promise<RemoteAccessState> {
 		const device = this.config.devices.find((entry) => entry.id === id);
 		if (!device) return this.getState();
@@ -729,6 +797,7 @@ export class DesktopRemoteAccessManager {
 	// ---- transports ----
 
 	private async reconcile(): Promise<void> {
+		this.syncPush();
 		const pairings = this.pairings();
 		const needed = pairings.length > 0;
 		if (!needed) {
@@ -950,9 +1019,78 @@ export class DesktopRemoteAccessManager {
 		const device = this.deviceForPairing(pairingId);
 		if (!device?.mobileIdentityKey || device.mobileIdentityKey !== link.connection.getSnapshot().peerIdentityKey)
 			throw new RemoteOperationError("unauthorized", "pairing is no longer available");
+		if ((request.method === "approval.list" || request.method === "approval.respond") && device.approvals !== true) {
+			throw new RemoteOperationError("forbidden", "Approvals are disabled for this device");
+		}
+		if (
+			(request.method === "project.catalog" ||
+				request.method === "project.manage" ||
+				request.method === "project.git.branches" ||
+				request.method === "project.git.change") &&
+			device.projectManagement !== true
+		) {
+			throw new RemoteOperationError("forbidden", "Project management is disabled for this device");
+		}
+		if (request.method === "file.manage" && device.fileManagement !== true) {
+			throw new RemoteOperationError("forbidden", "File management is disabled for this device");
+		}
+		if ((request.method === "file.edit" || request.method === "file.save") && device.fileWrite !== true) {
+			throw new RemoteOperationError("forbidden", "File editing is disabled for this device");
+		}
+		if (request.method === "push.configure") return this.configurePush(pairingId, request.payload);
 		return request.method === "screen.subscribe"
 			? this.subscribeScreen(pairingId, request.payload)
 			: this.requireMirror().handleRequest(request, pairingId);
+	}
+
+	private async configurePush(pairingId: string, payload: unknown): Promise<{ enabled: boolean }> {
+		const push = readPushSettings(payload);
+		if (
+			push &&
+			!(this.config.cloudEnabled && (await this.options.push?.ready(pushRoute(pairingId), push.platform)))
+		) {
+			throw new RemoteOperationError("forbidden", "Notification delivery is unavailable for this pairing");
+		}
+		return this.mutatePairings(async () => {
+			const device = this.deviceForPairing(pairingId);
+			if (!device?.mobileIdentityKey || (push && !this.config.cloudEnabled))
+				throw new RemoteOperationError("unauthorized", "Pairing is no longer available");
+			if (device.push?.platform !== push?.platform || device.push?.language !== push?.language) {
+				if (!(await this.options.store.patchDevice(device.id, { push }, pairingId)))
+					throw new RemoteOperationError("unauthorized", "Pairing is no longer available");
+				this.config = await this.options.store.read();
+				this.syncPush();
+				await this.hub.emit(pairingId, "device.status", this.deviceStatus(pairingId)).catch(() => undefined);
+			}
+			return { enabled: Boolean(push) };
+		});
+	}
+
+	private syncPush(): void {
+		if (this.options.push && this.config.cloudEnabled && this.config.devices.some((device) => device.push)) {
+			this.stopPush ??= this.options.push.watch((alert) => this.sendPush(alert));
+		} else {
+			this.stopPush?.();
+			this.stopPush = undefined;
+		}
+	}
+
+	private sendPush(alert: RemoteAlert): void {
+		if (!this.options.push || !this.config.cloudEnabled) return;
+		for (const device of this.config.devices) {
+			if (!device.mobileIdentityKey || !device.push) continue;
+			const id = pairingIdOf(device);
+			if (alert.kind === "approval" && !device.approvals) continue;
+			// Android's foreground link already delivers live session notifications.
+			if (device.push.platform === "android" && alert.kind !== "approval" && this.hub.onlineChannels(id).length)
+				continue;
+			void this.options.push.send(pushRoute(id), device.push, alert).then(
+				(sent) => {
+					if (!sent) log.debug("Remote notification was not accepted");
+				},
+				() => log.debug("Remote notification delivery failed"),
+			);
+		}
 	}
 
 	private claim(pairingId: string, identityKey: string, name: string | undefined): Promise<void> {
@@ -1138,7 +1276,7 @@ export class DesktopRemoteAccessManager {
 		if (!this.mirror) {
 			this.mirror = this.options.createMirror(
 				(name, payload, sessionId) => this.hub.broadcast(name, payload, sessionId),
-				() => this.deviceStatus(),
+				(deviceId) => this.deviceStatus(deviceId),
 				(deviceId, name, payload, sessionId) => this.hub.emit(deviceId, name, payload, sessionId),
 			);
 			try {
@@ -1291,11 +1429,11 @@ export class DesktopRemoteAccessManager {
 		}
 	}
 
-	private requireMirror(): DesktopRemoteMirror {
+	private requireMirror(): AccessMirror {
 		if (!this.mirror) {
 			this.mirror = this.options.createMirror(
 				(name, payload, sessionId) => this.hub.broadcast(name, payload, sessionId),
-				() => this.deviceStatus(),
+				(deviceId) => this.deviceStatus(deviceId),
 				(deviceId, name, payload, sessionId) => this.hub.emit(deviceId, name, payload, sessionId),
 			);
 			void this.mirror.start();
@@ -1321,12 +1459,57 @@ export class DesktopRemoteAccessManager {
 			relayEnabled: this.config.cloudEnabled && Boolean(this.config.relayBaseUrl),
 			runningSessionCount: this.options.runningSessionCount(),
 			fileRead: DESKTOP_REMOTE_CAPABILITIES.fileRead === true,
+			fileWrite: DESKTOP_REMOTE_CAPABILITIES.fileWrite === true && device?.fileWrite === true,
+			approvals: DESKTOP_REMOTE_CAPABILITIES.approvals === true && device?.approvals === true,
+			...(device?.mobileIdentityKey && deviceId && this.options.push && this.config.cloudEnabled
+				? { pushRoute: pushRoute(deviceId), pushEnabled: Boolean(device.push) }
+				: {}),
+			...(device?.approvals === true ? { approvalRevision: this.approvalRevision } : {}),
+			gitDiff: DESKTOP_REMOTE_CAPABILITIES.gitDiff === true,
 			screen: DESKTOP_REMOTE_CAPABILITIES.screen === true,
 			toolResult: DESKTOP_REMOTE_CAPABILITIES.toolResult === true,
 			actions: DESKTOP_REMOTE_CAPABILITIES.actions === true,
 			pluginViews: DESKTOP_REMOTE_CAPABILITIES.pluginViews === true,
 			automations: DESKTOP_REMOTE_CAPABILITIES.automations === true,
+			teamMembers: DESKTOP_REMOTE_CAPABILITIES.teamMembers === true,
+			batchCreate: DESKTOP_REMOTE_CAPABILITIES.batchCreate === true,
+			automationManagement: DESKTOP_REMOTE_CAPABILITIES.automationManagement === true,
 			memory: DESKTOP_REMOTE_CAPABILITIES.memory === true,
+			resources: DESKTOP_REMOTE_CAPABILITIES.resources === true,
+			activity: DESKTOP_REMOTE_CAPABILITIES.activity === true,
+			knowledge: DESKTOP_REMOTE_CAPABILITIES.knowledge === true,
+			teams: DESKTOP_REMOTE_CAPABILITIES.teams === true,
+			batchTasks: DESKTOP_REMOTE_CAPABILITIES.batchTasks === true,
+			workspaceAdmin: DESKTOP_REMOTE_CAPABILITIES.workspaceAdmin === true,
+			chunkedUploads: DESKTOP_REMOTE_CAPABILITIES.chunkedUploads === true,
+			sessionSearch: DESKTOP_REMOTE_CAPABILITIES.sessionSearch === true,
+			sessionQueue: DESKTOP_REMOTE_CAPABILITIES.sessionQueue === true,
+			projectManagement:
+				DESKTOP_REMOTE_CAPABILITIES.projectManagement === true && device?.projectManagement === true,
+			fileReferences: DESKTOP_REMOTE_CAPABILITIES.fileReferences === true,
+			goalMode: DESKTOP_REMOTE_CAPABILITIES.goalMode === true,
+			knowledgeBatch: DESKTOP_REMOTE_CAPABILITIES.knowledgeBatch === true,
+			queueAttachments: DESKTOP_REMOTE_CAPABILITIES.queueAttachments === true,
+			automationAbort: DESKTOP_REMOTE_CAPABILITIES.automationAbort === true,
+			knowledgeRecords: DESKTOP_REMOTE_CAPABILITIES.knowledgeRecords === true,
+			messageDeletion: DESKTOP_REMOTE_CAPABILITIES.messageDeletion === true,
+			sessionTimeline: DESKTOP_REMOTE_CAPABILITIES.sessionTimeline === true,
+			sessionExport: DESKTOP_REMOTE_CAPABILITIES.sessionExport === true,
+			automationBinding: DESKTOP_REMOTE_CAPABILITIES.automationBinding === true,
+			sessionAgents: DESKTOP_REMOTE_CAPABILITIES.sessionAgents === true,
+			automationModels: DESKTOP_REMOTE_CAPABILITIES.automationModels === true,
+			automationCalendar: DESKTOP_REMOTE_CAPABILITIES.automationCalendar === true,
+			automationAgents: DESKTOP_REMOTE_CAPABILITIES.automationAgents === true,
+			automationDedicated: DESKTOP_REMOTE_CAPABILITIES.automationDedicated === true,
+			automationLatest: DESKTOP_REMOTE_CAPABILITIES.automationLatest === true,
+			automationRetarget: DESKTOP_REMOTE_CAPABILITIES.automationRetarget === true,
+			automationEvents: DESKTOP_REMOTE_CAPABILITIES.automationEvents === true,
+			automationProjectHistory: DESKTOP_REMOTE_CAPABILITIES.automationProjectHistory === true,
+			automationCron: DESKTOP_REMOTE_CAPABILITIES.automationCron === true,
+			taskOutput: DESKTOP_REMOTE_CAPABILITIES.taskOutput === true,
+			fileManagement: DESKTOP_REMOTE_CAPABILITIES.fileManagement === true && device?.fileManagement === true,
+			messageVersions: DESKTOP_REMOTE_CAPABILITIES.messageVersions === true,
+			queueEditing: DESKTOP_REMOTE_CAPABILITIES.queueEditing === true,
 			...(device ? { desktopControl: device.desktopControl !== false } : {}),
 			...(this.config.cloudEnabled && this.config.relayBaseUrl ? { relayBaseUrl: this.config.relayBaseUrl } : {}),
 		};

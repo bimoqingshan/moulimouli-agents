@@ -26,32 +26,152 @@ public struct RemoteCapabilities: Equatable, Sendable {
 	public var sessionRead: Bool
 	public var fileRead: Bool?
 	public var fileWrite: Bool?
+	public var projectManagement: Bool?
+	public var fileReferences: Bool?
+	public var goalMode: Bool?
+	public var knowledgeBatch: Bool?
+	public var queueAttachments: Bool?
+	public var automationAbort: Bool?
+	public var knowledgeRecords: Bool?
+	public var messageDeletion: Bool?
+	public var sessionTimeline: Bool?
+	public var sessionExport: Bool?
+	public var automationBinding: Bool?
+	public var sessionAgents: Bool?
+	public var automationModels: Bool?
+	public var automationCalendar: Bool?
+	public var automationAgents: Bool?
+	public var automationDedicated: Bool?
+	public var automationLatest: Bool?
+	public var automationRetarget: Bool?
+	public var automationEvents: Bool?
+	public var automationProjectHistory: Bool?
+	public var automationCron: Bool?
+	public var taskOutput: Bool?
+	public var fileManagement: Bool?
+	public var messageVersions: Bool?
+	public var queueEditing: Bool?
+	public var teamMembers: Bool?
+	public var batchCreate: Bool?
+	public var automationManagement: Bool?
+	public var toolResult: Bool?
+	public var approvals: Bool?
+	public var gitDiff: Bool?
 	public var terminal: Bool?
 	public var screen: Bool?
 	public var input: Bool?
 	public var automations: Bool?
 	public var memory: Bool?
+	public var resources: Bool?
+	public var activity: Bool?
+	public var knowledge: Bool?
+	public var teams: Bool?
+	public var batchTasks: Bool?
+	public var workspaceAdmin: Bool?
+	public var chunkedUploads: Bool?
+	public var sessionSearch: Bool?
+	public var sessionQueue: Bool?
 
 	public init(
 		chat: Bool,
 		sessionRead: Bool,
 		fileRead: Bool? = nil,
 		fileWrite: Bool? = nil,
+		projectManagement: Bool? = nil,
+		fileReferences: Bool? = nil,
+		goalMode: Bool? = nil,
+		knowledgeBatch: Bool? = nil,
+		queueAttachments: Bool? = nil,
+		automationAbort: Bool? = nil,
+		knowledgeRecords: Bool? = nil,
+		messageDeletion: Bool? = nil,
+		sessionTimeline: Bool? = nil,
+		sessionExport: Bool? = nil,
+		automationBinding: Bool? = nil,
+		sessionAgents: Bool? = nil,
+		automationModels: Bool? = nil,
+		automationCalendar: Bool? = nil,
+		automationAgents: Bool? = nil,
+		automationDedicated: Bool? = nil,
+		automationLatest: Bool? = nil,
+		automationRetarget: Bool? = nil,
+		automationEvents: Bool? = nil,
+		automationProjectHistory: Bool? = nil,
+		automationCron: Bool? = nil,
+		taskOutput: Bool? = nil,
+		fileManagement: Bool? = nil,
+		messageVersions: Bool? = nil,
+		queueEditing: Bool? = nil,
+		teamMembers: Bool? = nil,
+		batchCreate: Bool? = nil,
+		automationManagement: Bool? = nil,
+		toolResult: Bool? = nil,
+		approvals: Bool? = nil,
+		gitDiff: Bool? = nil,
 		terminal: Bool? = nil,
 		screen: Bool? = nil,
 		input: Bool? = nil,
 		automations: Bool? = nil,
-		memory: Bool? = nil
+		memory: Bool? = nil,
+		resources: Bool? = nil,
+		activity: Bool? = nil,
+		knowledge: Bool? = nil,
+		teams: Bool? = nil,
+		batchTasks: Bool? = nil,
+		workspaceAdmin: Bool? = nil,
+		chunkedUploads: Bool? = nil,
+		sessionSearch: Bool? = nil,
+		sessionQueue: Bool? = nil
 	) {
 		self.chat = chat
 		self.sessionRead = sessionRead
 		self.fileRead = fileRead
 		self.fileWrite = fileWrite
+		self.projectManagement = projectManagement
+		self.fileReferences = fileReferences
+		self.goalMode = goalMode
+		self.knowledgeBatch = knowledgeBatch
+		self.queueAttachments = queueAttachments
+		self.automationAbort = automationAbort
+		self.knowledgeRecords = knowledgeRecords
+		self.messageDeletion = messageDeletion
+		self.sessionTimeline = sessionTimeline
+		self.sessionExport = sessionExport
+		self.automationBinding = automationBinding
+		self.sessionAgents = sessionAgents
+		self.automationModels = automationModels
+		self.automationCalendar = automationCalendar
+		self.automationAgents = automationAgents
+		self.automationDedicated = automationDedicated
+		self.automationLatest = automationLatest
+		self.automationRetarget = automationRetarget
+		self.automationEvents = automationEvents
+		self.automationProjectHistory = automationProjectHistory
+		self.automationCron = automationCron
+		self.taskOutput = taskOutput
+		self.fileManagement = fileManagement
+		self.messageVersions = messageVersions
+		self.queueEditing = queueEditing
+		self.teamMembers = teamMembers
+		self.batchCreate = batchCreate
+		self.automationManagement = automationManagement
+		self.toolResult = toolResult
+		self.approvals = approvals
+		self.gitDiff = gitDiff
 		self.terminal = terminal
 		self.screen = screen
 		self.input = input
 		self.automations = automations
 		self.memory = memory
+		self.resources = resources
+		self.activity = activity
+		self.knowledge = knowledge
+		self.teams = teams
+		self.batchTasks = batchTasks
+		self.workspaceAdmin = workspaceAdmin
+		self.chunkedUploads = chunkedUploads
+		self.sessionSearch = sessionSearch
+		self.sessionQueue = sessionQueue
 	}
 }
 
@@ -90,6 +210,14 @@ public enum RemoteRequestMethod: String, Sendable, CaseIterable {
 	case sessionOpen = "session.open"
 	case sessionHistory = "session.history"
 	case sessionPrompt = "session.prompt"
+	case sessionSearch = "session.search"
+	case sessionQueue = "session.queue"
+	case sessionVersions = "session.versions"
+	case sessionVersionsChange = "session.versions.change"
+	case sessionQueueDraft = "session.queue.draft"
+	case approvalList = "approval.list"
+	case pushConfigure = "push.configure"
+	case approvalRespond = "approval.respond"
 	case sessionUpload = "session.upload"
 	case modelList = "model.list"
 	case skillList = "skill.list"
@@ -104,19 +232,84 @@ public enum RemoteRequestMethod: String, Sendable, CaseIterable {
 	case fileList = "file.list"
 	case fileStat = "file.stat"
 	case fileRead = "file.read"
+	case fileReferences = "file.references"
+	case sessionGoal = "session.goal"
+	case knowledgeBatch = "knowledge.batch"
+	case sessionPromptRecalled = "session.prompt.recalled"
+	case automationBind = "automation.bind"
+	case automationAbort = "automation.abort"
+	case knowledgeRecords = "knowledge.records"
+	case sessionTimeline = "session.timeline"
+	case sessionExport = "session.export"
+	case sessionAgents = "session.agents"
+	case sessionAgentCreate = "session.agent.create"
+	case automationModels = "automation.models"
+	case automationPreview = "automation.preview"
+	case automationDedicate = "automation.dedicate"
+	case automationLatest = "automation.latest"
+	case automationRetarget = "automation.retarget"
+	case sessionTaskOutput = "session.task.output"
+	case fileManage = "file.manage"
+	case fileEdit = "file.edit"
+	case fileSave = "file.save"
 	case screenSubscribe = "screen.subscribe"
 	/// The plugin tool-call views, their files and calls; only sent to a desktop that declares `pluginViews`.
 	case pluginViews = "plugin.views"
 	case pluginAsset = "plugin.asset"
 	case toolCall = "tool.call"
+	case toolResult = "tool.result"
 	case pluginCall = "plugin.call"
 	case automationList = "automation.list"
 	case automationToggle = "automation.toggle"
 	case automationRun = "automation.run"
 	case automationCreate = "automation.create"
+	case automationUpdate = "automation.update"
+	case automationHistory = "automation.history"
+	case automationProjectHistory = "automation.project.history"
 	case automationDelete = "automation.delete"
 	case memoryRead = "memory.read"
 	case memoryWrite = "memory.write"
+	case resourceList = "resource.list"
+	case sessionActivity = "session.activity"
+	case sessionActivityAction = "session.activity.action"
+	case sessionPlanRespond = "session.plan.respond"
+	case sessionRetry = "session.retry"
+	case sessionCompact = "session.compact"
+	case knowledgeList = "knowledge.list"
+	case knowledgeDir = "knowledge.dir"
+	case knowledgeScan = "knowledge.scan"
+	case knowledgeRetry = "knowledge.retry"
+	case knowledgeCreate = "knowledge.create"
+	case knowledgeRename = "knowledge.rename"
+	case knowledgeUpload = "knowledge.upload"
+	case knowledgeDelete = "knowledge.delete"
+	case knowledgeRead = "knowledge.read"
+	case teamCatalog = "team.catalog"
+	case teamMembersUpdate = "team.members.update"
+	case teamSessionGet = "team.session.get"
+	case teamSessionCreate = "team.session.create"
+	case teamSessionSend = "team.session.send"
+	case teamSessionAbort = "team.session.abort"
+	case teamSessionRename = "team.session.rename"
+	case teamSessionDelete = "team.session.delete"
+	case batchList = "batch.list"
+	case batchCreate = "batch.create"
+	case batchAction = "batch.action"
+	case sessionArchive = "session.archive"
+	case sessionArchivedList = "session.archived.list"
+	case sessionSpace = "session.space"
+	case spaceCreate = "space.create"
+	case spaceRename = "space.rename"
+	case spaceDelete = "space.delete"
+	case skillUninstall = "skill.uninstall"
+	case skillToggle = "skill.toggle"
+	case skillInstall = "skill.install"
+	case projectGitStatus = "project.git.status"
+	case projectGitDiff = "project.git.diff"
+	case projectCatalog = "project.catalog"
+	case projectManage = "project.manage"
+	case projectGitBranches = "project.git.branches"
+	case projectGitChange = "project.git.change"
 }
 
 public struct RemoteRequest: Equatable, Sendable {
@@ -177,6 +370,7 @@ public enum RemoteEventName: String, Sendable, CaseIterable {
 	case screenStatus = "screen.status"
 	/// The desktop's pointer shape, for a phone that draws the pointer itself.
 	case screenCursor = "screen.cursor"
+	case automationChanged = "automation.changed"
 	/// The desktop's plugin view list changed.
 	case pluginViews = "plugin.views"
 }
@@ -310,11 +504,51 @@ private func capabilities(_ value: JSONValue?) throws -> RemoteCapabilities {
 		sessionRead: try requiredBoolean(input["sessionRead"], "capabilities.sessionRead"),
 		fileRead: try optionalBoolean(input["fileRead"], "capabilities.fileRead"),
 		fileWrite: try optionalBoolean(input["fileWrite"], "capabilities.fileWrite"),
+		projectManagement: try optionalBoolean(input["projectManagement"], "capabilities.projectManagement"),
+		fileReferences: try optionalBoolean(input["fileReferences"], "capabilities.fileReferences"),
+		goalMode: try optionalBoolean(input["goalMode"], "capabilities.goalMode"),
+		knowledgeBatch: try optionalBoolean(input["knowledgeBatch"], "capabilities.knowledgeBatch"),
+		queueAttachments: try optionalBoolean(input["queueAttachments"], "capabilities.queueAttachments"),
+		automationAbort: try optionalBoolean(input["automationAbort"], "capabilities.automationAbort"),
+		knowledgeRecords: try optionalBoolean(input["knowledgeRecords"], "capabilities.knowledgeRecords"),
+		messageDeletion: try optionalBoolean(input["messageDeletion"], "capabilities.messageDeletion"),
+		sessionTimeline: try optionalBoolean(input["sessionTimeline"], "capabilities.sessionTimeline"),
+		sessionExport: try optionalBoolean(input["sessionExport"], "capabilities.sessionExport"),
+		automationBinding: try optionalBoolean(input["automationBinding"], "capabilities.automationBinding"),
+		sessionAgents: try optionalBoolean(input["sessionAgents"], "capabilities.sessionAgents"),
+		automationModels: try optionalBoolean(input["automationModels"], "capabilities.automationModels"),
+		automationCalendar: try optionalBoolean(input["automationCalendar"], "capabilities.automationCalendar"),
+		automationAgents: try optionalBoolean(input["automationAgents"], "capabilities.automationAgents"),
+		automationDedicated: try optionalBoolean(input["automationDedicated"], "capabilities.automationDedicated"),
+		automationLatest: try optionalBoolean(input["automationLatest"], "capabilities.automationLatest"),
+		automationRetarget: try optionalBoolean(input["automationRetarget"], "capabilities.automationRetarget"),
+		automationEvents: try optionalBoolean(input["automationEvents"], "capabilities.automationEvents"),
+		automationProjectHistory: try optionalBoolean(input["automationProjectHistory"], "capabilities.automationProjectHistory"),
+		automationCron: try optionalBoolean(input["automationCron"], "capabilities.automationCron"),
+		taskOutput: try optionalBoolean(input["taskOutput"], "capabilities.taskOutput"),
+		fileManagement: try optionalBoolean(input["fileManagement"], "capabilities.fileManagement"),
+		messageVersions: try optionalBoolean(input["messageVersions"], "capabilities.messageVersions"),
+		queueEditing: try optionalBoolean(input["queueEditing"], "capabilities.queueEditing"),
+		teamMembers: try optionalBoolean(input["teamMembers"], "capabilities.teamMembers"),
+		batchCreate: try optionalBoolean(input["batchCreate"], "capabilities.batchCreate"),
+		automationManagement: try optionalBoolean(input["automationManagement"], "capabilities.automationManagement"),
+		toolResult: try optionalBoolean(input["toolResult"], "capabilities.toolResult"),
+		approvals: try optionalBoolean(input["approvals"], "capabilities.approvals"),
+		gitDiff: try optionalBoolean(input["gitDiff"], "capabilities.gitDiff"),
 		terminal: try optionalBoolean(input["terminal"], "capabilities.terminal"),
 		screen: try optionalBoolean(input["screen"], "capabilities.screen"),
 		input: try optionalBoolean(input["input"], "capabilities.input"),
 		automations: try optionalBoolean(input["automations"], "capabilities.automations"),
-		memory: try optionalBoolean(input["memory"], "capabilities.memory")
+		memory: try optionalBoolean(input["memory"], "capabilities.memory"),
+		resources: try optionalBoolean(input["resources"], "capabilities.resources"),
+		activity: try optionalBoolean(input["activity"], "capabilities.activity"),
+		knowledge: try optionalBoolean(input["knowledge"], "capabilities.knowledge"),
+		teams: try optionalBoolean(input["teams"], "capabilities.teams"),
+		batchTasks: try optionalBoolean(input["batchTasks"], "capabilities.batchTasks"),
+		workspaceAdmin: try optionalBoolean(input["workspaceAdmin"], "capabilities.workspaceAdmin"),
+		chunkedUploads: try optionalBoolean(input["chunkedUploads"], "capabilities.chunkedUploads"),
+		sessionSearch: try optionalBoolean(input["sessionSearch"], "capabilities.sessionSearch"),
+		sessionQueue: try optionalBoolean(input["sessionQueue"], "capabilities.sessionQueue")
 	)
 }
 
@@ -442,11 +676,51 @@ extension RemoteFrame {
 			var caps: [String: JSONValue] = ["chat": .bool(hello.capabilities.chat), "sessionRead": .bool(hello.capabilities.sessionRead)]
 			if let value = hello.capabilities.fileRead { caps["fileRead"] = .bool(value) }
 			if let value = hello.capabilities.fileWrite { caps["fileWrite"] = .bool(value) }
+			if let value = hello.capabilities.projectManagement { caps["projectManagement"] = .bool(value) }
+			if let value = hello.capabilities.fileReferences { caps["fileReferences"] = .bool(value) }
+			if let value = hello.capabilities.goalMode { caps["goalMode"] = .bool(value) }
+			if let value = hello.capabilities.knowledgeBatch { caps["knowledgeBatch"] = .bool(value) }
+			if let value = hello.capabilities.queueAttachments { caps["queueAttachments"] = .bool(value) }
+			if let value = hello.capabilities.automationAbort { caps["automationAbort"] = .bool(value) }
+			if let value = hello.capabilities.knowledgeRecords { caps["knowledgeRecords"] = .bool(value) }
+			if let value = hello.capabilities.messageDeletion { caps["messageDeletion"] = .bool(value) }
+			if let value = hello.capabilities.sessionTimeline { caps["sessionTimeline"] = .bool(value) }
+			if let value = hello.capabilities.sessionExport { caps["sessionExport"] = .bool(value) }
+			if let value = hello.capabilities.automationBinding { caps["automationBinding"] = .bool(value) }
+			if let value = hello.capabilities.sessionAgents { caps["sessionAgents"] = .bool(value) }
+			if let value = hello.capabilities.automationModels { caps["automationModels"] = .bool(value) }
+			if let value = hello.capabilities.automationCalendar { caps["automationCalendar"] = .bool(value) }
+			if let value = hello.capabilities.automationAgents { caps["automationAgents"] = .bool(value) }
+			if let value = hello.capabilities.automationDedicated { caps["automationDedicated"] = .bool(value) }
+			if let value = hello.capabilities.automationLatest { caps["automationLatest"] = .bool(value) }
+			if let value = hello.capabilities.automationRetarget { caps["automationRetarget"] = .bool(value) }
+			if let value = hello.capabilities.automationEvents { caps["automationEvents"] = .bool(value) }
+			if let value = hello.capabilities.automationProjectHistory { caps["automationProjectHistory"] = .bool(value) }
+			if let value = hello.capabilities.automationCron { caps["automationCron"] = .bool(value) }
+			if let value = hello.capabilities.taskOutput { caps["taskOutput"] = .bool(value) }
+			if let value = hello.capabilities.fileManagement { caps["fileManagement"] = .bool(value) }
+			if let value = hello.capabilities.messageVersions { caps["messageVersions"] = .bool(value) }
+			if let value = hello.capabilities.queueEditing { caps["queueEditing"] = .bool(value) }
+			if let value = hello.capabilities.teamMembers { caps["teamMembers"] = .bool(value) }
+			if let value = hello.capabilities.batchCreate { caps["batchCreate"] = .bool(value) }
+			if let value = hello.capabilities.automationManagement { caps["automationManagement"] = .bool(value) }
+			if let value = hello.capabilities.toolResult { caps["toolResult"] = .bool(value) }
+			if let value = hello.capabilities.approvals { caps["approvals"] = .bool(value) }
+			if let value = hello.capabilities.gitDiff { caps["gitDiff"] = .bool(value) }
 			if let value = hello.capabilities.terminal { caps["terminal"] = .bool(value) }
 			if let value = hello.capabilities.screen { caps["screen"] = .bool(value) }
 			if let value = hello.capabilities.input { caps["input"] = .bool(value) }
 			if let value = hello.capabilities.automations { caps["automations"] = .bool(value) }
 			if let value = hello.capabilities.memory { caps["memory"] = .bool(value) }
+			if let value = hello.capabilities.resources { caps["resources"] = .bool(value) }
+			if let value = hello.capabilities.activity { caps["activity"] = .bool(value) }
+			if let value = hello.capabilities.knowledge { caps["knowledge"] = .bool(value) }
+			if let value = hello.capabilities.teams { caps["teams"] = .bool(value) }
+			if let value = hello.capabilities.batchTasks { caps["batchTasks"] = .bool(value) }
+			if let value = hello.capabilities.chunkedUploads { caps["chunkedUploads"] = .bool(value) }
+			if let value = hello.capabilities.sessionSearch { caps["sessionSearch"] = .bool(value) }
+			if let value = hello.capabilities.sessionQueue { caps["sessionQueue"] = .bool(value) }
+			if let value = hello.capabilities.workspaceAdmin { caps["workspaceAdmin"] = .bool(value) }
 			fields["capabilities"] = .object(caps)
 			fields["connectionId"] = .string(hello.connectionId)
 			fields["identityKey"] = .string(hello.identityKey)

@@ -7,6 +7,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -40,6 +42,8 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.TextButton
+import org.astravia.android.resources.tool_output_open
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.ui.graphics.Color
@@ -47,6 +51,7 @@ import androidx.compose.ui.platform.LocalUriHandler
 import org.astravia.android.domain.remote.RemoteToolMedia
 import org.astravia.android.resources.chat_media_document
 import org.astravia.android.resources.chat_media_image
+import org.astravia.android.resources.app_name
 import org.astravia.android.resources.chat_media_open
 import org.astravia.android.resources.chat_media_video
 import androidx.compose.runtime.Composable
@@ -63,6 +68,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.AnnotatedString
@@ -175,14 +182,19 @@ fun MarkerRow(text: String) {
  * content does not show, e.g. a retry.
  */
 @Composable
-fun AgentTurnView(turn: AgentTurn, note: String?, pluginViews: PluginViewContext? = null) {
+fun AgentTurnView(
+    turn: AgentTurn,
+    note: String?,
+    pluginViews: PluginViewContext? = null,
+    highlightedMessage: String? = null,
+) {
     Column(
         Modifier.fillMaxWidth().padding(bottom = 20.dp).testTag("turn.${turn.id}"),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             BotAvatar(size = 22.dp)
-            Text("Astravia", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            Text(stringResource(Res.string.app_name), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
             turn.startedAt?.let {
                 Text(relativeTimeLabel(it), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.astraviaExtra.secondaryText)
             }
@@ -203,13 +215,26 @@ fun AgentTurnView(turn: AgentTurn, note: String?, pluginViews: PluginViewContext
                     WorkGroupView(segment.steps, live = live, activity = turn.activity.takeIf { it?.id in segment.steps.map(WorkStep::id) })
                 }
                 is TurnSegment.View -> PluginStep(segment.card, pluginViews)
-                is TurnSegment.Text ->
-                    // The segment still growing plays out at an even pace; the rest is shown whole.
-                    if (index == turn.segments.lastIndex) {
-                        key(segment.id) { StreamingMarkdown(segment.text, turn.streaming) }
-                    } else {
-                        org.astravia.android.ui.chat.MarkdownContent(segment.text)
+                is TurnSegment.Text -> {
+                    val focus = highlightedMessage != null && segment.id == "${highlightedMessage}-text"
+                    val highlight = if (focus) {
+                        val requester = remember { BringIntoViewRequester() }
+                        // Markdown is measured asynchronously, including the replies above this one.
+                        var top by remember(segment.id) { mutableStateOf<Float?>(null) }
+                        LaunchedEffect(top) { if (top != null) requester.bringIntoView() }
+                        Modifier.testTag("timeline.focus.$highlightedMessage")
+                            .onGloballyPositioned { if (it.size.height > 0) top = it.positionInParent().y }
+                            .bringIntoViewRequester(requester)
+                            .background(MaterialTheme.colorScheme.primary.copy(alpha = .10f))
+                    } else Modifier
+                    Box(highlight) {
+                        if (index == turn.segments.lastIndex) {
+                            key(segment.id) { StreamingMarkdown(segment.text, turn.streaming) }
+                        } else {
+                            org.astravia.android.ui.chat.MarkdownContent(segment.text)
+                        }
                     }
+                }
                 is TurnSegment.Error -> ErrorBlock(segment.message, segment.count)
             }
         }
@@ -385,6 +410,9 @@ fun ToolCardView(tool: ToolCard, note: String? = null, onRetry: (() -> Unit)? = 
     val colors = MaterialTheme.workColors
     val summary = summarizeArgs(tool.args)
     val detail = tool.result ?: tool.args
+    val loader = LocalToolOutput.current?.takeIf { tool.status == ToolCardStatus.Done || tool.status == ToolCardStatus.Failed }
+    var showing by remember(tool.toolCallId, loader) { mutableStateOf(false) }
+    if (showing && loader != null) ToolOutputSheet(tool, loader) { showing = false }
     val (badge, tint) =
         when (tool.status) {
             ToolCardStatus.Done -> (tool.label ?: stringResource(Res.string.chat_tool_done)) to colors.green
@@ -449,17 +477,24 @@ fun ToolCardView(tool: ToolCard, note: String? = null, onRetry: (() -> Unit)? = 
                 modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onRetry).padding(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 12.dp).testTag("tool.retry"),
             )
         }
-        if (open && !detail.isNullOrEmpty()) {
+        if (open && (!detail.isNullOrEmpty() || loader != null)) {
             HorizontalDivider(color = MaterialTheme.astraviaExtra.border)
             Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                SelectionContainer {
-                    Text(
-                        detail,
-                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace, lineHeight = 18.sp),
-                        color = MaterialTheme.astraviaExtra.secondaryText,
-                        maxLines = 30,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                if (!detail.isNullOrEmpty()) {
+                    SelectionContainer {
+                        Text(
+                            detail,
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace, lineHeight = 18.sp),
+                            color = MaterialTheme.astraviaExtra.secondaryText,
+                            maxLines = 30,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                if (loader != null) {
+                    TextButton(onClick = { showing = true }, modifier = Modifier.testTag("tool.output.open")) {
+                        Text(stringResource(Res.string.tool_output_open))
+                    }
                 }
                 tool.durationMs?.let {
                     Text(

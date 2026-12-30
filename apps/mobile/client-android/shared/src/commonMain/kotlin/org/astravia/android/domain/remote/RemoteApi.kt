@@ -4,13 +4,18 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
+import org.astravia.android.core.nowEpochMs
+import java.util.TimeZone
 
 /*
  * Payload contracts carried inside requests, responses and events (port of the
@@ -88,9 +93,14 @@ data class RemoteSessionSummary(
     val spaceId: String = MAIN_SPACE_ID,
     /** Set when the session runs in a Git worktree of its project; a desktop without worktrees sends none. */
     val worktree: RemoteSessionWorktree? = null,
+    val canBindAutomation: Boolean = false,
+    val pendingPlanReview: Boolean = false,
 ) {
     val pinned: Boolean
         get() = pinnedAt != null
+
+    fun allowsAutomation(project: String?): Boolean =
+        canBindAutomation && projectCwd == project && worktree?.removed != true
 }
 
 @Serializable
@@ -146,6 +156,9 @@ data class RemoteSessionState(
     val error: RemoteSessionError? = null,
     /** Present while the desktop waits for an answer that the phone may give. */
     val pendingQuestion: RemoteQuestionRequest? = null,
+    val pendingPlanReview: Boolean = false,
+    /** Ordinary status updates omit this. Only an explicit empty queue clears the last snapshot. */
+    val queue: RemoteSessionQueue? = null,
 )
 
 /** A model the session can switch to, with the thinking levels it accepts. */
@@ -261,13 +274,140 @@ data class RemoteDeviceStatus(
     val screen: Boolean = false,
     /** Whether the desktop answers `file.list`, `file.stat` and `file.read` (ADR-0139). */
     val fileRead: Boolean = false,
+    val toolResult: Boolean = false,
     /** Whether the desktop answers `plugin.views`, `plugin.asset`, `tool.call` and `plugin.call` (ADR-0173). */
     val pluginViews: Boolean = false,
     /** Whether the desktop answers `automation.*` scheduled task requests. */
     val automations: Boolean = false,
     /** Whether the desktop answers `memory.read` and `memory.write` requests. */
     val memory: Boolean = false,
+    /** Whether the desktop answers `resource.list` requests. */
+    val resources: Boolean = false,
+    /** Whether the desktop answers `session.activity`. */
+    val activity: Boolean = false,
+    /** Whether the desktop answers `knowledge.*`. */
+    val knowledge: Boolean = false,
+    /** Whether the desktop answers `team.*`. */
+    val teams: Boolean = false,
+    /** Whether the desktop answers `batch.*`. */
+    val batchTasks: Boolean = false,
+    /** Whether the desktop answers `session.archive`, `session.archived.list`, `session.space`, `skill.uninstall`. */
+    val workspaceAdmin: Boolean = false,
+    val chunkedUploads: Boolean = false,
+    val sessionSearch: Boolean = false,
+    val sessionQueue: Boolean = false,
+    /** null on older desktops, false when editing is disabled for this phone. */
+    val fileWrite: Boolean? = null,
+    val projectManagement: Boolean? = null,
+    val fileReferences: Boolean? = null,
+    val goalMode: Boolean? = null,
+    val knowledgeBatch: Boolean? = null,
+    val queueAttachments: Boolean? = null,
+    val automationAbort: Boolean? = null,
+    val knowledgeRecords: Boolean? = null,
+    val messageDeletion: Boolean? = null,
+    val sessionTimeline: Boolean? = null,
+    val sessionExport: Boolean? = null,
+    val automationBinding: Boolean? = null,
+    val sessionAgents: Boolean? = null,
+    val automationModels: Boolean? = null,
+    val automationCalendar: Boolean? = null,
+    val automationAgents: Boolean? = null,
+    val automationDedicated: Boolean? = null,
+    val automationLatest: Boolean? = null,
+    val automationRetarget: Boolean? = null,
+    val automationEvents: Boolean? = null,
+    val automationProjectHistory: Boolean? = null,
+    val automationCron: Boolean? = null,
+    val taskOutput: Boolean? = null,
+    val fileManagement: Boolean? = null,
+    val messageVersions: Boolean? = null,
+    val queueEditing: Boolean? = null,
+    val teamMembers: Boolean? = null,
+    val batchCreate: Boolean? = null,
+    val automationManagement: Boolean? = null,
+    val approvals: Boolean? = null,
+    val approvalRevision: Long? = null,
+    val pushRoute: String? = null,
+    val pushEnabled: Boolean = false,
+    val gitDiff: Boolean = false,
 )
+
+@Serializable
+data class RemoteResourceItem(
+    val id: String,
+    val sessionId: String,
+    val sessionTitle: String = "",
+    val projectCwd: String = "",
+    val projectName: String = "",
+    val path: String,
+    val displayPath: String = path,
+    val name: String,
+    val mimeType: String = "application/octet-stream",
+    val category: String = "other",
+    val origin: String = "tool_file",
+    val size: Long = 0,
+    val modifiedAt: Long = 0,
+)
+
+@Serializable
+data class RemoteAutomationModel(val key: String, val reasoning: String? = null) {
+    val valid: Boolean get() = key.isNotBlank() && (reasoning == null || reasoning.isNotBlank())
+
+    fun toJson(): JsonObject = buildJsonObject {
+        put("key", key)
+        if (reasoning != null) put("reasoning", reasoning)
+    }
+
+    companion object {
+        fun read(value: JsonElement): RemoteAutomationModel? {
+            val obj = value as? JsonObject ?: return null
+            val key = obj.string("key") ?: return null
+            val level = if ("reasoning" in obj) obj.string("reasoning") ?: return null else null
+            return RemoteAutomationModel(key, level).takeIf { it.valid }
+        }
+    }
+}
+
+@Serializable
+data class RemoteAutomationPolicy(
+    val notifyClaw: Boolean,
+    val precheckTimeoutSeconds: Int? = null,
+    val webhooks: Webhooks? = null,
+) {
+    @Serializable
+    enum class Delivery {
+        @SerialName("always") Always,
+        @SerialName("success") Success,
+        @SerialName("failure") Failure,
+    }
+
+    @Serializable
+    data class Webhooks(val count: Long, @SerialName("when") val delivery: Delivery)
+
+    companion object {
+        fun read(value: JsonElement): RemoteAutomationPolicy? {
+            val obj = value as? JsonObject ?: return null
+            val notifyClaw = obj.bool("notifyClaw") ?: return null
+            val seconds = obj["precheckTimeoutSeconds"]?.let { raw ->
+                (raw as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull?.takeIf { it in 1..3600 } ?: return null
+            }
+            val webhooks = obj["webhooks"]?.let { raw ->
+                val hooks = raw as? JsonObject ?: return null
+                val count = (hooks["count"] as? JsonPrimitive)?.takeUnless { it.isString }?.longOrNull
+                    ?.takeIf { it in 1L..9_007_199_254_740_991L } ?: return null
+                val delivery = when (hooks.string("when")) {
+                    "always" -> Delivery.Always
+                    "success" -> Delivery.Success
+                    "failure" -> Delivery.Failure
+                    else -> return null
+                }
+                Webhooks(count, delivery)
+            }
+            return RemoteAutomationPolicy(notifyClaw, seconds, webhooks)
+        }
+    }
+}
 
 @Serializable
 data class RemoteAutomationTask(
@@ -284,7 +424,141 @@ data class RemoteAutomationTask(
     val lastStatus: String? = null,
     val nextRunAt: Long? = null,
     val suspendedReason: String? = null,
+    val updatedAt: Long? = null,
+    val targetMode: String? = null,
+    val boundSessionId: String? = null,
+    val model: RemoteAutomationModel? = null,
+    val timing: RemoteAutomationTiming? = null,
+    val runId: String? = null,
+    val agentProfileId: String? = null,
+    val agentName: String? = null,
+    val policy: RemoteAutomationPolicy? = null,
+    val createdAt: Long? = null,
+) {
+    val awaitingSession: Boolean get() = targetMode == "same-session" && boundSessionId == null
+}
+
+sealed interface AutomationChatResult {
+    data class Available(val id: String) : AutomationChatResult
+    data object Unavailable : AutomationChatResult
+    data object Failed : AutomationChatResult
+}
+
+enum class AutomationStopResult { Requested, Changed, Failed }
+
+enum class WorkspaceSaveResult { Saved, Conflict, Failed }
+
+@Serializable
+data class RemoteAutomationTiming(
+    val scheduleKind: String,
+    val hour: Int? = null,
+    val minute: Int? = null,
+    val weekdays: List<Int>? = null,
+    val everyMinutes: Int? = null,
+    val at: Long? = null,
+    val monthDays: List<Int>? = null,
+    val lastDay: Boolean? = null,
+    val cron: String? = null,
+) {
+    val isCalendar: Boolean get() = at == null && everyMinutes == null
+
+    /** Keep anchored intervals and one-off dates out of recurring calendar expressions. */
+    val cronDraft: String?
+        get() {
+            if (cron != null) return cron
+            val minute = minute ?: return null
+            if (hour == null) return "$minute * * * *"
+            val dates = monthDays.orEmpty().map(Int::toString) + if (lastDay == true) listOf("L") else emptyList()
+            val day = dates.joinToString(",").ifEmpty { "*" }
+            val weekday = weekdays?.joinToString(",") ?: "*"
+            return "$minute $hour $day * $weekday"
+        }
+
+    companion object {
+        private fun days(value: JsonElement?, range: IntRange): List<Int>? {
+            val raw = value as? JsonArray ?: return null
+            if (raw.size > range.count()) return null
+            val selected = raw.map { (it as? JsonPrimitive)?.takeUnless { day -> day.isString }?.intOrNull ?: return null }
+            if (selected.any { it !in range } || selected.distinct().size != raw.size) return null
+            return selected.sorted()
+        }
+
+        fun read(value: JsonElement?): RemoteAutomationTiming? {
+            val obj = value as? JsonObject ?: return null
+            fun integer(key: String) = (obj[key] as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull
+            val kind = obj.text("scheduleKind")
+            if (kind != "custom" && "cron" in obj) return null
+            return when (kind) {
+                "custom" -> {
+                    if (listOf("at", "everyMinutes", "hour", "minute", "weekdays", "monthDays", "lastDay").any(obj::containsKey)) return null
+                    val plan = AutomationCron.parse(obj.string("cron") ?: return null) ?: return null
+                    RemoteAutomationTiming(kind, cron = plan.normalized)
+                }
+                "once" -> {
+                    val at = (obj["at"] as? JsonPrimitive)?.takeUnless { it.isString }?.longOrNull ?: return null
+                    if (at !in 1..8_640_000_000_000_000L) return null
+                    RemoteAutomationTiming(kind, at = at)
+                }
+                "interval" -> {
+                    val every = integer("everyMinutes")?.takeIf { it in 1..10_080 } ?: return null
+                    RemoteAutomationTiming(kind, everyMinutes = every)
+                }
+                "hourly", "daily", "weekly", "monthly" -> {
+                    val minute = integer("minute")?.takeIf { it in 0..59 } ?: return null
+                    if (kind == "hourly") return RemoteAutomationTiming(kind, minute = minute)
+                    val hour = integer("hour")?.takeIf { it in 0..23 } ?: return null
+                    if (kind == "daily") return RemoteAutomationTiming(kind, hour, minute)
+                    if (kind == "weekly") {
+                        val chosen = days(obj["weekdays"], 0..6)?.takeIf { it.isNotEmpty() } ?: return null
+                        return RemoteAutomationTiming(kind, hour, minute, weekdays = chosen)
+                    }
+                    val last = obj.bool("lastDay") ?: return null
+                    val chosen = days(obj["monthDays"], 1..31) ?: return null
+                    if (!last && chosen.isEmpty()) return null
+                    RemoteAutomationTiming(kind, hour, minute, monthDays = chosen, lastDay = last)
+                }
+                else -> null
+            }
+        }
+    }
+}
+
+sealed interface AutomationPreviewResult {
+    data class Ready(val preview: AutomationPreview) : AutomationPreviewResult
+    data object Invalid : AutomationPreviewResult
+    data object Unavailable : AutomationPreviewResult
+}
+
+data class AutomationPreview(val timeZone: String, val nextRunAt: Long) {
+    companion object {
+        fun read(value: JsonElement?): AutomationPreview? {
+            val obj = value as? JsonObject ?: return null
+            val zone = obj.text("timeZone") ?: return null
+            // TimeZone silently returns GMT for unknown identifiers.
+            if (TimeZone.getTimeZone(zone).id != zone) return null
+            val at = (obj["nextRunAt"] as? JsonPrimitive)?.takeUnless { it.isString }?.longOrNull ?: return null
+            if (at !in 1..8_640_000_000_000_000L) return null
+            return AutomationPreview(zone, at)
+        }
+    }
+}
+
+data class RemoteAutomationRun(
+    val id: String,
+    val startedAt: Long,
+    val status: String,
+    val sessionId: String?,
+    val preview: String?,
+    val error: String?,
+    val reason: String?,
+    val missedCount: Int?,
+    val durationMs: Long? = null,
+    val missedUntil: Long? = null,
+    val notificationFailed: Boolean = false,
+    val taskName: String? = null,
 )
+
+data class RemoteAutomationHistory(val records: List<RemoteAutomationRun>, val hasMore: Boolean)
 
 data class RemoteAutomationCreateRequest(
     val name: String,
@@ -297,23 +571,107 @@ data class RemoteAutomationCreateRequest(
     val at: Long? = null,
     val projectCwd: String? = null,
     val enabled: Boolean = true,
+    val boundSessionId: String? = null,
+    val model: RemoteAutomationModel? = null,
+    val monthDays: List<Int> = emptyList(),
+    val lastDay: Boolean = false,
+    val agentProfileId: String? = null,
+    val dedicated: Boolean = false,
+    val retarget: Boolean = false,
+    val cron: String = "",
 ) {
-    fun toJson(): JsonObject =
-        buildJsonObject {
+    val timing: RemoteAutomationTiming? get() = RemoteAutomationTiming.read(timingJson())
+
+    fun needsCalendarSupport(editing: RemoteAutomationTask? = null): Boolean =
+        (scheduleKind == "hourly" || scheduleKind == "monthly" || scheduleKind == "custom") &&
+            (editing == null || editing.timing != null && editing.timing != timing)
+
+    fun canSendTiming(desktop: RemoteDeviceStatus?, editing: RemoteAutomationTask? = null): Boolean =
+        !needsCalendarSupport(editing) ||
+            (desktop?.automationCalendar == true && (scheduleKind != "custom" || desktop.automationCron == true))
+
+    fun matchesTiming(saved: RemoteAutomationTask, editing: RemoteAutomationTask? = null): Boolean {
+        if (!needsCalendarSupport(editing) && editing?.timing?.cron == null) return true
+        return saved.scheduleKind == scheduleKind && saved.timing == timing
+    }
+
+    fun isValid(projects: List<RemoteProjectSummary>, editing: RemoteAutomationTask? = null, now: Long = nowEpochMs()): Boolean {
+        if (name.isBlank() || name.length > 200 || prompt.isBlank()) return false
+        if (projectCwd != null && projects.none { it.cwd == projectCwd }) return false
+        if (agentProfileId != null && (agentProfileId.isBlank() || agentProfileId.trim() != agentProfileId || boundSessionId != null)) return false
+        if (retarget && (editing == null || projectCwd == null)) return false
+        if (!retarget && editing?.boundSessionId != null && editing.agentProfileId != agentProfileId) return false
+        if (model?.valid == false) return false
+        if (dedicated && (editing != null && !retarget || boundSessionId != null)) return false
+        if (boundSessionId != null && (editing != null && !retarget || projectCwd == null || boundSessionId.isBlank())) return false
+        if (editing != null && editing.timing == null) return editing.scheduleKind == scheduleKind
+        val timing = timing ?: return false
+        return timing.at == null || timing.at > now || timing == editing?.timing
+    }
+
+    fun savedAgent(original: RemoteAutomationTask): String? =
+        if (boundSessionId == null) agentProfileId else original.agentProfileId
+
+    fun matchesTarget(task: RemoteAutomationTask, original: RemoteAutomationTask): Boolean {
+        if (!retarget) return true
+        val previous = original.updatedAt ?: return false
+        val updated = task.updatedAt ?: return false
+        val mode = if (dedicated || boundSessionId != null) "same-session" else "new-session"
+        return updated > previous && task.projectCwd == projectCwd && task.boundSessionId == boundSessionId && task.targetMode == mode
+    }
+
+    fun updatePayload(original: RemoteAutomationTask, projects: List<RemoteProjectSummary>): JsonObject? {
+        val revision = original.updatedAt ?: return null
+        if (!isValid(projects, original)) return null
+        return buildJsonObject {
+            put("id", original.id)
+            put("updatedAt", revision)
             put("name", name)
             put("prompt", prompt)
-            put("scheduleKind", scheduleKind)
-            put("hour", hour)
-            put("minute", minute)
-            if (scheduleKind == "weekly") {
-                put("weekdays", buildJsonArray { weekdays.forEach { add(JsonPrimitive(it)) } })
+            if (original.agentProfileId != savedAgent(original)) put("agentProfileId", agentProfileId?.let(::JsonPrimitive) ?: JsonNull)
+            if (original.model != model) put("model", model?.toJson() ?: JsonNull)
+            if (retarget) {
+                put("projectCwd", projectCwd)
+                put("target", when {
+                    boundSessionId != null -> "existing"
+                    dedicated -> "dedicated"
+                    else -> "fresh"
+                })
+            } else if (original.targetMode == "new-session") {
+                val previous = original.projectCwd.takeUnless { dir -> projects.any { it.isConversation && it.cwd == dir } }
+                if (previous != projectCwd) put("projectCwd", projectCwd?.let(::JsonPrimitive) ?: JsonNull)
             }
-            if (scheduleKind == "interval") {
-                put("everyMinutes", everyMinutes)
+            if (original.timing != null && timing != original.timing) put("timing", timingJson())
+        }
+    }
+
+    internal fun timingJson(): JsonObject = buildJsonObject {
+        put("scheduleKind", scheduleKind)
+        when (scheduleKind) {
+            "custom" -> put("cron", cron)
+            "once" -> if (at != null) put("at", at)
+            "interval" -> put("everyMinutes", everyMinutes)
+            "hourly" -> put("minute", minute)
+            "daily", "weekly", "monthly" -> {
+                put("hour", hour)
+                put("minute", minute)
+                if (scheduleKind == "weekly") {
+                    put("weekdays", buildJsonArray { weekdays.forEach { add(JsonPrimitive(it)) } })
+                } else if (scheduleKind == "monthly") {
+                    put("monthDays", buildJsonArray { monthDays.forEach { add(JsonPrimitive(it)) } })
+                    put("lastDay", lastDay)
+                }
             }
-            if (at != null) {
-                put("at", at)
-            }
+        }
+    }
+
+    fun toJson(): JsonObject =
+        buildJsonObject {
+            timingJson().forEach { (key, value) -> put(key, value) }
+            put("name", name)
+            put("prompt", prompt)
+            if (agentProfileId != null) put("agentProfileId", agentProfileId)
+            if (model != null) put("model", model.toJson())
             if (!projectCwd.isNullOrBlank()) {
                 put("projectCwd", projectCwd)
             }
@@ -377,6 +735,8 @@ data class RemoteSkillOption(
     val kind: Kind,
     /** Where it was installed: `builtin`, `plugin`, `user`, `project`, `market`… */
     val source: String,
+    /** False when installed but currently disabled on the desktop. */
+    val enabled: Boolean = true,
 ) {
     enum class Kind(val wire: String) {
         Skill("skill"),
@@ -448,11 +808,33 @@ data class RemoteDevicePaired(
 )
 
 object RemoteApi {
-    /**
-     * Largest attachment one `session.upload` may carry, before base64: one
-     * sealed frame holds ~1 MB of JSON, so attachments travel one per request.
-     */
+    /** Raw bytes per sealed upload frame, also the whole-file limit on older desktops. */
     const val MAX_UPLOAD_BYTES = 700 * 1024
+
+    fun versionPage(value: JsonElement?, previous: MessageVersions?): MessageVersionResult {
+        val failed = MessageVersionResult.Failed
+        val obj = value as? JsonObject ?: return failed
+        if (obj.string("status") == "conflict") return MessageVersionResult.Conflict
+        if (obj.string("status") != "ready") return failed
+        val version = obj.text("version") ?: return failed
+        if (previous != null && previous.version != version) return MessageVersionResult.Conflict
+        val more = obj.bool("hasMore") ?: return failed
+        val raw = obj["messages"] as? JsonArray ?: return failed
+        if (more && raw.isEmpty()) return failed
+        val items = previous?.messages.orEmpty().toMutableList()
+        val seen = items.mapTo(mutableSetOf()) { it.id }
+        for (entry in raw) {
+            val row = entry as? JsonObject ?: return failed
+            val id = row.text("entryId") ?: return failed
+            val text = row.string("text") ?: return failed
+            val canEdit = row.bool("canEdit") ?: return failed
+            val index = (row["index"] as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull ?: return failed
+            val count = (row["count"] as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull ?: return failed
+            if (!seen.add(id) || index !in 0 until count) return failed
+            items += MessageVersion(id, text, canEdit, index, count)
+        }
+        return MessageVersionResult.Ready(MessageVersions(version, items, more))
+    }
 
     fun readSessionSummary(value: JsonElement?): RemoteSessionSummary? {
         val obj = value as? JsonObject ?: return null
@@ -468,13 +850,74 @@ object RemoteApi {
             status = RemoteSessionStatus.parse(obj.string("status")),
             live = obj.bool("live") == true,
             pinnedAt = obj.long("pinnedAt"),
+            canBindAutomation = obj.bool("canBindAutomation") == true,
+            pendingPlanReview = obj.bool("pendingPlanReview") == true,
             spaceId = obj.text("spaceId") ?: MAIN_SPACE_ID,
             worktree = (obj["worktree"] as? JsonObject)?.let { RemoteSessionWorktree(it.text("branch"), it.bool("removed") == true) },
         )
     }
 
+    fun hasMore(value: JsonElement?): Boolean = (value as? JsonObject)?.bool("hasMore") == true
+
     fun readSessionSummaries(value: JsonElement?): List<RemoteSessionSummary> =
         (value as? JsonObject).array("sessions").mapNotNull(::readSessionSummary)
+
+    fun readSessionQueue(value: JsonElement?): RemoteSessionQueue? {
+        val obj = value as? JsonObject ?: return null
+        val paused = obj.bool("paused") ?: return null
+        val entries = obj["entries"] as? JsonArray ?: return null
+        val seen = mutableSetOf<String>()
+        val items = entries.map { raw ->
+            val entry = raw as? JsonObject ?: return null
+            val id = entry.text("id") ?: return null
+            if (!validQueueId(id) || !seen.add(id)) return null
+            val behavior = when (entry.string("behavior")) {
+                "steer" -> RemoteQueueEntry.Behavior.Steer
+                "followUp" -> RemoteQueueEntry.Behavior.FollowUp
+                else -> return null
+            }
+            val kind = when (entry.string("kind")) {
+                "message" -> RemoteQueueEntry.Kind.Message
+                "context_compaction" -> RemoteQueueEntry.Kind.Compaction
+                else -> return null
+            }
+            RemoteQueueEntry(id, entry.string("displayText") ?: return null, behavior, kind)
+        }
+        return RemoteSessionQueue(paused, items, hasMore(value))
+    }
+
+    fun timeline(value: JsonElement?, query: String, previous: TimelinePage?): TimelinePage? {
+        val obj = value as? JsonObject ?: return null
+        val rows = obj["hits"] as? JsonArray ?: return null
+        val more = obj.bool("hasMore") ?: return null
+        if (rows.size > 40 || (more && rows.isEmpty())) return null
+        val hits = previous?.hits.orEmpty().toMutableList()
+        val seen = hits.mapTo(mutableSetOf()) { it.id }
+        for (entry in rows) {
+            val row = entry as? JsonObject ?: return null
+            val id = row.string("id")?.takeIf { it.isNotEmpty() && seen.add(it) } ?: return null
+            val kind = when (row.string("kind")) {
+                "user" -> TimelineHit.Kind.User
+                "assistant" -> TimelineHit.Kind.Assistant
+                else -> return null
+            }
+            val snippet = row.string("snippet")?.takeIf { it.length in 1..364 } ?: return null
+            hits += TimelineHit(id, kind, snippet, row.long("at"))
+        }
+        return TimelinePage(query, hits, more)
+    }
+
+    fun readSessionSearch(value: JsonElement?): RemoteSessionSearch? {
+        val obj = value as? JsonObject ?: return null
+        val results = obj["results"] as? JsonArray ?: return null
+        val more = obj.bool("hasMore") ?: return null
+        val hits = results.mapNotNull { raw ->
+            val item = raw as? JsonObject ?: return@mapNotNull null
+            val session = readSessionSummary(item["session"]) ?: return@mapNotNull null
+            RemoteSessionHit(session, item.string("snippet") ?: return@mapNotNull null)
+        }.distinctBy { it.session.id }
+        return RemoteSessionSearch(hits.take(RemoteSessionSearch.LIMIT), more || hits.size > RemoteSessionSearch.LIMIT)
+    }
 
     fun readQuestionRequest(value: JsonElement?): RemoteQuestionRequest? {
         val obj = value as? JsonObject ?: return null
@@ -515,6 +958,8 @@ object RemoteApi {
             contextPercent = obj.double("contextPercent"),
             error = error,
             pendingQuestion = readQuestionRequest(obj["pendingQuestion"]),
+            queue = readSessionQueue(obj["queue"]),
+            pendingPlanReview = obj.bool("pendingPlanReview") == true,
         )
     }
 
@@ -605,9 +1050,53 @@ object RemoteApi {
             relayBaseUrl = normalizeRelayBaseUrl(obj.string("relayBaseUrl")),
             screen = obj.bool("screen") == true,
             fileRead = obj.bool("fileRead") == true,
+            toolResult = obj.bool("toolResult") == true,
             pluginViews = obj.bool("pluginViews") == true,
             automations = obj.bool("automations") == true,
             memory = obj.bool("memory") == true,
+            resources = obj.bool("resources") == true,
+            activity = obj.bool("activity") == true,
+            knowledge = obj.bool("knowledge") == true,
+            teams = obj.bool("teams") == true,
+            batchTasks = obj.bool("batchTasks") == true,
+            workspaceAdmin = obj.bool("workspaceAdmin") == true,
+            chunkedUploads = obj.bool("chunkedUploads") == true,
+            sessionSearch = obj.bool("sessionSearch") == true,
+            sessionQueue = obj.bool("sessionQueue") == true,
+            fileWrite = obj.bool("fileWrite"),
+            projectManagement = obj.bool("projectManagement"),
+            fileReferences = obj.bool("fileReferences"),
+            goalMode = obj.bool("goalMode"),
+            knowledgeBatch = obj.bool("knowledgeBatch"),
+            queueAttachments = obj.bool("queueAttachments"),
+            automationAbort = obj.bool("automationAbort"),
+            knowledgeRecords = obj.bool("knowledgeRecords"),
+            messageDeletion = obj.bool("messageDeletion"),
+            sessionTimeline = obj.bool("sessionTimeline"),
+            sessionExport = obj.bool("sessionExport"),
+            automationBinding = obj.bool("automationBinding"),
+            sessionAgents = obj.bool("sessionAgents"),
+            automationModels = obj.bool("automationModels"),
+            automationCalendar = obj.bool("automationCalendar"),
+            automationAgents = obj.bool("automationAgents"),
+            automationDedicated = obj.bool("automationDedicated"),
+            automationLatest = obj.bool("automationLatest"),
+            automationRetarget = obj.bool("automationRetarget"),
+            automationEvents = obj.bool("automationEvents"),
+            automationProjectHistory = obj.bool("automationProjectHistory"),
+            automationCron = obj.bool("automationCron"),
+            taskOutput = obj.bool("taskOutput"),
+            fileManagement = obj.bool("fileManagement"),
+            messageVersions = obj.bool("messageVersions"),
+            queueEditing = obj.bool("queueEditing"),
+            teamMembers = obj.bool("teamMembers"),
+            batchCreate = obj.bool("batchCreate"),
+            automationManagement = obj.bool("automationManagement"),
+            approvals = obj.bool("approvals"),
+            approvalRevision = obj.long("approvalRevision"),
+            pushRoute = obj.text("pushRoute")?.takeIf(RemotePush::validRoute),
+            pushEnabled = obj.bool("pushEnabled") == true,
+            gitDiff = obj.bool("gitDiff") == true,
         )
     }
 
@@ -655,6 +1144,7 @@ object RemoteApi {
                 description = obj.string("description").orEmpty(),
                 kind = kind,
                 source = obj.string("source").orEmpty(),
+                enabled = (obj["enabled"] as? JsonPrimitive)?.takeUnless { it.isString }?.content?.toBooleanStrictOrNull() ?: true,
             )
         }
 
@@ -746,29 +1236,95 @@ object RemoteApi {
             )
         }
 
-    fun readAutomationTask(value: JsonElement?): RemoteAutomationTask? {
+    fun readAutomationTask(value: JsonElement?, expectingEnabled: Boolean? = null): RemoteAutomationTask? {
         val obj = value as? JsonObject ?: return null
         val id = obj.text("id") ?: return null
         val name = obj.text("name") ?: return null
+        val agentId = obj["agentProfileId"]?.let { obj.text("agentProfileId")?.takeIf { id -> id == id.trim() } ?: return null }
+        val enabled = obj.bool("enabled")
+        if (expectingEnabled != null && enabled != expectingEnabled) return null
         return RemoteAutomationTask(
+            agentProfileId = agentId,
+            agentName = agentId?.let { obj.text("agentName") },
+            model = obj["model"]?.let { RemoteAutomationModel.read(it) ?: return null },
+            policy = obj["policy"]?.let { RemoteAutomationPolicy.read(it) ?: return null },
+            createdAt = obj.double("createdAt")?.takeIf { it in 0.0..8_640_000_000_000_000.0 && it % 1.0 == 0.0 }?.toLong(),
             id = id,
             name = name,
             prompt = obj.string("prompt").orEmpty(),
-            enabled = obj.bool("enabled") == true,
+            enabled = enabled == true,
             scheduleKind = obj.string("scheduleKind") ?: "custom",
             scheduleSummary = obj.string("scheduleSummary").orEmpty(),
             projectCwd = obj.string("projectCwd").orEmpty(),
             projectName = obj.string("projectName").orEmpty(),
             running = obj.bool("running") == true,
+            runId = obj.string("runId")?.takeIf { obj.bool("running") == true && it.isNotBlank() },
             lastRunAt = obj.long("lastRunAt"),
             lastStatus = obj.string("lastStatus"),
             nextRunAt = obj.long("nextRunAt"),
             suspendedReason = obj.string("suspendedReason"),
+            updatedAt = obj.long("updatedAt"),
+            targetMode = obj.string("targetMode"),
+            boundSessionId = obj.string("boundSessionId")?.trim()?.takeIf { it.isNotEmpty() && obj.string("targetMode") == "same-session" },
+            timing = RemoteAutomationTiming.read(obj["timing"]),
         )
     }
 
-    fun readAutomationTasks(value: JsonElement?): List<RemoteAutomationTask> =
-        (value as? JsonObject).array("tasks").mapNotNull(::readAutomationTask)
+    fun readAutomationTasks(value: JsonElement?): List<RemoteAutomationTask>? =
+        ((value as? JsonObject)?.get("tasks") as? JsonArray)?.mapNotNull { readAutomationTask(it) }
+
+    fun readAutomationHistory(value: JsonElement?, project: Boolean = false): RemoteAutomationHistory? {
+        val obj = value as? JsonObject ?: return null
+        val more = obj.bool("hasMore") ?: return null
+        val records = obj["records"] as? JsonArray ?: return null
+        if (more && records.isEmpty()) return null
+        if (project && records.size > 20) return null
+        val projectIds = mutableSetOf<String>()
+        var previous = Long.MAX_VALUE
+        return RemoteAutomationHistory(
+            records.map { row ->
+                val item = row as? JsonObject ?: return null
+                val status = item.text("status") ?: return null
+                val startedAt = item.long("startedAt") ?: return null
+                val id = item.text("id") ?: return null
+                val taskName = if (project) {
+                    if (!projectIds.add(id) || startedAt > previous) return null
+                    if (status !in listOf("running", "success", "failed", "aborted", "skipped", "missed")) return null
+                    previous = startedAt
+                    item.text("taskName")?.takeIf { it.isNotBlank() } ?: return null
+                } else null
+                val duration = item["durationMs"]?.let { value ->
+                    val ms = (value as? JsonPrimitive)?.takeUnless { it.isString }?.longOrNull ?: return null
+                    if (ms !in 0..9_007_199_254_740_991L) return null
+                    ms
+                }
+                val until = item["missedUntil"]?.let { value ->
+                    val ms = (value as? JsonPrimitive)?.takeUnless { it.isString }?.longOrNull ?: return null
+                    if (status != "missed" || ms < startedAt || ms !in 1..8_640_000_000_000_000L) return null
+                    ms
+                }
+                val notificationFailed = if ("notificationFailed" in item) {
+                    if (status != "success" && status != "failed") return null
+                    item.bool("notificationFailed") ?: return null
+                } else false
+                RemoteAutomationRun(
+                    id = id,
+                    taskName = taskName,
+                    status = status,
+                    startedAt = startedAt,
+                    sessionId = item.text("sessionId"),
+                    preview = item.text("preview"),
+                    error = item.text("error"),
+                    reason = item.text("reason"),
+                    missedCount = item.long("missedCount")?.toInt(),
+                    durationMs = duration,
+                    missedUntil = until,
+                    notificationFailed = notificationFailed,
+                )
+            },
+            more,
+        )
+    }
 
     private fun readMemoryFile(value: JsonElement?): RemoteMemoryFile? {
         val obj = value as? JsonObject ?: return null
@@ -785,6 +1341,32 @@ object RemoteApi {
         val project = readMemoryFile(obj["project"])
         return RemoteMemorySnapshot(user = user, project = project)
     }
+
+    fun readResourceItem(value: JsonElement?): RemoteResourceItem? {
+        val obj = value as? JsonObject ?: return null
+        val id = obj.text("id") ?: return null
+        val sessionId = obj.text("sessionId") ?: return null
+        val path = obj.text("path") ?: return null
+        val name = obj.text("name") ?: return null
+        return RemoteResourceItem(
+            id = id,
+            sessionId = sessionId,
+            sessionTitle = obj.string("sessionTitle").orEmpty(),
+            projectCwd = obj.string("projectCwd").orEmpty(),
+            projectName = obj.string("projectName").orEmpty(),
+            path = path,
+            displayPath = obj.text("displayPath") ?: path,
+            name = name,
+            mimeType = obj.text("mimeType") ?: "application/octet-stream",
+            category = obj.text("category") ?: "other",
+            origin = obj.text("origin") ?: "tool_file",
+            size = obj.double("size")?.toLong() ?: 0L,
+            modifiedAt = obj.double("modifiedAt")?.toLong() ?: 0L,
+        )
+    }
+
+    fun readResourceItems(value: JsonElement?): List<RemoteResourceItem> =
+        (value as? JsonObject).array("items").mapNotNull(::readResourceItem)
 }
 
 private fun JsonObject.string(key: String): String? = (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content

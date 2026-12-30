@@ -38,6 +38,16 @@ class SessionAlertsTest {
     }
 
     @Test
+    fun planReviewReplacesAQuestionOnlyOnceAndExpiresWhenResolved() {
+        val question = session("s", RemoteSessionStatus.WaitingInput)
+        val review = question.copy(pendingPlanReview = true)
+        val alert = SessionAlerts.between(listOf(question), listOf(review)).single()
+        assertEquals(SessionAlert.NeedsYou("s", "标题 s", planReview = true), alert)
+        assertTrue(SessionAlerts.between(listOf(review), listOf(review)).isEmpty())
+        assertTrue(SessionAlerts.dueOnLeaving(listOf(HeldAlert(alert, 10)), listOf(question), 15).isEmpty())
+    }
+
+    @Test
     fun newSessionsQuietChangesAndStartsRaiseNothing() {
         assertTrue(SessionAlerts.between(emptyList(), listOf(session("new", RemoteSessionStatus.WaitingInput))).isEmpty(), "no replay of old news on connecting")
         assertTrue(SessionAlerts.between(listOf(session("a", RemoteSessionStatus.Idle)), listOf(session("a", RemoteSessionStatus.Running))).isEmpty(), "starting to work is not news")

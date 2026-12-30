@@ -60,6 +60,7 @@ export class SessionSearchService {
 		sources: readonly SessionSearchSource[],
 		onResult: (result: DesktopSessionSearchResult) => void,
 		signal: AbortSignal,
+		visiblePaths?: ReadonlySet<string>,
 	): Promise<{ limited: boolean; skipped: number }> {
 		const query = normalizeSearchText(request.query);
 		const limit = Math.min(
@@ -124,6 +125,9 @@ export class SessionSearchService {
 				continue;
 			}
 			for (const session of [...sessions].sort(compareSearchSessions)) {
+				// Filter this request before ranking, reading history, or deduplicating.
+				// Catalogs and the message cache also serve unrelated desktop searches.
+				if (visiblePaths && !visiblePaths.has(session.path)) continue;
 				const path = resolve(session.path);
 				if (seen.has(path)) continue;
 				seen.add(path);

@@ -229,6 +229,10 @@ export class RuntimeHostSessionOperations {
 		return this.requireSession(sessionId).queueController?.removeQueued(itemId) ?? false;
 	}
 
+	peekQueuedMessage(sessionId: string, itemId: string): RuntimeRecalledQueuedMessage | null {
+		return this.requireSession(sessionId).queueController?.peekQueued?.(itemId) ?? null;
+	}
+
 	recallQueuedMessage(sessionId: string, itemId: string): RuntimeRecalledQueuedMessage | null {
 		return this.requireSession(sessionId).queueController?.recallQueued?.(itemId) ?? null;
 	}

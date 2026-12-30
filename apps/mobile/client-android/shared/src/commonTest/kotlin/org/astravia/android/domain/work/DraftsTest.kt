@@ -1,6 +1,8 @@
 package org.astravia.android.domain.work
 
+import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.JsonObject
 import org.astravia.android.domain.remote.AttachmentKind
 import org.astravia.android.domain.remote.RemoteApi
 import org.astravia.android.domain.remote.RemoteModelOption
@@ -30,11 +32,11 @@ class PromptDraftTest {
     }
 
     @Test
-    fun refusesFilesAFrameCannotCarryAndTooManyAttachments() {
+    fun refusesOversizedFilesAndTooManyAttachments() {
         var draft = PromptDraft()
         assertEquals(
             PromptAttachmentError.TooLarge("big.zip"),
-            assertFailsWith<PromptAttachmentError> { draft.adding(file("big.zip", RemoteApi.MAX_UPLOAD_BYTES + 1)) },
+            assertFailsWith<PromptAttachmentError> { draft.adding(file("big.zip", PromptDraft.MAX_ATTACHMENT_BYTES + 1)) },
         )
         assertEquals(PromptAttachmentError.TooLarge("empty"), assertFailsWith<PromptAttachmentError> { draft.adding(file("empty", 0)) })
         repeat(PromptDraft.MAX_ATTACHMENTS) { draft = draft.adding(file("f$it", RemoteApi.MAX_UPLOAD_BYTES)) }
@@ -44,8 +46,9 @@ class PromptDraftTest {
     }
 
     @Test
-    fun uploadPayloadCarriesTheBytesAsBase64() {
-        val payload = PromptAttachment(AttachmentKind.Image, "p.png", "image/png", byteArrayOf(1, 2, 3)).toJson()
+    fun uploadPayloadCarriesTheBytesAsBase64() = runTest {
+        val photo = PromptAttachment(AttachmentKind.Image, "p.png", "image/png", byteArrayOf(1, 2, 3))
+        val payload = RemoteUpload.send(photo.data, photo.uploadFields(), false, { null }) { it } as JsonObject
         assertEquals("image", payload["kind"]?.jsonPrimitive?.content)
         assertEquals("AQID", payload["data"]?.jsonPrimitive?.content)
     }

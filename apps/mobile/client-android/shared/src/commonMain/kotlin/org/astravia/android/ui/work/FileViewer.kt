@@ -60,10 +60,17 @@ import org.astravia.android.domain.remote.RemoteFileEntry
 import org.astravia.android.domain.remote.RemoteFileInfo
 import org.astravia.android.domain.work.FileCategory
 import org.astravia.android.domain.work.FileContent
+import org.astravia.android.domain.work.FileCommand
+import org.astravia.android.domain.work.FileManagementResult
+import org.astravia.android.domain.work.FileEditSnapshot
+import org.astravia.android.domain.work.GitFileDiff
 import org.astravia.android.domain.work.FileNames
 import org.astravia.android.domain.work.FileViewError
 import org.astravia.android.domain.work.FileViewException
 import org.astravia.android.resources.Res
+import org.astravia.android.resources.file_tools_done
+import org.astravia.android.resources.file_tools_trashed
+import org.astravia.android.resources.files_error_changed
 import org.astravia.android.resources.back
 import org.astravia.android.resources.files_empty
 import org.astravia.android.resources.files_error_failed
@@ -84,28 +91,63 @@ import org.astravia.android.ui.theme.astraviaExtra
 
 /** What the file views need from the desktop, each throwing [FileViewException]. */
 interface FileSource {
+    suspend fun manage(command: FileCommand): FileManagementResult = FileManagementResult.Problem.Permission
+
     suspend fun list(path: String): List<RemoteFileEntry>
 
     suspend fun stat(href: String): RemoteFileInfo
 
     suspend fun read(info: RemoteFileInfo): FileContent
+
+    suspend fun edit(path: String): FileEditSnapshot = throw FileViewException(FileViewError.UnsupportedDesktop)
+
+    suspend fun save(snapshot: FileEditSnapshot, text: String): String = throw FileViewException(FileViewError.UnsupportedDesktop)
+
+    suspend fun diff(path: String): GitFileDiff = throw FileViewException(FileViewError.UnsupportedDesktop)
 }
 
 /**
- * The session's working directory, read-only, as the desktop's files panel shows it
+ * The session's working directory, with changes enabled only for a phone granted file management.
  * folders first, a way up, and a tap on a file previews it. What the agent
  * wrote shows up once its turn ends (`active` falling back), or on refresh; a live watch
  * would cost the desktop for every phone.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun FilesPanel(source: FileSource, onOpenFile: (String) -> Unit, onDismiss: () -> Unit, active: Boolean = false) {
+fun FilesPanel(source: FileSource, onOpenFile: (String) -> Unit, onDismiss: () -> Unit, active: Boolean = false, management: Boolean? = null) {
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        FilesPanelContent(source = source, onOpenFile = onOpenFile, active = active, management = management)
+    }
+}
+
+/** Embedded body of [FilesPanel], safe to host inside another bottom sheet without nesting. */
+@Composable
+fun FilesPanelContent(source: FileSource, onOpenFile: (String) -> Unit, active: Boolean = false, management: Boolean? = null) {
     var path by remember { mutableStateOf("") }
     var reload by remember { mutableIntStateOf(0) }
     var entries by remember { mutableStateOf<List<RemoteFileEntry>?>(null) }
     var listed by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<FileViewError?>(null) }
-    LaunchedEffect(path, reload) {
+    var operation by remember(path, source, management) { mutableStateOf<FileTarget?>(null) }
+    var receipt by remember(path, source) { mutableStateOf<Pair<FileAction, String>?>(null) }
+    fun refresh() {
+        entries = null
+        error = null
+        reload++
+    }
+    operation?.let { selected ->
+        FileOperationDialog(
+            source = source,
+            target = selected,
+            onDismiss = { operation = null; refresh() },
+            onChanged = { result ->
+                receipt = selected.action to result
+                operation = null
+                refresh()
+            },
+        )
+    }
+    LaunchedEffect(path, reload, source) {
         // Another folder starts blank; the same one keeps its entries on screen while it refreshes.
         if (listed != path) entries = null
         try {
@@ -118,60 +160,75 @@ fun FilesPanel(source: FileSource, onOpenFile: (String) -> Unit, onDismiss: () -
     }
     OnTurnEnd(active) { reload += 1 }
     val root = stringResource(Res.string.files_root)
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 12.dp).testTag("files.panel")) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (path.isNotEmpty()) {
-                    IconButton(onClick = { path = FileNames.parent(path) }, modifier = Modifier.testTag("files.up")) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(Res.string.back))
-                    }
-                }
-                Text(
-                    if (path.isEmpty()) stringResource(Res.string.files_title) else FileNames.title(path, root),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 8.dp),
-                )
-                IconButton(onClick = { reload += 1 }, modifier = Modifier.testTag("files.refresh")) {
-                    Icon(Icons.Filled.Refresh, contentDescription = stringResource(Res.string.files_refresh))
+    Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 12.dp).testTag("files.panel")) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (path.isNotEmpty()) {
+                IconButton(onClick = { path = FileNames.parent(path) }, modifier = Modifier.testTag("files.up")) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(Res.string.back))
                 }
             }
-            val shown = entries
-            val err = error
-            when {
-                err != null -> Failure(err) { reload += 1 }
-                shown == null -> Loading()
-                shown.isEmpty() -> Message(stringResource(Res.string.files_empty))
-                else ->
-                    LazyColumn(Modifier.fillMaxWidth().heightIn(max = 480.dp)) {
-                        items(shown.withUniqueKeys { it.path }, key = { it.first }) { (_, entry) ->
-                            Row(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .clickable { if (entry.isDirectory) path = entry.path else onOpenFile(entry.path) }
-                                    .padding(horizontal = 20.dp, vertical = 12.dp)
-                                    .testTag("files.entry.${entry.path}"),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                            ) {
-                                Icon(
-                                    if (entry.isDirectory) Icons.Filled.Folder else FileNames.category(entry.name).icon(),
-                                    contentDescription = null,
-                                    tint = if (entry.isDirectory) MaterialTheme.colorScheme.primary else MaterialTheme.astraviaExtra.secondaryText,
+            Text(
+                if (path.isEmpty()) stringResource(Res.string.files_title) else FileNames.title(path, root),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 8.dp),
+            )
+            if (management == true && listed == path && entries != null) {
+                FileActionMenu(path) { receipt = null; operation = it }
+            } else if (management == false) {
+                FileManagementLock()
+            }
+            IconButton(onClick = { receipt = null; reload += 1 }, modifier = Modifier.testTag("files.refresh")) {
+                Icon(Icons.Filled.Refresh, contentDescription = stringResource(Res.string.files_refresh))
+            }
+        }
+        receipt?.let { (kind, value) ->
+            val title = stringResource(if (kind == FileAction.Trash) Res.string.file_tools_trashed else Res.string.file_tools_done)
+            Text(
+                "$title · $value",
+                Modifier.padding(horizontal = 20.dp, vertical = 6.dp).testTag("files.receipt"),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 2,
+                overflow = TextOverflow.MiddleEllipsis,
+            )
+        }
+        val shown = entries
+        val err = error
+        when {
+            err != null -> Failure(err) { reload += 1 }
+            shown == null -> Loading()
+            shown.isEmpty() -> Message(stringResource(Res.string.files_empty))
+            else ->
+                LazyColumn(Modifier.fillMaxWidth().heightIn(max = 480.dp)) {
+                    items(shown.withUniqueKeys { it.path }, key = { it.first }) { (_, entry) ->
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clickable { if (entry.isDirectory) path = entry.path else onOpenFile(entry.path) }
+                                .padding(horizontal = 20.dp, vertical = 12.dp)
+                                .testTag("files.entry.${entry.path}"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
+                            Icon(
+                                if (entry.isDirectory) Icons.Filled.Folder else FileNames.category(entry.name).icon(),
+                                contentDescription = null,
+                                tint = if (entry.isDirectory) MaterialTheme.colorScheme.primary else MaterialTheme.astraviaExtra.secondaryText,
+                            )
+                            Column(Modifier.weight(1f)) {
+                                Text(entry.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+                                val time = relativeTimeLabel(entry.modifiedAt.toLong())
+                                Text(
+                                    if (entry.isDirectory) time else "${sizeLabel(entry.size)} · $time",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.astraviaExtra.secondaryText,
                                 )
-                                Column(Modifier.weight(1f)) {
-                                    Text(entry.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
-                                    val time = relativeTimeLabel(entry.modifiedAt.toLong())
-                                    Text(
-                                        if (entry.isDirectory) time else "${sizeLabel(entry.size)} · $time",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.astraviaExtra.secondaryText,
-                                    )
-                                }
                             }
+                            if (management == true) FileActionMenu(path, entry) { receipt = null; operation = it }
                         }
                     }
-            }
+                }
         }
     }
 }
@@ -216,7 +273,7 @@ private fun FileViewError.icon(): ImageVector =
         FileViewError.TooLarge -> Icons.Outlined.Storage
         FileViewError.Offline -> Icons.Outlined.CloudOff
         FileViewError.UnsupportedDesktop -> Icons.Outlined.SystemUpdate
-        FileViewError.NotAFile, FileViewError.Failed -> Icons.Outlined.ErrorOutline
+        FileViewError.NotAFile, FileViewError.Changed, FileViewError.Failed -> Icons.Outlined.ErrorOutline
     }
 
 internal fun FileCategory.icon(): ImageVector =
@@ -244,6 +301,7 @@ internal fun FileViewError.message(): String =
             FileViewError.NotFound -> Res.string.files_error_not_found
             FileViewError.TooLarge -> Res.string.files_error_too_large
             FileViewError.NotAFile -> Res.string.files_error_not_a_file
+            FileViewError.Changed -> Res.string.files_error_changed
             FileViewError.Failed -> Res.string.files_error_failed
         },
     )

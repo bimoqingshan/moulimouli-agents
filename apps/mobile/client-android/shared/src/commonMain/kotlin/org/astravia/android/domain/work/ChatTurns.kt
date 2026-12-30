@@ -1,6 +1,7 @@
 package org.astravia.android.domain.work
 
 import org.astravia.android.domain.remote.AssistantTurn
+import org.astravia.android.domain.remote.TimelineHit
 import org.astravia.android.domain.remote.ToolCard
 import org.astravia.android.domain.remote.ToolCardStatus
 import org.astravia.android.domain.remote.TranscriptAttachment
@@ -160,4 +161,12 @@ object ChatTurns {
         }
         return turn.copy(segments = segments)
     }
+}
+
+/** A single displayed answer may span several persisted assistant messages. */
+fun ChatBlock.containsHit(hit: TimelineHit): Boolean = when (this) {
+    is ChatBlock.User -> hit.kind == TimelineHit.Kind.User && id == hit.id
+    is ChatBlock.Turn -> hit.kind == TimelineHit.Kind.Assistant &&
+        turn.segments.any { it is TurnSegment.Text && it.id == "${hit.id}-text" }
+    is ChatBlock.Marker -> false
 }

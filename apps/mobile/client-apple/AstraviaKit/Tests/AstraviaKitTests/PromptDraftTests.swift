@@ -21,7 +21,7 @@ import Testing
 
 	@Test func refusesFilesAFrameCannotCarryAndTooManyAttachments() throws {
 		var draft = PromptDraft()
-		#expect(throws: PromptAttachmentError.tooLarge(name: "big.zip")) { try draft.add(file("big.zip", bytes: RemoteAPI.maxUploadBytes + 1)) }
+		#expect(throws: PromptAttachmentError.tooLarge(name: "big.zip")) { try draft.add(file("big.zip", bytes: PromptDraft.maxAttachmentBytes + 1)) }
 		#expect(throws: PromptAttachmentError.tooLarge(name: "empty")) { try draft.add(file("empty", bytes: 0)) }
 		for index in 0 ..< PromptDraft.maxAttachments {
 			try draft.add(file("f\(index)", bytes: RemoteAPI.maxUploadBytes))
@@ -30,6 +30,70 @@ import Testing
 		let first = try #require(draft.attachments.first)
 		draft.remove(first.id)
 		#expect(draft.attachments.count == PromptDraft.maxAttachments - 1)
+	}
+
+	@Test func scheduledSkillShortcutsOnlyReplaceTheLeadingTokenOnSelection() throws {
+		let release = RemoteSkillOption(name: "Release Notes", alias: "Highlights", description: "Prepare a summary", kind: .skill, source: "project")
+		let original = AutomationInstruction("@skill:pdf /HIGHL\n# Notes\n\n    details", cwd: "/a")
+		let shortcut = try #require(TaskSkillShortcut(original.body))
+		let hit = try #require([release].matching(shortcut.query).first)
+		let replacement = shortcut.selecting(hit, cwd: "/b")
+		#expect(replacement.prompt == "@skill:\"Release Notes\"\n# Notes\n\n    details")
+		#expect(replacement.skill?.name == "Release Notes")
+		#expect(!replacement.needsReview(cwd: "/b") && replacement.needsReview(cwd: "/a"))
+		#expect(original.prompt == "@skill:pdf /HIGHL\n# Notes\n\n    details")
+		#expect(TaskSkillShortcut("/")?.query == "")
+		#expect(TaskSkillShortcut("/整理 周报")?.query == "整理")
+		for text in ["", "  /pdf", "Use /pdf", "/tmp/a", "//host", "/a\\b", "`/pdf`", "# Title\n/pdf"] {
+			#expect(TaskSkillShortcut(text) == nil)
+		}
+	}
+
+	@Test func taskSkillNamesStopAtFullWidthAndNonBreakingSpaces() throws {
+		let pdf = RemoteSkillOption(name: "pdf", alias: nil, description: "Documents", kind: .skill, source: "project")
+		for separator in ["\u{3000}", "\u{00A0}", "\u{202F}"] {
+			let shortcut = try #require(TaskSkillShortcut("/pdf\(separator)查看"))
+			let draft = shortcut.selecting(pdf, cwd: "/docs")
+			#expect(draft.skill?.name == "pdf")
+			#expect(draft.body == "查看")
+			#expect(draft.prompt == "@skill:pdf\(separator)查看")
+		}
+	}
+
+	@Test func scheduledInstructionsManageOnlyTheFirstSkillAndKeepTheBody() throws {
+		let body = "@skill:second Report\nMention @skill:inline"
+		let raw = "@skill:\"First step\"\n  " + body
+		var draft = AutomationInstruction(raw, cwd: "/a")
+		#expect(draft.skill?.name == "First step")
+		#expect(draft.body == body)
+		#expect(draft.prompt == raw)
+		#expect(!draft.needsReview(cwd: "/a"))
+		#expect(draft.needsReview(cwd: "/b"))
+		draft.select(SkillReference(kind: .skill, name: "New step"), cwd: "/b")
+		#expect(!draft.needsReview(cwd: "/b"))
+		#expect(draft.prompt == "@skill:\"New step\" " + body)
+		draft.select(nil, cwd: "/b")
+		#expect(draft.prompt == body)
+		#expect(!draft.needsReview(cwd: nil))
+		for prompt in ["@scene:review Test", "Use @skill:pdf", "@skill:\"no closing quote"] {
+			let plain = AutomationInstruction(prompt)
+			#expect(plain.skill == nil && plain.body == prompt)
+		}
+		let pdf = RemoteSkillOption(name: "pdf", alias: "Documents", description: "", kind: .skill, source: "user")
+		let catalog = SkillCatalog(options: [
+			pdf,
+			RemoteSkillOption(name: "disabled", description: "", kind: .skill, source: "user", enabled: false),
+			RemoteSkillOption(name: "scene", description: "", kind: .scene, source: "scene"),
+		])
+		#expect(catalog.forAutomation.options == [pdf])
+		#expect(SkillCatalog(options: [pdf], failed: true).forAutomation.options == nil)
+		var only = AutomationInstruction()
+		only.select(pdf.reference, cwd: nil)
+		#expect(only.prompt == "@skill:pdf")
+		#expect(AutomationInstruction(only.prompt).body.isEmpty)
+		#expect(only.needsReview(cwd: "/a"))
+		only.body = "Summarize"
+		#expect(only.prompt == "@skill:pdf Summarize")
 	}
 
 	@Test func sendsASkillWithoutWordsAndKeepsOneScene() {

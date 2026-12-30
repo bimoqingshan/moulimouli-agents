@@ -46,7 +46,18 @@ private final class FakeCloudAPI: CloudAPI {
 		"\(serverUrl)/auth/handoff?next=\(next)#token=test"
 	}
 
-	func logout(serverUrl: String, accessToken: String, refreshToken: String?) async {}
+	var pushEvents: [String] = []
+	var deliveryAvailable = true
+	func registerPush(serverUrl: String, accessToken: String, route: String, token: String) async throws -> Bool {
+		pushEvents.append("add \(route)")
+		return deliveryAvailable
+	}
+
+	func removePush(serverUrl: String, accessToken: String, route: String) async throws {
+		pushEvents.append("remove \(route)")
+	}
+
+	func logout(serverUrl: String, accessToken: String, refreshToken: String?) async { pushEvents.append("logout") }
 
 	func fetchMe(serverUrl: String, accessToken: String) async throws -> CloudUser {
 		if failFirstFetchMe && accessToken == "a1" {
@@ -78,8 +89,24 @@ private final class FakeCloudAPI: CloudAPI {
 		CloudSubscription(active: true, goEnabled: true, tierName: "Pro")
 	}
 
+	var available = true
+	var uploadFails = false
+	var uploaded: [Data] = []
+	var extractedText = ""
+	var sentFiles: [CloudAttachment] = []
+	var beforeUpload: (() async -> Void)?
+
+	func uploadCloudAsset(serverUrl: String, accessToken: String, conversationId: String?, kind: String, name: String, mimeType: String, data: Data) async throws -> CloudUploadedAsset {
+		await beforeUpload?()
+		if uploadFails { throw CloudAPIError(statusCode: 503, code: 503, message: "Offline") }
+		uploaded.append(data)
+		return CloudUploadedAsset(id: "asset-\(uploaded.count)", kind: kind, name: name, mimeType: mimeType, sizeBytes: Int64(data.count), assetUrl: "",
+			textContent: extractedText, textStatus: extractedText.isEmpty ? "" : "partial")
+	}
+
 	func fetchModels(serverUrl: String, accessToken: String) async throws -> [CloudModelOption] {
-		[
+		guard available else { return [] }
+		return [
 			CloudModelOption(id: "gpt-4o-mini", modelId: "gpt-4o-mini", name: "GPT-4o mini"),
 			CloudModelOption(id: "flux-1", modelId: "flux-1", name: "Flux", category: "image", mediaModes: ["text-to-image", "image-to-image"]),
 			CloudModelOption(id: "sora-2", modelId: "sora-2", name: "Sora 2", category: "video", mediaModes: ["text-to-video", "image-to-video"]),
@@ -102,7 +129,7 @@ private final class FakeCloudAPI: CloudAPI {
 	func listConversations(serverUrl: String, accessToken: String) async throws -> [CloudConversationSummary] { created }
 
 	func createConversation(serverUrl: String, accessToken: String, model: String, title: String, systemPrompt: String) async throws -> CloudConversationSummary {
-		let c = CloudConversationSummary(id: "c1", title: title, model: model)
+		let c = CloudConversationSummary(id: "c\(created.count + 1)", title: title, model: model)
 		created.append(c)
 		return c
 	}
@@ -168,6 +195,10 @@ private final class FakeCloudAPI: CloudAPI {
 		onDelta("iOS")
 	}
 
+	var agentStreamHandler: ((_ conversationId: String?, _ userMessageId: String, _ assistantMessageId: String, _ onEvent: @MainActor (CloudAgentEvent) -> Void) async throws -> Void)?
+	var lastUserMessageId: String = ""
+	var lastAssistantMessageId: String = ""
+
 	func streamCloudAgentRun(
 		serverUrl: String,
 		accessToken: String,
@@ -179,11 +210,20 @@ private final class FakeCloudAPI: CloudAPI {
 		reasoningEffort: CloudReasoningEffort,
 		webSearchEnabled: Bool,
 		mediaOptions: CloudMediaOptions,
+		userMessageId: String,
+		assistantMessageId: String,
 		onEvent: @MainActor (CloudAgentEvent) -> Void
 	) async throws {
 		lastSystemPrompt = systemPrompt
 		lastReasoningEffort = reasoningEffort
+		sentFiles = messages.last?.attachments ?? []
 		lastAgentMode = mode
+		lastUserMessageId = userMessageId
+		lastAssistantMessageId = assistantMessageId
+		if let agentStreamHandler {
+			try await agentStreamHandler(conversationId, userMessageId, assistantMessageId, onEvent)
+			return
+		}
 		if simulateAgent404 {
 			throw CloudAPIError(statusCode: 404, code: 40400, message: "not found")
 		}
@@ -243,6 +283,182 @@ struct CloudChatTests {
 		}
 	}
 
+	@Test func firstSendKeepsDraftUntilModelsAndUploadsAreReady() async throws {
+		let api = FakeCloudAPI()
+		api.available = false
+		let chat = CloudChatModel(settings: MemoryKeyValueStore(), secrets: MemoryKeyValueStore(), api: api)
+		_ = try await chat.login(username: "alice", password: "secret")
+		chat.setDraftText("Review these")
+		let pdf = Data("%PDF-1.5".utf8) + Data(repeating: 0xFF, count: 800_000)
+		let longText = Data(String(repeating: "文", count: 40_001).utf8)
+		let memo = String(repeating: "文", count: 16_001)
+		#expect(chat.addDraftAttachment(name: "report.pdf", mimeType: "application/pdf", data: pdf))
+		#expect(chat.addDraftAttachment(name: "notes.txt", mimeType: "text/plain", data: longText))
+		#expect(chat.addDraftAttachment(name: "memo.txt", mimeType: "text/plain", data: Data(memo.utf8)))
+		#expect(chat.draftAttachments.map(\.requiresUpload) == [true, true, false])
+		await chat.sendDraft()
+		#expect(chat.messages.isEmpty && api.uploaded.isEmpty)
+		#expect(chat.draftText == "Review these" && chat.draftAttachments.count == 3)
+
+		api.available = true
+		api.uploadFails = true
+		await chat.sendDraft()
+		#expect(chat.messages.isEmpty && chat.draftAttachments.count == 3)
+		#expect(chat.error != nil && chat.draftText == "Review these")
+
+		api.uploadFails = false
+		await chat.sendDraft()
+		await waitUntil { !chat.streaming }
+		#expect(chat.draftText.isEmpty && chat.draftAttachments.isEmpty)
+		#expect(api.uploaded == [pdf, longText])
+		let sent = try #require(api.appended.first)
+		#expect(sent.attachments.map(\.assetId) == ["asset-1", "asset-2", ""])
+		#expect(sent.attachments.map(\.textContent) == ["", "", memo])
+		#expect(sent.attachments.first?.documentSummary == L10n.CloudDocument.unavailable)
+	}
+
+	@Test func extractedDocumentIsSentWithItsOriginalAndReadRange() async throws {
+		let api = FakeCloudAPI()
+		api.extractedText = "文📝"
+		let chat = CloudChatModel(settings: MemoryKeyValueStore(), secrets: MemoryKeyValueStore(), api: api)
+		_ = try await chat.login(username: "alice", password: "secret")
+		chat.setDraftText("Review")
+		#expect(chat.addDraftAttachment(name: "sales.xlsx", mimeType: "application/octet-stream", data: Data("file".utf8)))
+		await chat.sendDraft()
+		await waitUntil { !chat.streaming }
+		let file = try #require(api.sentFiles.first)
+		#expect(file.assetId == "asset-1" && file.textContent == "文📝")
+		#expect(file.documentSummary == L10n.CloudDocument.partial(2))
+		#expect(api.appended.first?.attachments == [file])
+		let scan = CloudAttachment(kind: "file", name: "scan.pdf", textStatus: "no_text", assetId: "scan")
+		#expect(scan.documentSummary == L10n.CloudDocument.noText)
+	}
+
+	@Test func documentTextCanExceedHistoryBudgetWithoutLosingTheDraft() async throws {
+		let api = FakeCloudAPI()
+		api.extractedText = String(repeating: "&", count: 32_768)
+		let chat = CloudChatModel(settings: MemoryKeyValueStore(), secrets: MemoryKeyValueStore(), api: api)
+		_ = try await chat.login(username: "alice", password: "secret")
+		for i in 0..<2 {
+			#expect(chat.addDraftAttachment(name: "\(i).jpg", mimeType: "image/jpeg", data: Data(repeating: 1, count: 700_000)))
+		}
+		#expect(chat.addDraftAttachment(name: "quote.docx", mimeType: "application/octet-stream", data: Data("file".utf8)))
+		await chat.sendDraft()
+		#expect(chat.error == L10n.MouliUI.cloudUploadBudget && chat.draftAttachments.count == 3)
+		#expect(chat.messages.isEmpty && api.uploaded.count == 1)
+		chat.removeDraftAttachment(chat.draftAttachments[0].id)
+		await chat.sendDraft()
+		await waitUntil { !chat.streaming }
+		#expect(api.sentFiles.last?.textContent == api.extractedText && api.uploaded.count == 1)
+	}
+
+	@Test func changingTheConversationDuringUploadKeepsTheDraftUnsent() async throws {
+		let api = FakeCloudAPI()
+		let chat = CloudChatModel(settings: MemoryKeyValueStore(), secrets: MemoryKeyValueStore(), api: api)
+		_ = try await chat.login(username: "alice", password: "secret")
+		chat.setDraftText("Review")
+		#expect(chat.addDraftAttachment(name: "report.docx", mimeType: "application/octet-stream", data: Data("PK".utf8)))
+		var release: CheckedContinuation<Void, Never>?
+		api.beforeUpload = { await withCheckedContinuation { release = $0 } }
+		let sending = Task { await chat.sendDraft() }
+		await waitUntil { release != nil }
+		let pause = try #require(release)
+		#expect(chat.preparingDraft)
+		chat.newConversation()
+		pause.resume()
+		await sending.value
+		#expect(!chat.preparingDraft && chat.messages.isEmpty && api.appended.isEmpty)
+		#expect(chat.draftText == "Review" && chat.draftAttachments.count == 1)
+	}
+
+	@Test func oversizedInlinePicturesCanBeRemovedBeforeRetrying() async throws {
+		let api = FakeCloudAPI()
+		let chat = CloudChatModel(settings: MemoryKeyValueStore(), secrets: MemoryKeyValueStore(), api: api)
+		_ = try await chat.login(username: "alice", password: "secret")
+		for index in 1...3 {
+			#expect(chat.addDraftAttachment(name: "photo-\(index).jpg", mimeType: "image/jpeg", data: Data(repeating: 7, count: 700_000)))
+		}
+		await chat.sendDraft()
+		#expect(chat.messages.isEmpty && chat.error != nil && chat.draftAttachments.count == 3)
+		let first = try #require(chat.draftAttachments.first)
+		chat.removeDraftAttachment(first.id)
+		await chat.sendDraft()
+		await waitUntil { !chat.streaming }
+		#expect(chat.draftAttachments.isEmpty && api.appended.first?.attachments.count == 2)
+	}
+
+	@Test func pushRegistrationRotationAndLogout() async throws {
+		let api = FakeCloudAPI()
+		let settings = MemoryKeyValueStore()
+		let model = CloudChatModel(settings: settings, secrets: MemoryKeyValueStore(), api: api)
+		let route = "pr_" + String(repeating: "a", count: 32)
+		let next = "pr_" + String(repeating: "c", count: 32)
+		_ = try await model.login(username: "alice", password: "test")
+		api.deliveryAvailable = false
+		do {
+			try await model.enablePush(route: route, token: "first") { Issue.record("Desktop was contacted too soon") }
+			Issue.record("Missing provider must be visible")
+		} catch PushProblem.unavailable {}
+		#expect(model.pushRoute == nil)
+		#expect(api.pushEvents == ["add \(route)", "remove \(route)"])
+		api.deliveryAvailable = true
+		do {
+			try await model.enablePush(route: route, token: "first") { throw PushProblem.invalid }
+			Issue.record("Activation failed")
+		} catch PushProblem.invalid {}
+		#expect(model.pushRoute == nil)
+		api.pushEvents = []
+		try await model.enablePush(route: route, token: "first") {}
+		try await model.enablePush(route: route, token: "rotated") {}
+		try await model.enablePush(route: next, token: "rotated") {}
+		#expect(api.pushEvents == ["add \(route)", "add \(route)", "remove \(route)", "add \(next)"])
+		#expect(settings.get(CloudChatModel.pushRouteKey) == next)
+		model.signOut()
+		await waitUntil { api.pushEvents.last == "logout" }
+		#expect(model.pushRoute == nil)
+		#expect(settings.get(CloudChatModel.pushRouteKey) == nil)
+		#expect(api.pushEvents.suffix(2) == ["remove \(next)", "logout"])
+	}
+
+	@Test func temporaryDesktopDisconnectDuringPushRefreshDoesNotEraseTheOptIn() async throws {
+		let api = FakeCloudAPI()
+		let settings = MemoryKeyValueStore()
+		let model = CloudChatModel(settings: settings, secrets: MemoryKeyValueStore(), api: api)
+		let route = "pr_" + String(repeating: "d", count: 32)
+		_ = try await model.login(username: "alice", password: "test")
+		try await model.enablePush(route: route, token: "first") {}
+		do {
+			try await model.enablePush(route: route, token: "new") { throw PushProblem.invalid }
+			Issue.record("A failed refresh must surface the error")
+		} catch PushProblem.invalid {}
+		#expect(model.pushRoute == route)
+		#expect(settings.get(CloudChatModel.pushRouteKey) == route)
+		#expect(api.pushEvents == ["add \(route)", "add \(route)"])
+		try await model.removePush()
+		#expect(model.pushRoute == nil)
+	}
+
+	@Test func pushRequiresCurrentRouteAndApprovalPermission() throws {
+		let route = "pr_" + String(repeating: "b", count: 32)
+		let id = String(repeating: "a", count: 24)
+		let status = RemoteAPI.readDeviceStatus(["deviceName": "Mac", "pushRoute": .string(route), "approvals": true])
+		let ask = try #require(RemotePush(["route": route, "kind": "approval"]))
+		#expect(ask.navigation(paired: true, registered: route, desktop: nil) == .waitForDesktop)
+		#expect(ask.navigation(paired: true, registered: route, desktop: status) == .open)
+		#expect(ask.navigation(paired: false, registered: route, desktop: nil) == .discard)
+		#expect(ask.navigation(paired: true, registered: nil, desktop: nil) == .discard)
+		#expect(ask.navigation(paired: true, registered: nil, desktop: status) == .discard)
+		let other = RemoteAPI.readDeviceStatus(["deviceName": "PC", "pushRoute": .string("pr_" + String(repeating: "a", count: 32)), "approvals": true])
+		#expect(ask.navigation(paired: true, registered: route, desktop: other) == .discard)
+		let denied = RemoteAPI.readDeviceStatus(["deviceName": "Mac", "pushRoute": .string(route)])
+		#expect(ask.navigation(paired: true, registered: route, desktop: denied) == .discard)
+		#expect(RemotePush(["route": route, "kind": "waiting", "sessionId": id])?.sessionId == id)
+		#expect(RemotePush(["route": "wrong", "kind": "waiting", "sessionId": id]) == nil)
+		#expect(RemotePush(["route": route, "kind": "waiting", "sessionId": "/private/file"]) == nil)
+		#expect(RemotePush(["route": route, "kind": "approve", "sessionId": id]) == nil)
+	}
+
+	@MainActor
 	@Test func loginStreamAndSignOut() async throws {
 		let api = FakeCloudAPI()
 		let model = CloudChatModel(settings: MemoryKeyValueStore(), secrets: MemoryKeyValueStore(), api: api)
@@ -557,6 +773,92 @@ struct CloudChatTests {
 		model.sendMessage("海浪拍打沙滩")
 		await waitUntil { !model.streaming && api.getAppendedCount() == 8 }
 		#expect(api.lastAgentMode == .video)
+	}
+
+	@Test func defaultModelsPersistAndNewConversationRestoresDefaultText() async throws {
+		let settings = MemoryKeyValueStore()
+		let api = FakeCloudAPI()
+		let model = CloudChatModel(settings: settings, secrets: MemoryKeyValueStore(), api: api)
+		_ = try await model.login(username: "alice", password: "secret")
+		await waitUntil { model.imageModels.count == 1 }
+
+		model.setDefaultTextModel("gpt-4o-mini")
+		model.setDefaultImageModel("flux-1")
+		model.setDefaultVideoModel("sora-2")
+		#expect(model.defaultTextModelId == "gpt-4o-mini")
+		#expect(model.mediaOptions.imageModel == "flux-1")
+		#expect(model.mediaOptions.videoModel == "sora-2")
+
+		// Switching chat brain model keeps defaultTextModelId intact.
+		model.selectModel("deepseek-chat")
+		#expect(model.selectedModelId == "deepseek-chat")
+		#expect(model.defaultTextModelId == "gpt-4o-mini")
+
+		// New conversation restores defaultTextModelId.
+		model.newConversation()
+		#expect(model.selectedModelId == "gpt-4o-mini")
+
+		// Reload preserves all three defaults.
+		let reloaded = CloudChatModel(settings: settings, secrets: MemoryKeyValueStore(), api: api)
+		#expect(reloaded.defaultTextModelId == "gpt-4o-mini")
+		#expect(reloaded.mediaOptions.imageModel == "flux-1")
+		#expect(reloaded.mediaOptions.videoModel == "sora-2")
+	}
+
+	@Test func modelCatalogGrouperOrganizesByVendorAndFilters() {
+		let items = [
+			CloudModelOption(id: "1", modelId: "minimax-h3-fast", name: "MiniMax Fast", category: "video"),
+			CloudModelOption(id: "2", modelId: "minimax-h3-quality", name: "MiniMax Quality", category: "video"),
+			CloudModelOption(id: "3", modelId: "seedance2.5-yx-count", name: "Seedance 2.5", category: "video"),
+			CloudModelOption(id: "4", modelId: "custom-video-x", name: "Custom X", category: "video"),
+			CloudModelOption(id: "5", modelId: "kling4.5-w", name: "Kling 4.5", vendor: "kling", category: "video"),
+		]
+		let groups = CloudModelCatalogGrouper.groupByVendor(items, query: "", otherVendorLabel: "其他")
+		#expect(groups.map(\.vendor) == ["ByteDance", "Kling", "MiniMax", "其他"])
+		#expect(groups.first(where: { $0.vendor == "MiniMax" })?.models.count == 2)
+
+		let filtered = CloudModelCatalogGrouper.groupByVendor(items, query: "minimax", otherVendorLabel: "其他")
+		#expect(filtered.map(\.vendor) == ["MiniMax"])
+		#expect(filtered.first?.models.count == 2)
+	}
+
+	@Test func switchingConversationKeepsBackgroundRunAlive() async throws {
+		let api = FakeCloudAPI()
+		var releaseA: CheckedContinuation<Void, Never>?
+		api.agentStreamHandler = { convId, _, _, onEvent in
+			if convId == "c1" {
+				onEvent(.artifact(CloudAttachment(kind: "video", name: "generated.mp4", mimeType: "video/mp4", taskId: "vt_ios_1", status: "running")))
+				await withCheckedContinuation { cont in releaseA = cont }
+				onEvent(.artifact(CloudAttachment(kind: "video", name: "generated.mp4", mimeType: "video/mp4", assetId: "v_ios_1", assetUrl: "https://api.example.com/v_ios_1", taskId: "vt_ios_1", status: "succeeded")))
+				onEvent(.text("视频已完成"))
+				onEvent(.done(finishReason: "stop"))
+			} else {
+				onEvent(.text("B 回复"))
+				onEvent(.done(finishReason: "stop"))
+			}
+		}
+		let model = CloudChatModel(settings: MemoryKeyValueStore(), secrets: MemoryKeyValueStore(), api: api)
+		_ = try await model.login(username: "alice", password: "secret")
+		await waitUntil { model.authenticated }
+
+		model.sendMessage("用 minimax 生成视频")
+		await waitUntil { model.activeConversationId == "c1" && releaseA != nil }
+		#expect(model.streaming)
+
+		model.newConversation()
+		#expect(!model.streaming)
+		model.sendMessage("你好 B")
+		await waitUntil { model.activeConversationId == "c2" && !model.streaming }
+		#expect(model.messages.last?.content == "B 回复")
+
+		model.selectConversation("c1")
+		#expect(model.streaming)
+		#expect(model.messages.last?.attachments.first?.taskId == "vt_ios_1")
+
+		releaseA?.resume()
+		await waitUntil { !model.streaming }
+		#expect(model.messages.last?.attachments.first?.status == "succeeded")
+		#expect(model.messages.last?.content == "视频已完成")
 	}
 }
 

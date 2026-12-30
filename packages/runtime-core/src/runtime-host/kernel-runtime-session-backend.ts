@@ -526,6 +526,7 @@ export class RuntimeSession {
 							behavior: entry.behavior,
 							kind: entry.input.operation?.type === "context.compact" ? "context_compaction" : "message",
 							displayText: readQueuedInputText(entry.input),
+							canRecallAsText: canRecallAsText(entry.input),
 						})),
 				};
 			},
@@ -535,6 +536,11 @@ export class RuntimeSession {
 				if (parsed) this.session.restoreQueue(parsed);
 			},
 			removeQueued: (id) => this.session.removeQueued(id),
+			peekQueued: (id) => {
+				const entry = this.session.listQueue().entries.find((item) => item.id === id);
+				if (!entry || entry.internal || entry.input.operation) return null;
+				return previewQueuedMessage(entry);
+			},
 			recallQueued: (id) => {
 				const entry = this.session.recallQueued(id);
 				return entry ? toRecalledQueuedMessage(entry) : null;
@@ -1108,6 +1114,23 @@ function readQueuedMessageText(message: SessionInput["message"]): string {
 		.join("");
 }
 
+function canRecallAsText(input: QueuedSessionInput): boolean {
+	if (input.operation || input.context?.length) return false;
+	if (input.message)
+		return typeof input.message.content === "string" || input.message.content.every((part) => part.type === "text");
+	const request = input.request;
+	if (!request || !request.payload || typeof request.payload !== "object") return false;
+	const prompt = request.payload as Partial<PromptRequest>;
+	return (
+		prompt.text === request.displayText &&
+		!prompt.attachments?.length &&
+		!prompt.images?.length &&
+		!prompt.promptRef &&
+		!prompt.promptRefs?.length &&
+		!prompt.context?.length
+	);
+}
+
 function readQueuedInputText(input: QueuedSessionInput): string {
 	return input.message
 		? readQueuedMessageText(input.message)
@@ -1125,6 +1148,22 @@ function readQueuedMessageImages(message: SessionInput["message"]): NonNullable<
 	return images.length > 0 ? images : undefined;
 }
 
+/** A lossy preview must never authorize removing the original from the queue. */
+function previewQueuedMessage(entry: SessionInputQueueEntry): RuntimeRecalledQueuedMessage | null {
+	const draft = toRecalledQueuedMessage(entry);
+	const payload = entry.input.request?.payload;
+	if (entry.input.request) {
+		if (!isRecord(payload) || typeof payload.text !== "string") return null;
+		if (payload.promptRef !== undefined && !draft.promptRef) return null;
+		for (const key of ["attachments", "images", "promptRefs", "context"] as const) {
+			const original = payload[key];
+			if (original !== undefined && (!Array.isArray(original) || original.length !== (draft[key]?.length ?? 0)))
+				return null;
+		}
+	} else if (!entry.input.message) return null;
+	return draft;
+}
+
 function toRecalledQueuedMessage(entry: SessionInputQueueEntry): RuntimeRecalledQueuedMessage {
 	const rawPayload = entry.input.request?.payload;
 	const payload =
@@ -1135,6 +1174,9 @@ function toRecalledQueuedMessage(entry: SessionInputQueueEntry): RuntimeRecalled
 			? payload.messageId
 			: (entry.input.request?.messageId ?? entry.input.messageId);
 	const promptRef = readRecalledPromptRef(payload?.promptRef);
+	const promptRefs = Array.isArray(payload?.promptRefs)
+		? payload.promptRefs.map(readRecalledPromptRef).filter((ref) => ref !== undefined)
+		: undefined;
 	const attachments = readRecalledAttachments(payload?.attachments);
 	const images =
 		readRecalledImages(payload?.images) ??
@@ -1145,6 +1187,7 @@ function toRecalledQueuedMessage(entry: SessionInputQueueEntry): RuntimeRecalled
 		text,
 		...(messageId ? { messageId } : {}),
 		...(promptRef ? { promptRef } : {}),
+		...(promptRefs?.length ? { promptRefs } : {}),
 		...(attachments ? { attachments } : {}),
 		...(images ? { images } : {}),
 		...(context && context.length > 0 ? { context } : {}),

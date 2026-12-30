@@ -3,10 +3,15 @@ import Observation
 
 @Observable
 public final class CloudChatModel {
+	static let pushRouteKey = "moulimouli.cloud.push_route"
+	public private(set) var pushRoute: String?
 	static let accessTokenKey = "moulimouli.cloud.access_token"
 	static let refreshTokenKey = "moulimouli.cloud.refresh_token"
 	static let serverUrlKey = "moulimouli.cloud.server_url"
 	static let modelIdKey = "moulimouli.cloud.model_id"
+	static let defaultTextModelKey = "moulimouli.cloud.default_text_model"
+	static let defaultImageModelKey = "moulimouli.cloud.default_image_model"
+	static let defaultVideoModelKey = "moulimouli.cloud.default_video_model"
 	static let appModeKey = "moulimouli.prefs.app_mode"
 	static let deviceIdKey = "moulimouli.cloud.device_id"
 	static let pendingOAuthKey = "moulimouli.cloud.pending_oauth"
@@ -29,7 +34,20 @@ public final class CloudChatModel {
 	private let api: any CloudAPI
 	private let deviceName: String
 	private let deviceId: String
-	private var streamTask: Task<Void, Never>?
+	private final class ActiveCloudRun {
+		var convId: String?
+		let assistantId: String
+		var messages: [CloudMessage]
+		var task: Task<Void, Never>?
+
+		init(convId: String?, assistantId: String, messages: [CloudMessage]) {
+			self.convId = convId
+			self.assistantId = assistantId
+			self.messages = messages
+		}
+	}
+
+	private var activeRuns: [String: ActiveCloudRun] = [:]
 	private var started = false
 	private var pendingOAuth: PendingOAuthSession?
 	private var oauthCompleting = false
@@ -45,6 +63,7 @@ public final class CloudChatModel {
 	public private(set) var subscription: CloudSubscription?
 	public private(set) var models: [CloudModelOption] = []
 	public private(set) var selectedModelId: String
+	public private(set) var defaultTextModelId: String
 	public private(set) var conversations: [CloudConversationSummary] = []
 	public private(set) var activeConversationId: String?
 	public private(set) var messages: [CloudMessage] = []
@@ -61,7 +80,15 @@ public final class CloudChatModel {
 	public private(set) var loadingUsage = false
 	public private(set) var announcements: [CloudAnnouncement] = []
 	public private(set) var marketSkills: [CloudMarketSkill] = []
+	public private(set) var cloudResources: [CloudResourceAsset] = []
+	public private(set) var loadingResources = false
+	public private(set) var resourcesError: String?
 	public private(set) var draftText: String = ""
+	public private(set) var draftAttachments: [CloudDraftAttachment] = []
+	public private(set) var preparingDraft = false
+	private var draftTarget = UUID()
+	private var draftAssets: [UUID: CloudAttachment] = [:]
+	private var modelRefresh: Task<Void, Never>?
 	public private(set) var lastErrorIsQuota = false
 	public var agentMode: CloudAgentMode = .agent
 	public var mediaOptions = CloudMediaOptions()
@@ -84,6 +111,22 @@ public final class CloudChatModel {
 		models.first { $0.modelId == selectedModelId || $0.id == selectedModelId } ?? textModels.first ?? models.first
 	}
 
+	public var activeDefaultTextModel: CloudModelOption? {
+		models.first { $0.modelId == defaultTextModelId || $0.id == defaultTextModelId }
+			?? activeModel.flatMap { $0.category == "text" ? $0 : nil }
+			?? textModels.first
+	}
+
+	public var activeDefaultImageModel: CloudModelOption? {
+		imageModels.first { $0.modelId == mediaOptions.imageModel || $0.id == mediaOptions.imageModel }
+			?? imageModels.first
+	}
+
+	public var activeDefaultVideoModel: CloudModelOption? {
+		videoModels.first { $0.modelId == mediaOptions.videoModel || $0.id == mediaOptions.videoModel }
+			?? videoModels.first
+	}
+
 	public init(
 		settings: KeyValueStore,
 		secrets: KeyValueStore,
@@ -95,8 +138,16 @@ public final class CloudChatModel {
 		self.secrets = secrets
 		self.api = api
 		self.deviceName = deviceName
+		self.pushRoute = settings.get(Self.pushRouteKey).flatMap(RemotePush.validRoute)
 		self.serverUrl = CloudOAuthPKCE.normalizeServerURL(settings.get(Self.serverUrlKey) ?? defaultCloudServerUrl)
-		self.selectedModelId = settings.get(Self.modelIdKey) ?? ""
+		let legacyModel = settings.get(Self.modelIdKey) ?? ""
+		let savedDefaultText = settings.get(Self.defaultTextModelKey)?.nilIfEmpty ?? legacyModel
+		self.defaultTextModelId = savedDefaultText
+		self.selectedModelId = legacyModel.isEmpty ? savedDefaultText : legacyModel
+		self.mediaOptions = CloudMediaOptions(
+			imageModel: settings.get(Self.defaultImageModelKey) ?? "",
+			videoModel: settings.get(Self.defaultVideoModelKey) ?? ""
+		)
 		self.mode = settings.get(Self.appModeKey).flatMap(AppMode.init(rawValue:)) ?? defaultMode
 		self.defaultSystemPrompt = settings.get(Self.defaultSystemPromptKey) ?? ""
 		self.reasoningEffort = settings.get(Self.reasoningEffortKey).flatMap(CloudReasoningEffort.init(rawValue:)) ?? .auto
@@ -182,11 +233,88 @@ public final class CloudChatModel {
 	public func setCloudMemoryEnabled(_ enabled: Bool) {
 		cloudMemoryEnabled = enabled
 		settings.set(Self.cloudMemoryEnabledKey, enabled ? "true" : "false")
+		pushCloudMemory()
 	}
 
 	public func setCloudMemoryText(_ text: String) {
 		cloudMemoryText = text
 		settings.set(Self.cloudMemoryTextKey, text)
+		pushCloudMemory()
+	}
+
+	public func refreshCloudMemory() {
+		guard authenticated else { return }
+		Task {
+			if let remote = try? await withAuth({ try await self.api.fetchCloudMemory(serverUrl: self.serverUrl, accessToken: $0) }) {
+				cloudMemoryEnabled = remote.enabled
+				cloudMemoryText = remote.content
+				settings.set(Self.cloudMemoryEnabledKey, remote.enabled ? "true" : "false")
+				settings.set(Self.cloudMemoryTextKey, remote.content)
+			}
+		}
+	}
+
+	private func pushCloudMemory() {
+		guard authenticated else { return }
+		let enabled = cloudMemoryEnabled
+		let content = cloudMemoryText
+		Task {
+			_ = try? await withAuth({ try await self.api.updateCloudMemory(serverUrl: self.serverUrl, accessToken: $0, enabled: enabled, content: content) })
+		}
+	}
+
+	public func uploadAttachmentAsset(name: String, mimeType: String, data: Data, kind: String = "file") async throws -> CloudAttachment {
+		let convId = activeConversationId
+		let uploaded = try await withAuth { token in
+			try await self.api.uploadCloudAsset(
+				serverUrl: self.serverUrl,
+				accessToken: token,
+				conversationId: convId,
+				kind: kind,
+				name: name,
+				mimeType: mimeType,
+				data: data
+			)
+		}
+		return CloudAttachment(
+			kind: uploaded.kind,
+			name: uploaded.name,
+			mimeType: uploaded.mimeType,
+			textContent: uploaded.textContent,
+			textStatus: uploaded.textStatus,
+			assetId: uploaded.id,
+			assetUrl: uploaded.assetUrl,
+			sizeBytes: uploaded.sizeBytes
+		)
+	}
+
+	public func deleteAccount(password: String) async throws {
+		try await withAuth { token in
+			try await self.api.deleteAccount(serverUrl: self.serverUrl, accessToken: token, password: password)
+		}
+		stopAllStreaming()
+		clearSession()
+	}
+
+	public func submitReport(
+		category: String,
+		conversationId: String? = nil,
+		messageId: String? = nil,
+		reason: String,
+		detail: String = ""
+	) async throws {
+		try await withAuth { token in
+			try await self.api.submitReport(
+				serverUrl: self.serverUrl,
+				accessToken: token,
+				category: category,
+				conversationId: conversationId,
+				messageId: messageId,
+				reason: reason,
+				detail: detail,
+				platform: "ios"
+			)
+		}
 	}
 
 	public func start() {
@@ -427,6 +555,8 @@ public final class CloudChatModel {
 		ready = true
 		error = nil
 		refreshWorkspace()
+		// Complete sign-in with a selected model when available, independent of the other refreshes.
+		await modelRefresh?.value
 	}
 
 	public func refreshWorkspace() {
@@ -436,30 +566,130 @@ public final class CloudChatModel {
 				subscription = sub
 			}
 		}
-		Task {
-			if let fetched = try? await withAuth({ try await self.api.fetchModels(serverUrl: self.serverUrl, accessToken: $0) }) {
-				models = fetched
-				if !fetched.contains(where: { $0.modelId == selectedModelId || $0.id == selectedModelId }),
-				   let first = fetched.first(where: { $0.category == "text" }) ?? fetched.first
-				{
-					selectedModelId = first.modelId
-					settings.set(Self.modelIdKey, first.modelId)
-				}
-				if mediaOptions.imageModel.isEmpty, let imgFirst = fetched.first(where: { $0.category == "image" }) {
-					mediaOptions.imageModel = imgFirst.modelId
-				}
-				if mediaOptions.videoModel.isEmpty, let vidFirst = fetched.first(where: { $0.category == "video" }) {
-					mediaOptions.videoModel = vidFirst.modelId
-				}
-			}
-		}
+		refreshModels()
 		refreshConversations()
 		refreshOnlineDesktops()
+		refreshCloudMemory()
 		Task {
 			if let skills = try? await withAuth({ try await self.api.fetchMarketSkills(serverUrl: self.serverUrl, accessToken: $0) }) {
 				marketSkills = skills
 			}
 		}
+	}
+
+	@discardableResult
+	private func refreshModels() -> Task<Void, Never> {
+		if let modelRefresh { return modelRefresh }
+		let task = Task {
+			defer { if !Task.isCancelled { modelRefresh = nil } }
+			if let fetched = try? await withAuth({ try await self.api.fetchModels(serverUrl: self.serverUrl, accessToken: $0) }),
+			   !Task.isCancelled, authenticated {
+				models = fetched
+				if !fetched.contains(where: { $0.category == "text" && ($0.modelId == defaultTextModelId || $0.id == defaultTextModelId) }),
+				   let firstText = fetched.first(where: { $0.category == "text" }) ?? fetched.first
+				{
+					defaultTextModelId = firstText.modelId
+					settings.set(Self.defaultTextModelKey, firstText.modelId)
+				}
+				if !fetched.contains(where: { $0.modelId == selectedModelId || $0.id == selectedModelId }) {
+					let nextSelected = defaultTextModelId.isEmpty
+						? ((fetched.first(where: { $0.category == "text" }) ?? fetched.first)?.modelId ?? "")
+						: defaultTextModelId
+					if !nextSelected.isEmpty {
+						selectedModelId = nextSelected
+						settings.set(Self.modelIdKey, nextSelected)
+					}
+				}
+				if mediaOptions.imageModel.isEmpty || !fetched.contains(where: { $0.category == "image" && ($0.modelId == mediaOptions.imageModel || $0.id == mediaOptions.imageModel) }),
+				   let imgFirst = fetched.first(where: { $0.category == "image" })
+				{
+					mediaOptions.imageModel = imgFirst.modelId
+					settings.set(Self.defaultImageModelKey, imgFirst.modelId)
+				}
+				if mediaOptions.videoModel.isEmpty || !fetched.contains(where: { $0.category == "video" && ($0.modelId == mediaOptions.videoModel || $0.id == mediaOptions.videoModel) }),
+				   let vidFirst = fetched.first(where: { $0.category == "video" })
+				{
+					mediaOptions.videoModel = vidFirst.modelId
+					settings.set(Self.defaultVideoModelKey, vidFirst.modelId)
+				}
+			}
+		}
+		modelRefresh = task
+		return task
+	}
+
+	@discardableResult
+	public func addDraftAttachment(name: String, mimeType: String, data: Data) -> Bool {
+		guard authenticated else { return false }
+		guard draftAttachments.count < CloudDraftAttachment.maxCount else {
+			error = L10n.Chat.attachTooMany(CloudDraftAttachment.maxCount)
+			return false
+		}
+		guard !data.isEmpty, data.count <= CloudDraftAttachment.maxBytes else {
+			error = L10n.MouliUI.cloudFileInvalid
+			return false
+		}
+		draftAttachments.append(CloudDraftAttachment(name: name, mimeType: mimeType, data: data))
+		return true
+	}
+
+	public func removeDraftAttachment(_ id: UUID) {
+		draftAttachments.removeAll { $0.id == id }
+		draftAssets.removeValue(forKey: id)
+	}
+
+	public func sendDraft() async {
+		guard authenticated, !streaming, !preparingDraft, !loadingMessages else { return }
+		let text = draftText
+		let files = draftAttachments
+		let generation = draftTarget
+		let target = activeConversationId
+		let account = user?.id
+		let server = serverUrl
+		func stillCurrent() -> Bool {
+			!Task.isCancelled && generation == draftTarget && authenticated && !streaming && account == user?.id && serverUrl == server &&
+				activeConversationId == target && draftText == text && files.map(\.id) == draftAttachments.map(\.id)
+		}
+		preparingDraft = true
+		error = nil
+		lastErrorIsQuota = false
+		defer { if generation == draftTarget { preparingDraft = false } }
+		let originalBytes = files.reduce(0) { $0 + $1.historyBytes }
+		guard originalBytes <= 2_000_000 else {
+			error = L10n.MouliUI.cloudUploadBudget
+			return
+		}
+		if activeModel == nil { await refreshModels().value }
+		guard stillCurrent() else { return }
+		guard activeModel != nil else {
+			error = L10n.Cloud.noModels
+			return
+		}
+		var attachments: [CloudAttachment] = []
+		do {
+			for file in files {
+				if let ready = draftAssets[file.id] ?? file.inline {
+					attachments.append(ready)
+				} else {
+					let uploaded = try await uploadAttachmentAsset(name: file.name, mimeType: file.mimeType, data: file.data, kind: file.kind)
+					guard stillCurrent() else { return }
+					draftAssets[file.id] = uploaded
+					attachments.append(uploaded)
+				}
+			}
+		} catch {
+			if stillCurrent() { self.error = L10n.MouliUI.cloudUploadFailed }
+			return
+		}
+		let extractedBytes = attachments.reduce(0) { $0 + ($1.assetId.isEmpty ? 0 : $1.textContent.cloudHistoryBytes) }
+		guard originalBytes + extractedBytes <= 2_000_000 else {
+			error = L10n.MouliUI.cloudUploadBudget
+			return
+		}
+		guard sendMessage(text, attachments: attachments) else { return }
+		setDraftText("")
+		draftAttachments.removeAll()
+		draftAssets.removeAll()
 	}
 
 	public func setDraftText(_ text: String) {
@@ -513,28 +743,91 @@ public final class CloudChatModel {
 		}
 	}
 
+	public func setDefaultTextModel(_ modelId: String) {
+		let clean = modelId.trimmingCharacters(in: .whitespacesAndNewlines)
+		defaultTextModelId = clean
+		if clean.isEmpty {
+			settings.remove(Self.defaultTextModelKey)
+		} else {
+			settings.set(Self.defaultTextModelKey, clean)
+		}
+		if activeConversationId == nil || selectedModelId.isEmpty {
+			selectedModelId = clean
+			settings.set(Self.modelIdKey, clean)
+		}
+	}
+
+	public func setDefaultImageModel(_ modelId: String) {
+		let clean = modelId.trimmingCharacters(in: .whitespacesAndNewlines)
+		mediaOptions.imageModel = clean
+		if clean.isEmpty {
+			settings.remove(Self.defaultImageModelKey)
+		} else {
+			settings.set(Self.defaultImageModelKey, clean)
+		}
+	}
+
+	public func setDefaultVideoModel(_ modelId: String) {
+		let clean = modelId.trimmingCharacters(in: .whitespacesAndNewlines)
+		mediaOptions.videoModel = clean
+		if clean.isEmpty {
+			settings.remove(Self.defaultVideoModelKey)
+		} else {
+			settings.set(Self.defaultVideoModelKey, clean)
+		}
+	}
+
+	private func invalidateDraftTarget() {
+		draftTarget = UUID()
+		preparingDraft = false
+		draftAssets.removeAll()
+	}
+
 	public func newConversation() {
-		stopStreaming()
+		invalidateDraftTarget()
 		activeConversationId = nil
 		messages = []
+		streaming = false
+		loadingMessages = false
+		if !defaultTextModelId.isEmpty {
+			selectedModelId = defaultTextModelId
+		}
 		error = nil
 	}
 
 	public func selectConversation(_ id: String) {
 		if id == activeConversationId && !messages.isEmpty { return }
-		stopStreaming()
+		invalidateDraftTarget()
+		if let running = activeRuns[id] {
+			activeConversationId = id
+			loadingMessages = false
+			messages = running.messages
+			streaming = true
+			if let convModel = conversations.first(where: { $0.id == id })?.model, !convModel.isEmpty {
+				selectedModelId = convModel
+			}
+			error = nil
+			return
+		}
 		activeConversationId = id
 		messages = []
+		streaming = false
 		loadingMessages = true
 		error = nil
 		Task {
-			defer { loadingMessages = false }
+			defer { if activeConversationId == id { loadingMessages = false } }
 			do {
 				let (conv, loaded) = try await withAuth { token in
 					try await self.api.getConversation(serverUrl: self.serverUrl, accessToken: token, conversationId: id)
 				}
 				guard activeConversationId == id else { return }
-				messages = loaded
+				if let running = activeRuns[id] {
+					messages = running.messages
+					streaming = true
+				} else {
+					messages = loaded
+					streaming = false
+				}
 				if !conv.model.isEmpty { selectedModelId = conv.model }
 				resumePendingMediaTasks(conversationId: id)
 			} catch {
@@ -552,6 +845,12 @@ public final class CloudChatModel {
 
 	public func setMediaOptions(_ next: CloudMediaOptions) {
 		mediaOptions = next
+		if !next.imageModel.isEmpty {
+			settings.set(Self.defaultImageModelKey, next.imageModel)
+		}
+		if !next.videoModel.isEmpty {
+			settings.set(Self.defaultVideoModelKey, next.videoModel)
+		}
 	}
 
 	public func setWebSearchEnabled(_ enabled: Bool) {
@@ -626,14 +925,14 @@ public final class CloudChatModel {
 		return list + [next]
 	}
 
-	public func sendMessage(_ rawText: String, attachments: [CloudAttachment] = []) {
+	@discardableResult
+	public func sendMessage(_ rawText: String, attachments: [CloudAttachment] = []) -> Bool {
 		let text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
-		guard (!text.isEmpty || !attachments.isEmpty), !streaming, authenticated else { return }
-		let modelId = activeModel?.modelId ?? selectedModelId
-		guard !modelId.isEmpty else {
+		guard (!text.isEmpty || !attachments.isEmpty), !streaming, authenticated else { return false }
+		guard let modelId = activeModel?.modelId, !modelId.isEmpty else {
 			error = L10n.Cloud.noModels
 			lastErrorIsQuota = false
-			return
+			return false
 		}
 		let isImageModel = activeModel?.category == "image"
 		let isVideoModel = activeModel?.category == "video"
@@ -666,29 +965,47 @@ public final class CloudChatModel {
 		}
 		let effort = reasoningEffort
 
-		messages.append(userMsg)
-		messages.append(placeholder)
+		let initialConvId = activeConversationId
+		let initialMessages = messages + [userMsg, placeholder]
+		let run = ActiveCloudRun(convId: initialConvId, assistantId: assistantId, messages: initialMessages)
+		var runKey = initialConvId ?? "pending_\(assistantId)"
+		activeRuns[runKey] = run
+
+		messages = initialMessages
 		streaming = true
 		error = nil
 		lastErrorIsQuota = false
 
-		streamTask = Task {
-			var convId = activeConversationId
+		run.task = Task {
+			var convId = initialConvId
 			var contentAcc = ""
 			var reasoningAcc = ""
 			var generatedAttachments: [CloudAttachment] = []
 			var toolCallsAcc: [CloudToolCallRecord] = []
+			@MainActor func isViewingThisRun() -> Bool {
+				if let convId { return activeConversationId == convId }
+				return activeConversationId == nil
+			}
 			defer {
-				streaming = false
-				streamTask = nil
+				activeRuns.removeValue(forKey: runKey)
+				if isViewingThisRun() {
+					streaming = false
+				}
 			}
 			do {
 				if convId == nil {
 					let created = try await withAuth { token in
 						try await self.api.createConversation(serverUrl: self.serverUrl, accessToken: token, model: modelId, title: "", systemPrompt: self.defaultSystemPrompt)
 					}
+					let wasViewingPending = activeConversationId == nil
 					convId = created.id
-					activeConversationId = created.id
+					activeRuns.removeValue(forKey: runKey)
+					runKey = created.id
+					run.convId = created.id
+					activeRuns[runKey] = run
+					if wasViewingPending {
+						activeConversationId = created.id
+					}
 					let nextList = [created] + conversations.filter { $0.id != created.id }
 					conversations = nextList
 					saveCachedConversations(nextList)
@@ -705,22 +1022,24 @@ public final class CloudChatModel {
 							systemPrompt: effectiveSystemPrompt,
 							reasoningEffort: effort,
 							webSearchEnabled: activeWebSearch,
-							mediaOptions: activeMedia
+							mediaOptions: activeMedia,
+							userMessageId: userMsg.id,
+							assistantMessageId: assistantId
 						) { event in
 							switch event {
 							case let .thinking(delta):
 								reasoningAcc += delta
-								self.updateMessage(id: assistantId, content: contentAcc, reasoning: reasoningAcc, attachments: generatedAttachments, toolCalls: toolCallsAcc, streaming: true)
+								self.updateRunMessage(run, content: contentAcc, reasoning: reasoningAcc, attachments: generatedAttachments, toolCalls: toolCallsAcc, streaming: true)
 							case let .text(delta):
 								contentAcc += delta
-								self.updateMessage(id: assistantId, content: contentAcc, reasoning: reasoningAcc, attachments: generatedAttachments, toolCalls: toolCallsAcc, streaming: true)
+								self.updateRunMessage(run, content: contentAcc, reasoning: reasoningAcc, attachments: generatedAttachments, toolCalls: toolCallsAcc, streaming: true)
 							case let .toolCall(id, name, _):
 								if let idx = toolCallsAcc.firstIndex(where: { $0.id == id }) {
 									toolCallsAcc[idx].status = "running"
 								} else {
 									toolCallsAcc.append(CloudToolCallRecord(id: id, name: name, status: "running"))
 								}
-								self.updateMessage(id: assistantId, content: contentAcc, reasoning: reasoningAcc, attachments: generatedAttachments, toolCalls: toolCallsAcc, streaming: true)
+								self.updateRunMessage(run, content: contentAcc, reasoning: reasoningAcc, attachments: generatedAttachments, toolCalls: toolCallsAcc, streaming: true)
 							case let .toolProgress(id, name, status, progress, taskId, detail):
 								if let idx = toolCallsAcc.firstIndex(where: { $0.id == id }) {
 									toolCallsAcc[idx].status = status
@@ -730,7 +1049,7 @@ public final class CloudChatModel {
 								} else {
 									toolCallsAcc.append(CloudToolCallRecord(id: id, name: name, status: status, summary: detail, progress: progress, taskId: taskId))
 								}
-								self.updateMessage(id: assistantId, content: contentAcc, reasoning: reasoningAcc, attachments: generatedAttachments, toolCalls: toolCallsAcc, streaming: true)
+								self.updateRunMessage(run, content: contentAcc, reasoning: reasoningAcc, attachments: generatedAttachments, toolCalls: toolCallsAcc, streaming: true)
 							case let .toolResult(id, name, ok, summary, errMsg):
 								if let idx = toolCallsAcc.firstIndex(where: { $0.id == id }) {
 									toolCallsAcc[idx].status = ok ? "succeeded" : "failed"
@@ -740,20 +1059,21 @@ public final class CloudChatModel {
 								} else {
 									toolCallsAcc.append(CloudToolCallRecord(id: id, name: name, status: ok ? "succeeded" : "failed", summary: summary, progress: ok ? 1 : 0, error: errMsg))
 								}
-								self.updateMessage(id: assistantId, content: contentAcc, reasoning: reasoningAcc, attachments: generatedAttachments, toolCalls: toolCallsAcc, streaming: true)
+								self.updateRunMessage(run, content: contentAcc, reasoning: reasoningAcc, attachments: generatedAttachments, toolCalls: toolCallsAcc, streaming: true)
 							case let .artifact(att):
 								generatedAttachments = self.upsertAttachment(generatedAttachments, with: att)
-								self.updateMessage(id: assistantId, content: contentAcc, reasoning: reasoningAcc, attachments: generatedAttachments, toolCalls: toolCallsAcc, streaming: true)
+								self.updateRunMessage(run, content: contentAcc, reasoning: reasoningAcc, attachments: generatedAttachments, toolCalls: toolCallsAcc, streaming: true)
 							case let .error(_, message):
-								self.error = message
+								if isViewingThisRun() { self.error = message }
 							case .done:
 								break
 							}
 						}
 					}
-					updateMessage(id: assistantId, content: contentAcc, reasoning: reasoningAcc, attachments: generatedAttachments, toolCalls: toolCallsAcc, streaming: false)
+					updateRunMessage(run, content: contentAcc, reasoning: reasoningAcc, attachments: generatedAttachments, toolCalls: toolCallsAcc, streaming: false)
 				} catch let apiErr as CloudAPIError where apiErr.statusCode == 404 {
-					// Graceful fallback for older servers without /api/v1/cloud-agent/runs.
+					// Legacy chat completions cannot carry uploaded file references.
+					guard !userMsg.attachments.contains(where: { !$0.assetId.isEmpty }) else { throw apiErr }
 					if isImageModel || effectiveMode == .image {
 						let imgModel = !activeMedia.imageModel.isEmpty ? activeMedia.imageModel : (imageModels.first?.modelId ?? modelId)
 						let img = try await withAuth { token in
@@ -766,7 +1086,7 @@ public final class CloudChatModel {
 							)
 						}
 						generatedAttachments = [img]
-						updateMessage(id: assistantId, content: contentAcc, reasoning: reasoningAcc, attachments: generatedAttachments, toolCalls: toolCallsAcc, streaming: false)
+						updateRunMessage(run, content: contentAcc, reasoning: reasoningAcc, attachments: generatedAttachments, toolCalls: toolCallsAcc, streaming: false)
 					} else {
 						try await withAuth { token in
 							try await self.api.streamChatCompletion(
@@ -778,15 +1098,15 @@ public final class CloudChatModel {
 								reasoningEffort: effort,
 								onDelta: { delta in
 									contentAcc += delta
-									self.updateMessage(id: assistantId, content: contentAcc, reasoning: reasoningAcc, attachments: generatedAttachments, toolCalls: toolCallsAcc, streaming: true)
+									self.updateRunMessage(run, content: contentAcc, reasoning: reasoningAcc, attachments: generatedAttachments, toolCalls: toolCallsAcc, streaming: true)
 								},
 								onReasoningDelta: { delta in
 									reasoningAcc += delta
-									self.updateMessage(id: assistantId, content: contentAcc, reasoning: reasoningAcc, attachments: generatedAttachments, toolCalls: toolCallsAcc, streaming: true)
+									self.updateRunMessage(run, content: contentAcc, reasoning: reasoningAcc, attachments: generatedAttachments, toolCalls: toolCallsAcc, streaming: true)
 								}
 							)
 						}
-						updateMessage(id: assistantId, content: contentAcc, reasoning: reasoningAcc, attachments: generatedAttachments, toolCalls: toolCallsAcc, streaming: false)
+						updateRunMessage(run, content: contentAcc, reasoning: reasoningAcc, attachments: generatedAttachments, toolCalls: toolCallsAcc, streaming: false)
 					}
 				}
 				if let convId {
@@ -796,24 +1116,34 @@ public final class CloudChatModel {
 					}
 				}
 			} catch is CancellationError {
-				updateMessage(id: assistantId, content: contentAcc, reasoning: reasoningAcc, attachments: generatedAttachments, toolCalls: toolCallsAcc, streaming: false)
-				if let convId, (!contentAcc.isEmpty || !generatedAttachments.isEmpty) {
-					try? await persistTurn(conversationId: convId, userMsg: userMsg, assistantId: assistantId, content: contentAcc, reasoning: reasoningAcc, modelId: modelId, attachments: generatedAttachments, toolCalls: toolCallsAcc)
+				updateRunMessage(run, content: contentAcc, reasoning: reasoningAcc, attachments: generatedAttachments, toolCalls: toolCallsAcc, streaming: false)
+				if let convId, (!contentAcc.isEmpty || !generatedAttachments.isEmpty || !toolCallsAcc.isEmpty) {
+					let snapshotContent = contentAcc
+					let snapshotReasoning = reasoningAcc
+					let snapshotAtts = generatedAttachments
+					let snapshotTCs = toolCallsAcc
+					Task.detached { [self] in
+						try? await self.persistTurn(conversationId: convId, userMsg: userMsg, assistantId: assistantId, content: snapshotContent, reasoning: snapshotReasoning, modelId: modelId, attachments: snapshotAtts, toolCalls: snapshotTCs)
+					}
 				}
 			} catch {
 				let msg = error.localizedDescription
-				self.error = msg
-				self.lastErrorIsQuota = Self.isQuotaError(error)
-				if let idx = messages.firstIndex(where: { $0.id == assistantId }) {
-					messages[idx].streaming = false
-					messages[idx].content = contentAcc
-					messages[idx].reasoning = reasoningAcc
-					messages[idx].attachments = generatedAttachments
-					messages[idx].toolCalls = toolCallsAcc
-					messages[idx].error = msg
+				if let idx = run.messages.firstIndex(where: { $0.id == assistantId }) {
+					run.messages[idx].streaming = false
+					run.messages[idx].content = contentAcc
+					run.messages[idx].reasoning = reasoningAcc
+					run.messages[idx].attachments = generatedAttachments
+					run.messages[idx].toolCalls = toolCallsAcc
+					run.messages[idx].error = msg
+				}
+				if isViewingThisRun() {
+					self.error = msg
+					self.lastErrorIsQuota = Self.isQuotaError(error)
+					messages = run.messages
 				}
 			}
 		}
+		return true
 	}
 
 	public func regenerateFrom(_ assistantMessageId: String) {
@@ -834,7 +1164,7 @@ public final class CloudChatModel {
 					try await self.api.truncateConversation(serverUrl: self.serverUrl, accessToken: token, conversationId: convId, fromMessageId: messageId)
 				}
 			}
-			sendMessage(newText, attachments: original.attachments)
+			_ = sendMessage(newText, attachments: original.attachments)
 		}
 	}
 
@@ -904,18 +1234,31 @@ public final class CloudChatModel {
 		saveCachedConversations(nextList)
 	}
 
-	private func updateMessage(id: String, content: String, reasoning: String, attachments: [CloudAttachment] = [], toolCalls: [CloudToolCallRecord] = [], streaming: Bool) {
-		guard let idx = messages.firstIndex(where: { $0.id == id }) else { return }
-		messages[idx].content = content
-		messages[idx].reasoning = reasoning
-		if !attachments.isEmpty { messages[idx].attachments = attachments }
-		if !toolCalls.isEmpty { messages[idx].toolCalls = toolCalls }
-		messages[idx].streaming = streaming
+	private func updateRunMessage(_ run: ActiveCloudRun, content: String, reasoning: String, attachments: [CloudAttachment] = [], toolCalls: [CloudToolCallRecord] = [], streaming: Bool) {
+		guard let idx = run.messages.firstIndex(where: { $0.id == run.assistantId }) else { return }
+		run.messages[idx].content = content
+		run.messages[idx].reasoning = reasoning
+		if !attachments.isEmpty { run.messages[idx].attachments = attachments }
+		if !toolCalls.isEmpty { run.messages[idx].toolCalls = toolCalls }
+		run.messages[idx].streaming = streaming
+		let isViewing = run.convId != nil ? activeConversationId == run.convId : activeConversationId == nil
+		if isViewing {
+			messages = run.messages
+		}
 	}
 
 	public func stopStreaming() {
-		streamTask?.cancel()
-		streamTask = nil
+		if let activeId = activeConversationId {
+			activeRuns[activeId]?.task?.cancel()
+		} else {
+			activeRuns.values.first(where: { $0.convId == nil })?.task?.cancel()
+		}
+	}
+
+	public func stopAllStreaming() {
+		let tasks = activeRuns.values.compactMap(\.task)
+		activeRuns.removeAll()
+		tasks.forEach { $0.cancel() }
 	}
 
 	public func pinConversation(_ id: String, pinned: Bool) {
@@ -973,14 +1316,56 @@ public final class CloudChatModel {
 		}
 	}
 
+	public func enablePush(route: String, token: String, confirm: () async throws -> Void) async throws {
+		guard authenticated, let owner = user?.id, RemotePush.validRoute(route) != nil, !token.isEmpty else { throw PushProblem.invalid }
+		let refreshing = pushRoute == route
+		if !refreshing && pushRoute != nil { try await removePush() }
+		let url = serverUrl
+		let enabled = try await withAuth { access in
+			try await self.api.registerPush(serverUrl: url, accessToken: access, route: route, token: token)
+		}
+		guard authenticated, owner == user?.id, url == serverUrl else { throw PushProblem.invalid }
+		// Remember the address even during activation so a failed confirmation can be undone.
+		settings.set(Self.pushRouteKey, route)
+		pushRoute = route
+		do {
+			guard enabled else { throw PushProblem.unavailable }
+			try await confirm()
+		} catch {
+			// A reconnect can race the phone switching networks. Keep a previously confirmed opt-in.
+			if !refreshing && pushRoute == route && user?.id == owner { try await removePush() }
+			throw error
+		}
+	}
+
+	public func removePush() async throws {
+		guard let route = pushRoute else { return }
+		do {
+			try await withAuth { access in
+				try await self.api.removePush(serverUrl: self.serverUrl, accessToken: access, route: route)
+			}
+		} catch { throw PushProblem.removal }
+		if pushRoute == route {
+			settings.remove(Self.pushRouteKey)
+			pushRoute = nil
+		}
+	}
+
 	public func signOut() {
-		stopStreaming()
+		stopAllStreaming()
 		let access = accessTokenValue
 		let refresh = refreshTokenValue
 		let url = serverUrl
+		let registration = pushRoute
 		clearSession()
 		if let access, !access.isEmpty {
-			Task { await api.logout(serverUrl: url, accessToken: access, refreshToken: refresh) }
+			Task {
+				if let registration {
+					do { try await api.removePush(serverUrl: url, accessToken: access, route: registration) }
+					catch { self.error = L10n.Push.removeFailed }
+				}
+				await api.logout(serverUrl: url, accessToken: access, refreshToken: refresh)
+			}
 		}
 	}
 
@@ -1000,7 +1385,65 @@ public final class CloudChatModel {
 			|| msg.contains("insufficient") || msg.contains("余额") || msg.contains("配额") || msg.contains("额度")
 	}
 
+	public func refreshCloudResources() async {
+		guard authenticated else {
+			cloudResources = []
+			loadingResources = false
+			resourcesError = nil
+			return
+		}
+		loadingResources = true
+		resourcesError = nil
+		defer { loadingResources = false }
+		do {
+			let result = try await withAuth { token in
+				try await self.api.listCloudResources(
+					serverUrl: self.serverUrl,
+					accessToken: token,
+					category: "all",
+					query: "",
+					limit: 200,
+					offset: 0
+				)
+			}
+			cloudResources = result.assets
+		} catch {
+			resourcesError = error.localizedDescription
+		}
+	}
+
+	public func deleteCloudResource(_ assetId: String) async -> Bool {
+		guard authenticated else { return false }
+		do {
+			try await withAuth { token in
+				try await self.api.deleteCloudResource(serverUrl: self.serverUrl, accessToken: token, assetId: assetId)
+			}
+			cloudResources.removeAll { $0.id == assetId }
+			return true
+		} catch {
+			resourcesError = error.localizedDescription
+			return false
+		}
+	}
+
+	public func downloadCloudAssetData(url: String) async throws -> Data {
+		if url.hasPrefix("data:"), let comma = url.firstIndex(of: ",") {
+			let header = String(url[..<comma])
+			let payload = String(url[url.index(after: comma)...])
+			if header.contains(";base64"), let data = Data(base64Encoded: payload) {
+				return data
+			}
+			if let text = payload.removingPercentEncoding?.data(using: .utf8) {
+				return text
+			}
+		}
+		let token = authenticated ? accessTokenValue : nil
+		return try await api.downloadCloudBytes(url: url, accessToken: token)
+	}
+
 	private func clearSession() {
+		settings.remove(Self.pushRouteKey)
+		pushRoute = nil
 		cachedAccessToken = nil
 		cachedRefreshToken = nil
 		lastCompletedOAuthCode = nil
@@ -1009,12 +1452,18 @@ public final class CloudChatModel {
 		settings.remove(Self.cachedConversationsKey)
 		settings.remove(Self.draftTextKey)
 		draftText = ""
+		draftAttachments.removeAll()
+		invalidateDraftTarget()
+		modelRefresh?.cancel()
+		modelRefresh = nil
 		lastErrorIsQuota = false
 		authenticated = false
 		user = nil
 		subscription = nil
 		models = []
 		conversations = []
+		cloudResources = []
+		resourcesError = nil
 		activeConversationId = nil
 		messages = []
 		onlineDesktops = []

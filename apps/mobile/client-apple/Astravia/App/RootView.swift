@@ -16,6 +16,12 @@ enum Route: Hashable {
 	case automations
 	case abilities
 	case memory
+	case resources
+	case knowledge
+	case teams
+	case batchTasks
+	case projectManagement
+	case archivedSessions
 	case globalSearch
 	case appearance
 	case voiceSettings
@@ -26,6 +32,13 @@ enum Route: Hashable {
 /// Home as a drawer over it with its own stack.
 @Observable
 final class Router {
+	private let cloud: CloudChatModel
+	private(set) var sessionRequest = 0
+
+	init(cloud: CloudChatModel) {
+		self.cloud = cloud
+	}
+
 	var slot: Slot = .newSession()
 	/// Home's pages, kept while the drawer is closed so it reopens where it was left.
 	var path: [Route] = []
@@ -40,14 +53,15 @@ final class Router {
 	var showCloudAuth = false
 	/// The task board, a sheet over whatever is showing.
 	var showBoard = false
+	var showApprovals = false
 	/// Settings as a sheet on wide iPad windows, matching the task board.
 	var showSettings = false
 	/// Active modal feature page opened from the unified drawer.
 	var activeFeature: Route?
 	/// The computer's screen, full screen over everything.
 	var showRemote = false
-	/// Deferred presentation triggered from inside the Settings sheet once it finishes dismissing.
-	private var afterSettings: (() -> Void)?
+	/// Wait for the current sheet to dismiss before a destination opens another one.
+	private var afterSheet: (() -> Void)?
 
 	/// What New Session had when its start failed, put back when it reopens.
 	var failedStart: NewSessionStart?
@@ -83,47 +97,44 @@ final class Router {
 		activeFeature = route
 	}
 
+	private func afterCurrentSheet(_ action: @escaping () -> Void) {
+		guard showSettings || showApprovals || activeFeature != nil || showBoard || showCloudAuth || showPairing || showRemote || afterSheet != nil else {
+			action()
+			return
+		}
+		closePresentations()
+		afterSheet = action
+	}
+
+	func sheetDismissed() {
+		let next = afterSheet
+		afterSheet = nil
+		next?()
+	}
+
 	func openCloudAuth() {
 		dismissKeyboard()
-		if showSettings {
-			afterSettings = { [weak self] in self?.showCloudAuth = true }
-			showSettings = false
-		} else {
-			showCloudAuth = true
-		}
+		afterCurrentSheet { [weak self] in self?.showCloudAuth = true }
 	}
 
 	func openPairing() {
 		dismissKeyboard()
-		if showSettings {
-			afterSettings = { [weak self] in self?.showPairing = true }
-			showSettings = false
-		} else {
-			showPairing = true
-		}
+		afterCurrentSheet { [weak self] in self?.showPairing = true }
 	}
 
-	func settingsDismissed() {
-		let next = afterSettings
-		afterSettings = nil
-		next?()
+	func openApprovals() {
+		dismissKeyboard()
+		afterCurrentSheet { [weak self] in self?.showApprovals = true }
 	}
 
 	func openBoard() {
 		dismissKeyboard()
-		showSettings = false
-		showBoard = true
+		afterCurrentSheet { [weak self] in self?.showBoard = true }
 	}
 
 	func openRemote() {
 		dismissKeyboard()
-		showBoard = false
-		if showSettings {
-			afterSettings = { [weak self] in self?.showRemote = true }
-			showSettings = false
-		} else {
-			showRemote = true
-		}
+		afterCurrentSheet { [weak self] in self?.showRemote = true }
 	}
 
 	/// From the board to Home's whole list.
@@ -140,7 +151,16 @@ final class Router {
 
 	/// Puts `sessionId`'s chat in the slot.
 	func show(_ sessionId: String) {
-		fill(.session(sessionId))
+		afterCurrentSheet { [weak self] in
+			guard let self else { return }
+			sessionRequest += 1
+			fill(.session(sessionId))
+		}
+	}
+
+	/// A deletion arriving in the background must not pull the user out of a cloud chat.
+	func clearDeletedSession() {
+		withoutAnimation { slot = .newSession() }
 	}
 
 	/// Back to New Session with what was typed, unless the user already left `sessionId`'s chat.
@@ -156,18 +176,27 @@ final class Router {
 			slot = .newSession()
 			path.removeAll()
 			drawerOpen = false
-			showBoard = false
-			showSettings = false
-			showRemote = false
-			afterSettings = nil
+			closePresentations()
 		}
+	}
+
+	private func closePresentations() {
+		afterSheet = nil
+		failedStart = nil
+		activeFeature = nil
+		showPairing = false
+		showCloudAuth = false
+		showRemote = false
+		showApprovals = false
+		showBoard = false
+		showSettings = false
 	}
 
 	/// The slot changes at once, under the drawer as it slides away.
 	private func fill(_ next: Slot) {
+		cloud.setMode(.computer)
 		withoutAnimation { slot = next }
-		showBoard = false
-		showSettings = false
+		closePresentations()
 		closeDrawer()
 	}
 
@@ -182,10 +211,13 @@ struct RootView: View {
 	@Environment(AppModel.self) private var model
 	@Environment(CloudChatModel.self) private var cloud
 	@Environment(SessionNotifier.self) private var notifier
-	@State private var router = Router()
+	@State private var router: Router
+
+	init(cloud: CloudChatModel) {
+		_router = State(initialValue: Router(cloud: cloud))
+	}
 
 	private var showCloudChat: Bool { cloud.mode == .cloud && cloud.authenticated }
-	private var useCloudDrawer: Bool { showCloudChat || (!model.paired && cloud.authenticated) }
 
 	var body: some View {
 		HomeDrawer(enabled: showCloudChat || cloud.authenticated || model.paired) {
@@ -197,17 +229,40 @@ struct RootView: View {
 					case let .newSession(projectCwd):
 						NewSessionView(projectCwd: projectCwd).id(router.slot)
 					case let .session(id):
-						SessionView(sessionId: id).id(id)
+						if let session = model.session(model.resolve(id)), session.worktree?.removed == true {
+							RemovedWorktreeView(session: session).id(id)
+						} else {
+							SessionView(sessionId: id).id(id)
+						}
 					}
 				}
 			}
 		} drawer: {
-			CloudDrawerView()
+			CloudDrawerView().id(model.desktop?.desktopIdentityKey)
+		}
+		.safeAreaInset(edge: .top, spacing: 0) {
+			if !model.approvals.items.isEmpty || model.approvals.problem != nil {
+				Button(action: router.openApprovals) {
+					HStack {
+						Label(L10n.Approvals.title, systemImage: "checkmark.shield")
+						Spacer()
+						if model.approvals.problem != nil { Image(systemName: "exclamationmark.circle") }
+						else { Text(model.approvals.items.count, format: .number) }
+						Image(systemName: "chevron.right")
+					}
+					.font(.subheadline.weight(.medium))
+					.padding(.horizontal)
+					.frame(minHeight: 44)
+					.background(Theme.blue.opacity(0.1))
+				}
+				.accessibilityIdentifier("approval-inbox")
+			}
 		}
 		.tint(Theme.ink)
 		.preferredColorScheme(preferredScheme)
 		.environment(\.chatFontScale, CGFloat(cloud.textScale.factor))
 		.environment(router)
+		.modifier(DesktopPushRouting(router: router))
 		.background {
 			if model.paired {
 				Group {
@@ -223,28 +278,31 @@ struct RootView: View {
 				.accessibilityHidden(true)
 			}
 		}
-		.sheet(isPresented: $router.showPairing, onDismiss: { model.cancelPairing() }) {
+		.sheet(isPresented: $router.showPairing, onDismiss: { model.cancelPairing(); router.sheetDismissed() }) {
 			PairView()
 				.environment(router)
 		}
-		.sheet(isPresented: $router.showCloudAuth) {
+		.sheet(isPresented: $router.showCloudAuth, onDismiss: { router.sheetDismissed() }) {
 			CloudAuthView {
 				router.showCloudAuth = false
 				cloud.setMode(.cloud)
 			}
 		}
-		.sheet(isPresented: $router.showBoard) {
+		.sheet(isPresented: $router.showApprovals, onDismiss: { router.sheetDismissed() }) {
+			ApprovalInboxView().id(model.desktop?.desktopIdentityKey)
+		}
+		.sheet(isPresented: $router.showBoard, onDismiss: { router.sheetDismissed() }) {
 			TaskBoardSheet()
 				.environment(router)
 		}
-		.sheet(isPresented: $router.showSettings, onDismiss: { router.settingsDismissed() }) {
+		.sheet(isPresented: $router.showSettings, onDismiss: { router.sheetDismissed() }) {
 			SettingsSheet()
 				.environment(router)
 		}
 		.sheet(item: Binding(
 			get: { router.activeFeature.map(FeatureSheetID.init) },
 			set: { router.activeFeature = $0?.route }
-		)) { item in
+		), onDismiss: { router.sheetDismissed() }) { item in
 			NavigationStack {
 				featureDestination(for: item.route)
 					.toolbar {
@@ -253,11 +311,12 @@ struct RootView: View {
 						}
 					}
 			}
+			.id(item.route == .projectManagement && model.online && model.link.desktop?.projectManagement == true)
 			.environment(router)
 			.presentationDragIndicator(.visible)
 			.presentationSizing(.page)
 		}
-		.fullScreenCover(isPresented: $router.showRemote) {
+		.fullScreenCover(isPresented: $router.showRemote, onDismiss: { router.sheetDismissed() }) {
 			RemoteDesktopScreen()
 		}
 		// Content fades out under every bar, as on iOS 26; iOS 27 otherwise draws a hard edge.
@@ -266,9 +325,9 @@ struct RootView: View {
 		.alert(model.lastError ?? "", isPresented: Binding(get: { model.lastError != nil }, set: { if !$0 { model.clearError() } })) {
 			Button(L10n.Common.confirm, role: .cancel) { model.clearError() }
 		}
-		.onChange(of: model.paired) { _, paired in
-			if !paired { router.reset() }
-			QuickActions.update(paired: paired)
+		.onChange(of: model.desktop?.desktopIdentityKey) { previous, _ in
+			if previous != nil { router.reset() }
+			QuickActions.update(paired: model.paired)
 		}
 		// The icon's menu asked for the screen; pairing comes first without a computer.
 		.onChange(of: QuickActions.shared.remoteRequested, initial: true) { _, requested in
@@ -279,6 +338,7 @@ struct RootView: View {
 		.onChange(of: model.ready) { _, ready in
 			guard ready else { return }
 			cloud.ensureValidStartupMode(paired: model.paired)
+			openRequestedSession()
 			QuickActions.update(paired: model.paired)
 			if QuickActions.shared.remoteRequested {
 				QuickActions.shared.remoteRequested = false
@@ -289,7 +349,7 @@ struct RootView: View {
 		.onChange(of: model.sessions.map(\.id)) { old, new in
 			guard case let .session(slotted) = router.slot else { return }
 			let id = model.resolve(slotted)
-			if old.contains(id), !new.contains(id) { router.startNewSession() }
+			if old.contains(id), !new.contains(id) { router.clearDeletedSession() }
 		}
 		#if DEBUG
 		// Screenshots of a chat without driving the UI: `-AstraviaOpenSession <id>` opens it once paired;
@@ -304,10 +364,8 @@ struct RootView: View {
 		}
 		#endif
 		// A notification or the Live Activity was tapped.
-		.onChange(of: notifier.requestedSession, initial: true) { _, sessionId in
-			guard let sessionId else { return }
-			notifier.requestedSession = nil
-			if model.paired { router.show(sessionId) }
+		.onChange(of: notifier.requestedSession, initial: true) { _, _ in
+			openRequestedSession()
 		}
 		.onOpenURL { url in
 			if url.scheme?.lowercased() == "astravia", url.host?.lowercased() == "oauth" {
@@ -320,7 +378,7 @@ struct RootView: View {
 				return
 			}
 			if let sessionId = SessionLink.sessionId(url) {
-				if model.paired { router.show(sessionId) }
+				notifier.requestedSession = sessionId
 				return
 			}
 			// Case-blind: a code-only QR code is upper case.
@@ -332,6 +390,12 @@ struct RootView: View {
 				}
 			}
 		}
+	}
+
+	private func openRequestedSession() {
+		guard model.ready, let sessionId = notifier.requestedSession else { return }
+		notifier.requestedSession = nil
+		if model.paired { router.show(sessionId) }
 	}
 
 	private var preferredScheme: ColorScheme? {
@@ -349,6 +413,12 @@ struct RootView: View {
 		case .automations: AutomationsView()
 		case .abilities: AbilitiesView()
 		case .memory: MemoryView()
+		case .resources: ResourceLibraryView()
+		case .knowledge: KnowledgeBaseView().id(model.desktop?.pairingId)
+		case .teams: AgentTeamsView()
+		case .batchTasks: BatchTasksView()
+		case .projectManagement: ProjectManagementView()
+		case .archivedSessions: ArchivedSessionsView()
 		case .globalSearch: GlobalSearchView()
 		case .appearance: AppearanceSettingsView()
 		case .voiceSettings: VoiceSettingsView()

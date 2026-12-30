@@ -4,7 +4,12 @@ import {
 	CODING_AGENT_PERMISSION_MODE_SET,
 	CODING_AGENT_PLAN_MODE_STATE_READ,
 } from "@astravia/coding-agent/session-extensions";
-import type { PromptRequest, RuntimeHost, SessionExecutionMode } from "@astravia/runtime-core";
+import type {
+	PromptRequest,
+	RuntimeHost,
+	RuntimeTurnPromptOutcome,
+	SessionExecutionMode,
+} from "@astravia/runtime-core";
 import { prepareInputPrompt } from "../../renderer/shared/lib/input-tokens/prepare.js";
 import type { AutomationSuspendReason, ScheduledTask, TaskExecutionRecord } from "../../shared/automation.js";
 import { formatScheduleSessionName } from "../../shared/scheduled-session.js";
@@ -16,13 +21,13 @@ import {
 import { isConversationCwd } from "../conversations/session-paths.js";
 import { mainT } from "../i18n/index.js";
 import { readDesktopConfig } from "../ipc/fs.js";
-import { emitTaskEvent } from "../ipc/scheduler.js";
 import { getAppLogger } from "../logger.js";
 import { getDesktopModelSettingsService } from "../models/model-settings-host.js";
 import { sameProjectPath } from "../projects/project-path.js";
 import { yieldToEventLoop } from "../utils/yield.js";
 import { notifyAutomationFinished } from "./automation-notifier.js";
 import { runAutomationPrecheck } from "./precheck-runner.js";
+import { emitTaskEvent } from "./task-events.js";
 import { generateId, updateTask, updateTaskLastRun, writeRecord } from "./task-storage.js";
 
 const log = getAppLogger("scheduler");
@@ -31,6 +36,7 @@ const log = getAppLogger("scheduler");
 const BUSY_POLL_MS = 2_000;
 
 interface ExecutingTask {
+	readonly recordId: string;
 	sessionId?: string;
 	runtime: RuntimeHost;
 	readonly controller: AbortController;
@@ -97,23 +103,21 @@ async function executeTaskInner(task: ScheduledTask, runtime: RuntimeHost, optio
 		return;
 	}
 
-	const executing: ExecutingTask = { runtime, controller: new AbortController() };
+	let record = baseRecord(task, startedAt);
+	const executing: ExecutingTask = { runtime, controller: new AbortController(), recordId: record.id };
 	executingTasks.set(task.id, executing);
-	let record: TaskExecutionRecord = baseRecord(task, startedAt);
+	const { signal } = executing.controller;
 	let reply = "";
 	try {
 		const invalidTarget = await findInvalidTarget(task);
+		signal.throwIfAborted();
 		if (invalidTarget) {
 			await suspendTask(task, invalidTarget, options);
 			throw new Error(mainT(`automation:suspended.${invalidTarget}`));
 		}
 
 		if (task.precheck) {
-			const precheck = await runAutomationPrecheck(
-				task.precheck,
-				task.runTarget.projectCwd,
-				executing.controller.signal,
-			);
+			const precheck = await runAutomationPrecheck(task.precheck, task.runTarget.projectCwd, signal);
 			if (precheck.kind === "skip") {
 				const completedAt = Date.now();
 				record = {
@@ -149,7 +153,9 @@ async function executeTaskInner(task: ScheduledTask, runtime: RuntimeHost, optio
 			}
 		}
 
+		signal.throwIfAborted();
 		const session = await acquireSession(task);
+		signal.throwIfAborted();
 		executing.sessionId = session.sessionId;
 		record = { ...record, sessionId: session.sessionId, sessionPath: session.sessionPath, cwd: session.cwd };
 		recordAutomationRunStarted();
@@ -177,13 +183,16 @@ async function executeTaskInner(task: ScheduledTask, runtime: RuntimeHost, optio
 		});
 
 		// 绑定会话里用户可能正在聊天：排在当前这一轮之后，不打断也不跳过。
-		await waitForSessionIdle(runtime, session.sessionId, executing.controller.signal);
+		await waitForSessionIdle(runtime, session.sessionId, signal);
 		// 自动化这一轮是后台重活：让出事件循环，避免与批量任务/其它会话并发时占住主进程。
 		await yieldToEventLoop();
-		const outcome = await withUnattendedSessionModes(runtime, session.sessionId, async () =>
-			runtime.prompt(session.sessionId, await buildPromptRequest(task)),
+		const request = await buildPromptRequest(task);
+		signal.throwIfAborted();
+		// 只有运行时知道本轮何时取得了会话，等待时取消不能误停用户自己的回合。
+		const outcome = await withUnattendedSessionModes(runtime, session.sessionId, () =>
+			runtime.promptWhenAvailable(session.sessionId, request, signal),
 		);
-		reply = readLastAssistantText(runtime, session.sessionId);
+		reply = readLastAssistantText(runtime, session.sessionId, outcome);
 		const completedAt = Date.now();
 		record = {
 			...record,
@@ -201,7 +210,7 @@ async function executeTaskInner(task: ScheduledTask, runtime: RuntimeHost, optio
 		const completedAt = Date.now();
 		record = {
 			...record,
-			status: executing.controller.signal.aborted ? "aborted" : "failed",
+			status: signal.aborted ? "aborted" : "failed",
 			error: error instanceof Error ? error.message : String(error),
 			completedAt,
 			durationMs: completedAt - startedAt,
@@ -263,11 +272,21 @@ async function bindCreatedSession(
 ): Promise<void> {
 	// 会话文件在首轮回复后才落盘；没落盘就保持未绑定，下次再新建，避免绑定到不存在的文件。
 	if (!existsSync(sessionPath)) return;
-	const updated = await updateTask(task.id, (current) =>
-		current.runTarget.mode === "same-session" && current.runTarget.sessionPath === null
-			? { ...current, runTarget: { ...current.runTarget, sessionPath } }
-			: current,
-	);
+	const updated = await updateTask(task.id, (current) => {
+		// An edit can change where or as whom the next run should start while the first turn is running.
+		if (
+			current.runTarget.mode !== "same-session" ||
+			current.runTarget.sessionPath !== null ||
+			!sameProjectPath(current.runTarget.projectCwd, task.runTarget.projectCwd) ||
+			current.agentProfileId !== task.agentProfileId
+		)
+			return current;
+		return {
+			...current,
+			runTarget: { ...current.runTarget, sessionPath },
+			updatedAt: Math.max(Date.now(), current.updatedAt + 1),
+		};
+	});
 	if (updated) options.onTaskChanged?.(updated);
 }
 
@@ -374,9 +393,18 @@ async function withUnattendedSessionModes<T>(
 	}
 }
 
-function readLastAssistantText(runtime: RuntimeHost, sessionId: string): string {
+function readLastAssistantText(runtime: RuntimeHost, sessionId: string, outcome: RuntimeTurnPromptOutcome): string {
+	// A cancelled automation may have produced no answer in a previously active session.
+	if (outcome.status === "cancelled" && !outcome.turnId) return "";
 	try {
-		const messages = runtime.getMessages(sessionId);
+		const messages =
+			outcome.status === "cancelled"
+				? runtime
+						.getFullHistory(sessionId)
+						.flatMap((entry) =>
+							entry.type === "message" && entry.turnId === outcome.turnId ? [entry.message] : [],
+						)
+				: runtime.getMessages(sessionId);
 		for (let index = messages.length - 1; index >= 0; index--) {
 			const message = messages[index] as { role?: string; content?: unknown };
 			if (message.role !== "assistant") continue;
@@ -394,11 +422,16 @@ function readLastAssistantText(runtime: RuntimeHost, sessionId: string): string 
 	return "";
 }
 
-export async function abortTask(taskId: string): Promise<boolean> {
+export function getRunningTask(taskId: string): { recordId: string; stopping: boolean } | undefined {
+	const task = executingTasks.get(taskId);
+	return task && { recordId: task.recordId, stopping: task.controller.signal.aborted };
+}
+
+export async function abortTask(taskId: string, recordId?: string): Promise<boolean> {
 	const executing = executingTasks.get(taskId);
-	if (!executing) return false;
+	if (!executing || executing.controller.signal.aborted || (recordId !== undefined && executing.recordId !== recordId))
+		return false;
 	executing.controller.abort();
-	if (executing.sessionId) await executing.runtime.abort(executing.sessionId).catch(() => {});
 	return true;
 }
 

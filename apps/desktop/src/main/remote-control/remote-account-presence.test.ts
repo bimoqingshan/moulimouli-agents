@@ -3,7 +3,7 @@ import type { CloudBridge } from "../cloud-bridge.js";
 import { RemoteAccountPresence } from "./remote-account-presence.js";
 
 function fakeBridge(signedIn = true) {
-	const requestGateway = vi.fn(async () => ({ ok: true, status: 200, code: 0, message: "", data: {} }));
+	const requestGateway = vi.fn(async () => ({ ok: true, status: 200, code: 0, message: "" }));
 	const bridge: CloudBridge = {
 		fetchRemoteProviders: vi.fn(async () => ({ providers: {} })),
 		requestGateway,

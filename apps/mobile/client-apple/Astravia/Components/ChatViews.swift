@@ -156,6 +156,8 @@ private func computeArgsSummary(_ args: String) -> String {
 
 struct ToolCardView: View {
 	var tool: ToolCard
+	@Environment(\.toolOutputSession) private var sessionId
+	@State private var showingOutput = false
 	@State private var open = false
 	@Environment(\.openURL) private var openURL
 
@@ -197,15 +199,24 @@ struct ToolCardView: View {
 				.contentShape(Rectangle())
 			}
 			.buttonStyle(.plain)
-			if open, let detail, !detail.isEmpty {
+			.accessibilityIdentifier("tool.card.\(tool.toolCallId)")
+			if open {
 				Rectangle().fill(Theme.line).frame(height: 1)
 				VStack(alignment: .leading, spacing: 8) {
-					Text(detail)
-						.font(.mono(12))
-						.lineSpacing(4)
-						.foregroundStyle(Theme.ink2)
-						.lineLimit(30)
-						.textSelection(.enabled)
+					if let detail, !detail.isEmpty {
+						Text(detail)
+							.font(.mono(12))
+							.lineSpacing(4)
+							.foregroundStyle(Theme.ink2)
+							.lineLimit(30)
+							.textSelection(.enabled)
+					}
+					if let sessionId, tool.status == .done || tool.status == .failed {
+						Button(L10n.ToolOutput.open, systemImage: "doc.text.magnifyingglass") { showingOutput = true }
+							.font(.subheadline)
+							.accessibilityIdentifier("tool.output.open")
+							.sheet(isPresented: $showingOutput) { ToolOutputView(sessionId: sessionId, tool: tool) }
+					}
 					if let duration = tool.durationMs {
 						Text("\(Int(duration.rounded())) ms").font(.mono(11)).foregroundStyle(Theme.faint)
 					}
@@ -365,8 +376,8 @@ struct TurnHeader: View {
 
 	var body: some View {
 		HStack(spacing: 8) {
-			BotAvatar(size: 22)
-			Text("Astravia").font(.subheadline.weight(.semibold))
+			MouliBrandAvatar(size: 22, showBackdrop: true)
+			Text(L10n.appName).font(.subheadline.weight(.semibold))
 			if let startedAt {
 				Text(TimeFormat.relative(startedAt)).font(.caption).foregroundStyle(.secondary)
 			}
@@ -595,6 +606,7 @@ final class ScrollActivity {
 
 extension EnvironmentValues {
 	@Entry var scrollActivity: ScrollActivity? = nil
+	@Entry var toolOutputSession: String? = nil
 }
 
 /// Holds a `StreamReveal` across frames. Advancing is not observed, so frames

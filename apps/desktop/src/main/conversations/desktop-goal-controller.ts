@@ -19,18 +19,39 @@ export class DesktopGoalController {
 	}
 
 	async start(sessionId: string, objective: string): Promise<CodingAgentGoalState> {
-		const goal = await this.runtime.invokeSessionExtension(sessionId, CODING_AGENT_GOAL_CREATE, {
-			objective,
-		});
+		const { goal, completion } = await this.begin(sessionId, { action: "start", objective });
+		await completion;
+		return goal;
+	}
+
+	/** Remote callers acknowledge persistence immediately. IPC still awaits the turn. */
+	async begin(
+		sessionId: string,
+		command: { action: "start"; objective: string } | { action: "resume"; goalId: string },
+	) {
+		const goal =
+			command.action === "start"
+				? await this.runtime.invokeSessionExtension(sessionId, CODING_AGENT_GOAL_CREATE, {
+						objective: command.objective,
+					})
+				: await this.runtime.invokeSessionExtension(sessionId, CODING_AGENT_GOAL_UPDATE, {
+						goalId: command.goalId,
+						status: "active",
+					});
+		return { goal, completion: this.continueGoal(sessionId, goal.goalId, command.action) };
+	}
+
+	private async continueGoal(sessionId: string, goalId: string, action: "start" | "resume"): Promise<void> {
 		try {
-			if (!this.runtime.getState(sessionId).isStreaming) await this.runtime.continue(sessionId);
-			return goal;
+			if (action === "resume" || !this.runtime.getState(sessionId).isStreaming)
+				await this.runtime.continue(sessionId);
 		} catch (error) {
+			// The user may have paused or removed the goal while the turn was running.
 			await this.runtime
 				.invokeSessionExtension(sessionId, CODING_AGENT_GOAL_UPDATE, {
-					goalId: goal.goalId,
+					goalId,
 					status: "paused",
-					statusDetail: "The session could not start",
+					statusDetail: action === "start" ? "The session could not start" : "The session could not resume",
 				})
 				.catch(() => undefined);
 			throw error;
@@ -47,23 +68,9 @@ export class DesktopGoalController {
 	}
 
 	async resume(sessionId: string, goalId: string): Promise<CodingAgentGoalState> {
-		const goal = await this.runtime.invokeSessionExtension(sessionId, CODING_AGENT_GOAL_UPDATE, {
-			goalId,
-			status: "active",
-		});
-		try {
-			await this.runtime.continue(sessionId);
-			return goal;
-		} catch (error) {
-			await this.runtime
-				.invokeSessionExtension(sessionId, CODING_AGENT_GOAL_UPDATE, {
-					goalId,
-					status: "paused",
-					statusDetail: "The session could not resume",
-				})
-				.catch(() => undefined);
-			throw error;
-		}
+		const { goal, completion } = await this.begin(sessionId, { action: "resume", goalId });
+		await completion;
+		return goal;
 	}
 
 	async clear(sessionId: string, goalId: string): Promise<null> {

@@ -50,6 +50,8 @@ public protocol CloudAPI: Sendable {
 		reasoningEffort: CloudReasoningEffort,
 		webSearchEnabled: Bool,
 		mediaOptions: CloudMediaOptions,
+		userMessageId: String,
+		assistantMessageId: String,
 		onEvent: @MainActor (CloudAgentEvent) -> Void
 	) async throws
 	func pollMediaTask(
@@ -59,12 +61,110 @@ public protocol CloudAPI: Sendable {
 		protocolName: String,
 		conversationId: String?
 	) async throws -> CloudMediaTaskPollResult
+	func listCloudResources(
+		serverUrl: String,
+		accessToken: String,
+		category: String,
+		query: String,
+		limit: Int,
+		offset: Int
+	) async throws -> CloudResourceListResult
+	func deleteCloudResource(
+		serverUrl: String,
+		accessToken: String,
+		assetId: String
+	) async throws
+	func uploadCloudAsset(
+		serverUrl: String,
+		accessToken: String,
+		conversationId: String?,
+		kind: String,
+		name: String,
+		mimeType: String,
+		data: Data
+	) async throws -> CloudUploadedAsset
+	func downloadCloudBytes(url: String, accessToken: String?) async throws -> Data
+	func deleteAccount(serverUrl: String, accessToken: String, password: String) async throws
+	func registerPush(serverUrl: String, accessToken: String, route: String, token: String) async throws -> Bool
+	func removePush(serverUrl: String, accessToken: String, route: String) async throws
+	func fetchCloudMemory(serverUrl: String, accessToken: String) async throws -> CloudMemoryState
+	func updateCloudMemory(serverUrl: String, accessToken: String, enabled: Bool, content: String) async throws -> CloudMemoryState
+	func submitReport(
+		serverUrl: String,
+		accessToken: String,
+		category: String,
+		conversationId: String?,
+		messageId: String?,
+		reason: String,
+		detail: String,
+		platform: String
+	) async throws
 }
 
 extension CloudAPI {
 	public func generateImage(serverUrl: String, accessToken: String, model: String, prompt: String) async throws -> CloudAttachment {
 		try await generateImage(serverUrl: serverUrl, accessToken: accessToken, model: model, prompt: prompt, aspectRatio: "")
 	}
+
+	public func listCloudResources(
+		serverUrl: String,
+		accessToken: String,
+		category: String = "all",
+		query: String = "",
+		limit: Int = 100,
+		offset: Int = 0
+	) async throws -> CloudResourceListResult {
+		CloudResourceListResult()
+	}
+
+	public func deleteCloudResource(serverUrl: String, accessToken: String, assetId: String) async throws {}
+
+	public func uploadCloudAsset(
+		serverUrl: String,
+		accessToken: String,
+		conversationId: String? = nil,
+		kind: String = "file",
+		name: String,
+		mimeType: String,
+		data: Data
+	) async throws -> CloudUploadedAsset {
+		throw CloudAPIError(statusCode: 0, code: -1, message: "Upload unsupported")
+	}
+
+	public func downloadCloudBytes(url: String, accessToken: String?) async throws -> Data {
+		throw CloudAPIError(statusCode: 0, code: -1, message: "Download unsupported")
+	}
+
+	public func deleteAccount(serverUrl: String, accessToken: String, password: String) async throws {
+		throw CloudAPIError(statusCode: 0, code: -1, message: "Account deletion unsupported")
+	}
+
+	public func registerPush(serverUrl: String, accessToken: String, route: String, token: String) async throws -> Bool {
+		throw PushProblem.unavailable
+	}
+
+	public func removePush(serverUrl: String, accessToken: String, route: String) async throws {
+		throw PushProblem.unavailable
+	}
+
+	public func fetchCloudMemory(serverUrl: String, accessToken: String) async throws -> CloudMemoryState {
+		throw CloudAPIError(statusCode: 0, code: -1, message: "Cloud memory unsupported")
+	}
+
+	public func updateCloudMemory(serverUrl: String, accessToken: String, enabled: Bool, content: String) async throws -> CloudMemoryState {
+		CloudMemoryState(enabled: enabled, content: content, updatedAt: 0)
+	}
+
+	public func submitReport(
+		serverUrl: String,
+		accessToken: String,
+		category: String,
+		conversationId: String? = nil,
+		messageId: String? = nil,
+		reason: String,
+		detail: String = "",
+		platform: String = "ios"
+	) async throws {}
 }
 
 enum CloudImageResponseStep: Equatable {
@@ -468,6 +568,211 @@ public final class URLSessionCloudAPI: CloudAPI, Sendable {
 		}
 	}
 
+	public func listCloudResources(
+		serverUrl: String,
+		accessToken: String,
+		category: String = "all",
+		query: String = "",
+		limit: Int = 100,
+		offset: Int = 0
+	) async throws -> CloudResourceListResult {
+		var comps = URLComponents(string: "\(normalize(serverUrl))/api/v1/cloud-assets")
+		var items: [URLQueryItem] = [
+			URLQueryItem(name: "limit", value: String(limit)),
+			URLQueryItem(name: "offset", value: String(offset)),
+		]
+		if !category.isEmpty && category != "all" {
+			items.append(URLQueryItem(name: "category", value: category))
+		}
+		let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
+		if !trimmedQuery.isEmpty {
+			items.append(URLQueryItem(name: "q", value: trimmedQuery))
+		}
+		comps?.queryItems = items
+		let url = comps?.url?.absoluteString ?? "\(normalize(serverUrl))/api/v1/cloud-assets"
+		let data = try await sendJSON(url: url, method: "GET", bearer: accessToken)
+		let assets = (data["assets"]?.arrayValue ?? []).compactMap { obj -> CloudResourceAsset? in
+			guard let id = obj["id"]?.stringValue, !id.isEmpty,
+			      let name = obj["name"]?.stringValue, !name.isEmpty
+			else { return nil }
+			return CloudResourceAsset(
+				id: id,
+				conversationId: obj["conversation_id"]?.stringValue ?? "",
+				conversationTitle: obj["conversation_title"]?.stringValue ?? "",
+				kind: (obj["kind"]?.stringValue).flatMap { $0.isEmpty ? nil : $0 } ?? "file",
+				category: (obj["category"]?.stringValue).flatMap { $0.isEmpty ? nil : $0 } ?? "other",
+				name: name,
+				title: obj["title"]?.stringValue ?? "",
+				mimeType: (obj["mime_type"]?.stringValue).flatMap { $0.isEmpty ? nil : $0 } ?? "application/octet-stream",
+				sizeBytes: Int64(obj["size_bytes"]?.numberValue ?? 0),
+				assetUrl: obj["asset_url"]?.stringValue ?? "",
+				previewUrl: obj["preview_url"]?.stringValue ?? "",
+				dataUrl: obj["data_url"]?.stringValue ?? "",
+				textContent: obj["text_content"]?.stringValue ?? "",
+				pageCount: Int(obj["page_count"]?.numberValue ?? 0),
+				durationSeconds: Int(obj["duration_seconds"]?.numberValue ?? 0),
+				createdAt: Int64(obj["created_at"]?.numberValue ?? 0),
+				deletable: obj["deletable"]?.boolValue == true
+			)
+		}
+		var counts: [String: Int] = [:]
+		if let obj = data["counts"]?.objectValue {
+			for (k, v) in obj {
+				if let n = v.numberValue { counts[k] = Int(n) }
+			}
+		}
+		let total = Int(data["total"]?.numberValue ?? Double(assets.count))
+		return CloudResourceListResult(assets: assets, total: total, counts: counts)
+	}
+
+	public func deleteCloudResource(serverUrl: String, accessToken: String, assetId: String) async throws {
+		let encoded = assetId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? assetId
+		_ = try await sendJSON(url: "\(normalize(serverUrl))/api/v1/cloud-assets/\(encoded)", method: "DELETE", bearer: accessToken)
+	}
+
+	public func uploadCloudAsset(
+		serverUrl: String,
+		accessToken: String,
+		conversationId: String?,
+		kind: String,
+		name: String,
+		mimeType: String,
+		data: Data
+	) async throws -> CloudUploadedAsset {
+		var body: [String: Any] = [
+			"kind": kind,
+			"name": name,
+			"mime_type": mimeType,
+			"data_base64": data.base64EncodedString(),
+		]
+		if kind == "file" { body["extract_text"] = true }
+		if let conversationId, !conversationId.isEmpty {
+			body["conversation_id"] = conversationId
+		}
+		let resp = try await sendJSON(
+			url: "\(normalize(serverUrl))/api/v1/cloud-assets",
+			method: "POST",
+			bearer: accessToken,
+			body: body
+		)
+		guard let id = resp["id"]?.stringValue, !id.isEmpty else {
+			throw CloudAPIError(statusCode: 0, code: -1, message: "Upload returned empty asset id")
+		}
+		return CloudUploadedAsset(
+			id: id,
+			kind: resp["kind"]?.stringValue ?? kind,
+			name: resp["name"]?.stringValue ?? name,
+			mimeType: resp["mime_type"]?.stringValue ?? mimeType,
+			sizeBytes: Int64(resp["size_bytes"]?.numberValue ?? Double(data.count)),
+			assetUrl: resp["asset_url"]?.stringValue ?? "",
+			textContent: resp["text_content"]?.stringValue ?? "",
+			textStatus: resp["text_status"]?.stringValue ?? ""
+		)
+	}
+
+	public func deleteAccount(serverUrl: String, accessToken: String, password: String) async throws {
+		_ = try await sendJSON(
+			url: "\(normalize(serverUrl))/api/v1/users/me/delete",
+			method: "POST",
+			bearer: accessToken,
+			body: [
+				"password": password,
+				"confirm": "DELETE",
+			]
+		)
+	}
+
+	public func registerPush(serverUrl: String, accessToken: String, route: String, token: String) async throws -> Bool {
+		guard RemotePush.validRoute(route) != nil, !token.isEmpty else { throw PushProblem.invalid }
+		let data = try await sendJSON(
+			url: "\(normalize(serverUrl))/api/v1/push-tokens", method: "POST", bearer: accessToken,
+			body: ["device_id": route, "platform": "ios", "provider": "apns", "token": token]
+		)
+		return data["delivery_enabled"]?.boolValue == true && data["device_id"]?.stringValue == route
+	}
+
+	public func removePush(serverUrl: String, accessToken: String, route: String) async throws {
+		guard RemotePush.validRoute(route) != nil else { throw PushProblem.invalid }
+		_ = try await sendJSON(
+			url: "\(normalize(serverUrl))/api/v1/push-tokens?device_id=\(route)&platform=ios",
+			method: "DELETE", bearer: accessToken
+		)
+	}
+
+	public func fetchCloudMemory(serverUrl: String, accessToken: String) async throws -> CloudMemoryState {
+		let data = try await sendJSON(
+			url: "\(normalize(serverUrl))/api/v1/cloud-memory",
+			method: "GET",
+			bearer: accessToken
+		)
+		return CloudMemoryState(
+			enabled: data["enabled"]?.boolValue == true,
+			content: data["content"]?.stringValue ?? "",
+			updatedAt: Int64(data["updated_at"]?.numberValue ?? 0)
+		)
+	}
+
+	public func updateCloudMemory(serverUrl: String, accessToken: String, enabled: Bool, content: String) async throws -> CloudMemoryState {
+		let data = try await sendJSON(
+			url: "\(normalize(serverUrl))/api/v1/cloud-memory",
+			method: "PUT",
+			bearer: accessToken,
+			body: [
+				"enabled": enabled,
+				"content": content,
+			]
+		)
+		return CloudMemoryState(
+			enabled: data["enabled"]?.boolValue == true,
+			content: data["content"]?.stringValue ?? content,
+			updatedAt: Int64(data["updated_at"]?.numberValue ?? 0)
+		)
+	}
+
+	public func submitReport(
+		serverUrl: String,
+		accessToken: String,
+		category: String,
+		conversationId: String?,
+		messageId: String?,
+		reason: String,
+		detail: String,
+		platform: String
+	) async throws {
+		var body: [String: Any] = [
+			"category": category,
+			"reason": reason,
+			"detail": detail,
+			"platform": platform,
+		]
+		if let conversationId, !conversationId.isEmpty { body["conversation_id"] = conversationId }
+		if let messageId, !messageId.isEmpty { body["message_id"] = messageId }
+		_ = try await sendJSON(
+			url: "\(normalize(serverUrl))/api/v1/reports",
+			method: "POST",
+			bearer: accessToken,
+			body: body
+		)
+	}
+
+	public func downloadCloudBytes(url: String, accessToken: String?) async throws -> Data {
+		guard let parsed = URL(string: url) else {
+			throw CloudAPIError(statusCode: 0, code: -1, message: "Invalid URL")
+		}
+		var request = URLRequest(url: parsed)
+		request.httpMethod = "GET"
+		request.timeoutInterval = 45
+		if let token = accessToken, !token.isEmpty {
+			request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+		}
+		let (data, response) = try await URLSession.shared.data(for: request)
+		guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+			let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+			throw CloudAPIError(statusCode: code, code: code, message: "Download failed (\(code))")
+		}
+		return data
+	}
+
 	public func generateImage(serverUrl: String, accessToken: String, model: String, prompt: String, aspectRatio: String = "") async throws -> CloudAttachment {
 		let baseUrl = normalize(serverUrl)
 		guard let url = URL(string: "\(baseUrl)/llm/v1/images/generations") else {
@@ -640,6 +945,7 @@ public final class URLSessionCloudAPI: CloudAPI, Sendable {
 					]
 					if !att.dataUrl.isEmpty { encodedAtt["data_url"] = att.dataUrl }
 					if !att.textContent.isEmpty { encodedAtt["text_content"] = att.textContent }
+					if !att.textStatus.isEmpty { encodedAtt["text_status"] = att.textStatus }
 					if !att.assetId.isEmpty { encodedAtt["asset_id"] = att.assetId }
 					if !att.assetUrl.isEmpty { encodedAtt["asset_url"] = att.assetUrl }
 					if !att.title.isEmpty { encodedAtt["title"] = att.title }
@@ -764,7 +1070,10 @@ public final class URLSessionCloudAPI: CloudAPI, Sendable {
 			let textAttachments = msg.attachments.filter { !$0.textContent.isEmpty }
 			var text = msg.content
 			if !textAttachments.isEmpty {
-				let blocks = textAttachments.map { "[Attachment: \($0.name)]\n\($0.textContent)" }.joined(separator: "\n\n")
+				let blocks = textAttachments.map {
+					let label = $0.textStatus == "partial" ? "Partial attachment text" : "Attachment"
+					return "[\(label): \($0.name)]\n\($0.textContent)"
+				}.joined(separator: "\n\n")
 				text = text.isEmpty ? blocks : "\(text)\n\n\(blocks)"
 			}
 			let images = msg.attachments.filter { $0.dataUrl.hasPrefix("data:image/") }
@@ -824,6 +1133,8 @@ public final class URLSessionCloudAPI: CloudAPI, Sendable {
 		reasoningEffort: CloudReasoningEffort,
 		webSearchEnabled: Bool,
 		mediaOptions: CloudMediaOptions,
+		userMessageId: String = "",
+		assistantMessageId: String = "",
 		onEvent: @MainActor (CloudAgentEvent) -> Void
 	) async throws {
 		guard let url = URL(string: "\(normalize(serverUrl))/api/v1/cloud-agent/runs") else {
@@ -846,6 +1157,7 @@ public final class URLSessionCloudAPI: CloudAPI, Sendable {
 					]
 					if !att.dataUrl.isEmpty { encoded["data_url"] = att.dataUrl }
 					if !att.textContent.isEmpty { encoded["text_content"] = att.textContent }
+					if !att.textStatus.isEmpty { encoded["text_status"] = att.textStatus }
 					if !att.assetId.isEmpty { encoded["asset_id"] = att.assetId }
 					if !att.title.isEmpty { encoded["title"] = att.title }
 					return encoded
@@ -867,6 +1179,8 @@ public final class URLSessionCloudAPI: CloudAPI, Sendable {
 			"media_options": mediaPayload,
 		]
 		if let conversationId, !conversationId.isEmpty { payload["conversation_id"] = conversationId }
+		if !userMessageId.isEmpty { payload["user_message_id"] = userMessageId }
+		if !assistantMessageId.isEmpty { payload["assistant_message_id"] = assistantMessageId }
 		if !systemPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
 			payload["system_prompt"] = systemPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
 		}
@@ -1020,6 +1334,7 @@ public final class URLSessionCloudAPI: CloudAPI, Sendable {
 				mimeType: (att["mime_type"]?.stringValue).flatMap { $0.isEmpty ? nil : $0 } ?? "application/octet-stream",
 				dataUrl: att["data_url"]?.stringValue ?? "",
 				textContent: att["text_content"]?.stringValue ?? "",
+				textStatus: att["text_status"]?.stringValue ?? "",
 				assetId: att["asset_id"]?.stringValue ?? "",
 				assetUrl: att["asset_url"]?.stringValue ?? "",
 				title: att["title"]?.stringValue ?? "",

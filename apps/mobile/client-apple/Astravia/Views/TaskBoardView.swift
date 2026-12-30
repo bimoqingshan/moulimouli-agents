@@ -30,6 +30,7 @@ private struct TaskBoardView: View {
 	@Environment(AppModel.self) private var model
 	@Environment(Router.self) private var router
 	@State private var deleting: RemoteSessionSummary?
+	@State private var scheduling: RemoteSessionSummary?
 
 	var body: some View {
 		let cards = TaskBoard.cards(model.sessions, conversationCwd: model.conversationCwd)
@@ -46,7 +47,7 @@ private struct TaskBoardView: View {
 					ForEach(Array(TaskBoard.columns(cards, count: 2).enumerated()), id: \.offset) { _, column in
 						LazyVStack(spacing: 12) {
 							ForEach(column) { card in
-								BoardCard(card: card, deleting: $deleting)
+								BoardCard(card: card, deleting: $deleting, scheduling: $scheduling)
 							}
 						}
 						.frame(maxWidth: .infinity, alignment: .top)
@@ -65,8 +66,9 @@ private struct TaskBoardView: View {
 		// Cards move to their new rank rather than jump.
 		.animation(.snappy, value: cards.map(\.id))
 		.animation(.snappy, value: cards.flatMap { $0.sessions.map(\.id) })
-		.refreshable { await model.refreshSessions() }
+		.refreshable { await model.refreshSessions(reloadOlder: true) }
 		.sessionDeleteDialog($deleting, model: model)
+		.sessionAutomationEditor($scheduling, model: model)
 		.navigationTitle(L10n.Home.taskBoard)
 		.navigationBarTitleDisplayMode(.large)
 	}
@@ -115,6 +117,7 @@ private struct BoardCard: View {
 	@Environment(Router.self) private var router
 	var card: TaskBoardCard
 	@Binding var deleting: RemoteSessionSummary?
+	@Binding var scheduling: RemoteSessionSummary?
 
 	var body: some View {
 		VStack(alignment: .leading, spacing: 6) {
@@ -164,12 +167,13 @@ private struct BoardCard: View {
 			BoardSessionChip(session: session, lineLimit: 2)
 		}
 		.buttonStyle(.plain)
-		.accessibilityLabel([title, status?.label].compactMap(\.self).joined(separator: ", "))
+		.accessibilityLabel([title, session.worktreeLabel, status?.label].compactMap(\.self).joined(separator: ", "))
 		.accessibilityIdentifier("session.\(session.id)")
 		.contextMenu {
 			Button(session.pinned ? L10n.Session.unpin : L10n.Session.pin, systemImage: session.pinned ? "pin.slash" : "pin") {
 				Task { await model.setPinned(session.id, !session.pinned) }
 			}
+			SessionAutomationButton(chat: session, selection: $scheduling)
 			Button(L10n.Session.delete, systemImage: "trash", role: .destructive) {
 				deleting = session
 			}
@@ -211,11 +215,14 @@ struct BoardSessionChip: View {
 				}
 			}
 			.frame(width: 14)
-			Text(Self.title(session))
-				.font(.subheadline)
-				.foregroundStyle(Theme.ink)
-				.lineLimit(lineLimit)
-				.multilineTextAlignment(.leading)
+			VStack(alignment: .leading, spacing: 3) {
+				Text(Self.title(session))
+					.font(.subheadline)
+					.foregroundStyle(Theme.ink)
+					.lineLimit(lineLimit)
+					.multilineTextAlignment(.leading)
+				SessionWorktreeLabel(session: session)
+			}
 			Spacer(minLength: 0)
 		}
 		.padding(.horizontal, 8)

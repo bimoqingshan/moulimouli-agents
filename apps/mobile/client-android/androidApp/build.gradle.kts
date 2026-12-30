@@ -5,6 +5,15 @@ plugins {
     alias(libs.plugins.composeCompiler)
 }
 
+val pushResources = mapOf(
+    "google_app_id" to "mouliFirebaseAppId",
+    "google_api_key" to "mouliFirebaseApiKey",
+    "gcm_defaultSenderId" to "mouliFirebaseSenderId",
+    "project_id" to "mouliFirebaseProjectId",
+).mapValues { (_, key) -> providers.gradleProperty(key).orNull?.takeIf { it.isNotBlank() } }
+val pushEnabled = pushResources.values.any { it != null }
+require(!pushEnabled || pushResources.values.all { it != null }) { "Provide the full set of Firebase app properties" }
+
 kotlin {
     compilerOptions {
         jvmTarget = JvmTarget.JVM_11
@@ -12,6 +21,10 @@ kotlin {
 }
 dependencies {
     implementation(project(":shared"))
+    if (pushEnabled) {
+        implementation(platform("com.google.firebase:firebase-bom:35.3.0"))
+        implementation("com.google.firebase:firebase-messaging")
+    }
 
     implementation(libs.androidx.activity.compose)
 
@@ -23,7 +36,15 @@ android {
     namespace = "org.astravia.android"
     compileSdk = libs.versions.android.compileSdk.get().toInt()
 
+    sourceSets {
+        getByName("main").kotlin.srcDir(if (pushEnabled) "src/push/kotlin" else "src/local/kotlin")
+        if (pushEnabled) {
+            getByName("debug").manifest.srcFile("src/push/AndroidManifest.xml")
+            getByName("release").manifest.srcFile("src/push/AndroidManifest.xml")
+        }
+    }
     defaultConfig {
+        if (pushEnabled) pushResources.forEach { (name, value) -> resValue("string", name, requireNotNull(value)) }
         applicationId = "org.astravia.android"
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
@@ -55,7 +76,8 @@ android {
     buildTypes {
         release {
             signingConfig = signingConfigs.getByName("release")
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -67,6 +89,7 @@ android {
         targetCompatibility = JavaVersion.VERSION_11
     }
     buildFeatures {
+        resValues = pushEnabled
         compose = true
     }
 }

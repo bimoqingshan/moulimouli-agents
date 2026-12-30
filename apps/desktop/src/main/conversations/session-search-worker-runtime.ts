@@ -73,7 +73,13 @@ export function startSessionSearchWorker(port: Pick<MessagePort, "on" | "postMes
 			if (!controller.signal.aborted) emit({ requestId, results, done: false });
 		});
 		void search
-			.searchStream(message.request, message.sources, (result) => batcher.push(result), controller.signal)
+			.searchStream(
+				message.request,
+				message.sources,
+				(result) => batcher.push(result),
+				controller.signal,
+				message.visiblePaths,
+			)
 			.then((summary) => {
 				// 结果必须先于 done 到达。
 				batcher.flush();

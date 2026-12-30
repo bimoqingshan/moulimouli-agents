@@ -11,6 +11,8 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -35,6 +37,8 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -83,9 +87,19 @@ import org.jetbrains.compose.resources.stringResource
 import org.astravia.android.domain.work.HoldToTalk
 import org.astravia.android.domain.work.PromptAttachmentError
 import org.astravia.android.domain.work.PromptDraft
+import org.astravia.android.domain.work.RecalledMaterials
 import org.astravia.android.resources.Res
+import org.astravia.android.resources.cancel
+import org.astravia.android.resources.recalled_title
+import org.astravia.android.resources.recalled_add_prompt
+import org.astravia.android.resources.recalled_context
+import org.astravia.android.resources.recalled_details
+import org.astravia.android.resources.recalled_images
+import org.astravia.android.resources.recalled_resources
+import org.astravia.android.resources.recalled_remove
 import org.astravia.android.resources.chat_attach
 import org.astravia.android.resources.chat_attach_too_large
+import org.astravia.android.resources.files_error_failed
 import org.astravia.android.resources.chat_attach_too_many
 import org.astravia.android.resources.chat_camera_denied
 import org.astravia.android.resources.chat_camera_unavailable
@@ -106,6 +120,8 @@ private sealed interface ComposerNotice {
     data class TooLarge(val name: String) : ComposerNotice
 
     data object TooMany : ComposerNotice
+
+    data object ReadFailed : ComposerNotice
 
     data object CameraUnavailable : ComposerNotice
 
@@ -137,8 +153,10 @@ fun Composer(
     dictation: Dictation = rememberDictation(),
     /** The desktop's skills to reference; null leaves them out. */
     skills: ComposerSkills? = null,
+    references: ComposerReferences? = null,
 ) {
     val colors = MaterialTheme.workColors
+    val hint = if (draft.materials != null && draft.skills.isEmpty()) stringResource(Res.string.recalled_add_prompt) else placeholder
     val scope = rememberCoroutineScope()
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
@@ -147,6 +165,7 @@ fun Composer(
     val press = remember { HoldToTalk() }
     val focusManager = LocalFocusManager.current
     var sheet by remember { mutableStateOf(false) }
+    var pickingReferences by remember(references?.scope) { mutableStateOf(false) }
     var skillSheet by remember { mutableStateOf(false) }
     // Whether "Hold to talk" is out under the field in place of the keyboard.
     var voice by rememberSaveable { mutableStateOf(false) }
@@ -172,6 +191,8 @@ fun Composer(
                     onDraftChange(next)
                 }
                 is AttachmentPick.TooLarge -> notice = ComposerNotice.TooLarge(pick.name)
+                AttachmentPick.TooMany -> notice = ComposerNotice.TooMany
+                AttachmentPick.ReadFailed -> notice = ComposerNotice.ReadFailed
                 AttachmentPick.CameraUnavailable -> notice = ComposerNotice.CameraUnavailable
                 AttachmentPick.CameraDenied -> notice = ComposerNotice.CameraDenied
             }
@@ -231,6 +252,14 @@ fun Composer(
                 modifier = Modifier.padding(start = 4.dp, bottom = 6.dp).testTag("attach.notice"),
             )
         }
+        draft.materials?.let { materials ->
+            RecalledGroup(materials) {
+                if (current.materials == materials) onDraftChange(current.copy(materials = null))
+            }
+        }
+        if (draft.references.isNotEmpty()) {
+            ProjectReferenceChips(draft.references) { onDraftChange(current.toggleReference(it)) }
+        }
         if (draft.skills.isNotEmpty()) {
             SkillChips(draft.skills, skills?.displayName ?: { it.name }) { id -> onDraftChange(current.removingSkill(id)) }
         }
@@ -263,7 +292,7 @@ fun Composer(
                 Box(Modifier.weight(1f).heightIn(min = 36.dp).padding(vertical = 8.dp), contentAlignment = Alignment.CenterStart) {
                     if (draft.text.isEmpty()) {
                         // Read out as the field's own label instead, so a screen reader names the field.
-                        Text(placeholder, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.astraviaExtra.secondaryText, modifier = Modifier.clearAndSetSemantics {})
+                        Text(hint, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.astraviaExtra.secondaryText, modifier = Modifier.clearAndSetSemantics {})
                     }
                     BasicTextField(
                         value = draft.text,
@@ -278,7 +307,7 @@ fun Composer(
                                 .focusRequester(focus)
                                 // Typing again puts "Hold to talk" away.
                                 .onFocusChanged { if (it.isFocused) voice = false }
-                                .semantics { if (draft.text.isEmpty()) contentDescription = placeholder }
+                                .semantics { if (draft.text.isEmpty()) contentDescription = hint }
                                 .testTag("composer.field"),
                     )
                 }
@@ -356,7 +385,16 @@ fun Composer(
             }
         }
     }
-    if (sheet) AttachmentSheet(launchers, onDismiss = { sheet = false }, onSkills = skills?.let { { skillSheet = true } })
+    if (sheet) AttachmentSheet(
+        launchers, onDismiss = { sheet = false },
+        onSkills = skills?.let { { skillSheet = true } },
+        onReferences = references?.let { { pickingReferences = true } },
+    )
+    if (pickingReferences && references != null) {
+        ProjectReferenceDialog(references, draft.references, onToggle = { onDraftChange(current.toggleReference(it)) }) {
+            pickingReferences = false
+        }
+    }
     if (skillSheet && skills != null) {
         SkillSheet(skills, draft.skills, onPick = { onDraftChange(current.addingSkill(it)) }, onDismiss = { skillSheet = false })
     }
@@ -450,6 +488,7 @@ private fun DictationGlow(transcript: String, level: Float, cancelArmed: Boolean
 private fun noticeText(notice: ComposerNotice): String =
     when (notice) {
         is ComposerNotice.TooLarge -> stringResource(Res.string.chat_attach_too_large, notice.name)
+        ComposerNotice.ReadFailed -> stringResource(Res.string.files_error_failed)
         ComposerNotice.TooMany -> pluralStringResource(Res.plurals.chat_attach_too_many, PromptDraft.MAX_ATTACHMENTS, PromptDraft.MAX_ATTACHMENTS)
         ComposerNotice.CameraUnavailable -> stringResource(Res.string.chat_camera_unavailable)
         ComposerNotice.CameraDenied -> stringResource(Res.string.chat_camera_denied)
@@ -461,3 +500,45 @@ private fun noticeText(notice: ComposerNotice): String =
                 },
             )
     }
+
+@Composable
+private fun RecalledGroup(group: RecalledMaterials, onRemove: () -> Unit) {
+    var details by remember(group.id) { mutableStateOf(false) }
+    TextButton(onClick = { details = true }, modifier = Modifier.testTag("composer.materials")) {
+        Text(stringResource(Res.string.recalled_title), style = MaterialTheme.typography.labelLarge)
+        group.files.firstOrNull()?.let { file ->
+            Text(file.name, Modifier.padding(start = 8.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+    if (!details) return
+    AlertDialog(
+        onDismissRequest = { details = false },
+        title = { Text(stringResource(Res.string.recalled_title)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(stringResource(Res.string.recalled_details))
+                group.files.forEach { Text(it.name, style = MaterialTheme.typography.titleSmall) }
+                listOf(
+                    Res.string.recalled_images to group.imageCount,
+                    Res.string.recalled_context to group.contextCount,
+                    Res.string.recalled_resources to group.resourceCount,
+                ).forEach { (label, count) ->
+                    if (count > 0) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(stringResource(label))
+                        Text(count.toString())
+                    }
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = { details = false }, modifier = Modifier.testTag("materials.cancel")) {
+                Text(stringResource(Res.string.cancel))
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { details = false; onRemove() }, modifier = Modifier.testTag("materials.remove")) {
+                Text(stringResource(Res.string.recalled_remove), color = MaterialTheme.colorScheme.error)
+            }
+        },
+    )
+}

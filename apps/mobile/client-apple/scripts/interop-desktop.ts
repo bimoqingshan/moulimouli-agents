@@ -8,16 +8,37 @@
  * Writes `{ lanPort, relayPort, invite, relayOnlyInvite, filesInvite }` to <info-file> once
  * listening. Used by `scripts/interop.sh` and handy for manual simulator runs.
  */
-import { mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import {
+	mkdirSync,
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	realpathSync,
+	renameSync,
+	rmSync,
+	statSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path, { join, resolve } from "node:path";
+import type { CodingAgentGoalState } from "@astravia/coding-agent/session-extensions";
+import type { RemoteAutomationTask, RemoteRequest, RemoteRequestPayloads } from "@astravia/remote-control";
 
 const root = resolve(import.meta.dir, "../../../..");
 
-// The LAN server logs through electron-log; outside Electron swap in a no-op logger.
+// The fixture uses a private project outside the desktop profile and runs without Electron.
 Bun.plugin({
-	name: "stub-desktop-logger",
+	name: "desktop-interop-boundaries",
 	setup(build) {
+		// The local fixture never opens SSH or the Electron profile.
+		build.onLoad({ filter: /apps\/desktop\/src\/main\/ssh\/ssh-runtime\.ts$/ }, () => ({
+			contents: "export function getSshConnection() { throw new Error('SSH is unavailable in interop'); }",
+			loader: "js",
+		}));
+		build.onLoad({ filter: /apps\/desktop\/src\/main\/conversations\/session-paths\.ts$/ }, () => ({
+			contents: "export function isConversationWorkspaceDirEntry() { return false; }",
+			loader: "js",
+		}));
 		build.onLoad({ filter: /apps\/desktop\/src\/main\/logger\.ts$/ }, () => ({
 			contents: "export const getAppLogger = () => ({ debug() {}, info() {}, warn() {}, error() {} });",
 			loader: "js",
@@ -34,6 +55,26 @@ const rc = await import(resolve(root, "packages/remote-control/src/index.ts"));
 const { DesktopRemoteLanServer } = await import(resolve(root, "apps/desktop/src/main/remote-control/desktop-remote-lan-server.ts"));
 const { createDesktopWebSocketFactory } = await import(resolve(root, "apps/desktop/src/main/remote-control/desktop-websocket.ts"));
 await import(resolve(root, "packages/remote-control/scripts/fake-relay-server.ts"));
+const { applyGoal, goalAction, presentGoal } = await import(
+	resolve(root, "apps/desktop/src/main/remote-control/remote-session-goal.ts")
+);
+const { remoteFileReferences } = await import(
+	resolve(root, "apps/desktop/src/main/remote-control/remote-file-references.ts")
+);
+const { toRemoteError } = await import(resolve(root, "apps/desktop/src/main/remote-control/remote-error-mapping.ts"));
+const { RemoteKnowledgeDirectory } = await import(
+	resolve(root, "apps/desktop/src/main/remote-control/remote-knowledge-batch.ts")
+);
+const { conversationTimeline, conversationExport } = await import(resolve(root, "apps/desktop/src/main/remote-control/remote-conversation-text.ts"));
+const { readProcessingRecord } = await import(resolve(root, "apps/desktop/src/main/remote-control/remote-knowledge-records.ts"));
+const { RemoteQueueDrafts } = await import(resolve(root, "apps/desktop/src/main/remote-control/remote-queue-drafts.ts"));
+const { RemoteTextSnapshots } = await import(resolve(root, "apps/desktop/src/main/remote-control/remote-text-snapshots.ts"));
+const { previewAutomation } = await import(resolve(root, "apps/desktop/src/main/remote-control/remote-automations.ts"));
+const { RemoteTaskOutputs } = await import(resolve(root, "apps/desktop/src/main/remote-control/remote-task-output.ts"));
+const { RemoteFileManagement } = await import(
+	resolve(root, "apps/desktop/src/main/remote-control/remote-file-management.ts")
+);
+const { allowProjectRoot } = await import(resolve(root, "apps/desktop/src/main/filesystem/filesystem-service.ts"));
 const { RemoteFiles } = await import(resolve(root, "apps/desktop/src/main/remote-control/remote-files.ts"));
 const { pageTranscript } = await import(resolve(root, "apps/desktop/src/main/remote-control/remote-transcript.ts"));
 
@@ -64,9 +105,9 @@ function journalFor(deviceId: string) {
 // ---- Scripted desktop brain ----------------------------------------------------------
 type Summary = Record<string, unknown> & { id: string };
 const sessions: Summary[] = [
-	{ id: "s-report", projectCwd: "/conversations", projectName: "对话", title: "整理上周周报", preview: "把 Jira 里的工单按模块汇总", updatedAt: Date.now() - 3_600_000, status: "completed", live: false },
+	{ id: "s-report", canBindAutomation: true, projectCwd: "/conversations", projectName: "对话", title: "整理上周周报", preview: "把 Jira 里的工单按模块汇总", updatedAt: Date.now() - 3_600_000, status: "completed", live: false },
 	{ id: "s-build", projectCwd: "/Users/dev/astravia", projectName: "astravia", title: "修复桌面端打包脚本", preview: "electron-builder 签名失败", updatedAt: Date.now() - 120_000, status: "running", live: true },
-	{ id: "s-docs", projectCwd: "/Users/dev/docs", projectName: "docs", title: "更新安装文档", preview: "链接检查失败：3 个外链 404", updatedAt: Date.now() - 86_400_000, status: "error", live: false },
+	{ id: "s-docs", canBindAutomation: true, projectCwd: "/Users/dev/docs", projectName: "docs", title: "更新安装文档", preview: "链接检查失败：3 个外链 404", updatedAt: Date.now() - 86_400_000, status: "error", live: false },
 	...["整理会议纪要", "翻译发布公告", "排查内存占用", "清理旧分支", "生成月度报表", "核对依赖许可证"].map((title, index) => ({
 		id: `s-old-${index}`,
 		projectCwd: index % 2 ? "/Users/dev/astravia" : "/conversations",
@@ -86,7 +127,15 @@ const projects = [
 	{ cwd: "/Users/dev/astravia", name: "astravia" },
 	{ cwd: "/Users/dev/docs", name: "docs" },
 ];
+const expertChats = new Map<string, string>();
 const histories = new Map<string, unknown[]>([
+	["s-export", [
+		{ kind: "user", id: "oldest", text: "First question", at: 1 },
+		{ kind: "assistant", id: "long-reply", text: "段落".repeat(72_000) + "🦉\nLast reply  ", thinking: "hidden thoughts", toolCalls: [{toolCallId:"secret",toolName:"read",args:"private"}], at: 2 },
+	]],
+	["s-timeline", Array.from({length: 127}, (_,index) => index === 2
+		? {kind:"assistant",id:"timeline-2",text:"First paragraph\n\nFound [Needle] 🦉", toolCalls:[],thinking:"hidden thoughts",at:1000+index}
+		: {kind:"user",id:`timeline-${index}`,text:`Line ${index}`,at:1000+index})],
 	["s-report", [
 		{ kind: "user", id: "u1", text: "把上周 Jira 工单按模块汇总成周报", at: Date.now() - 3_600_000 },
 		{ kind: "assistant", id: "a1", text: "已汇总，共 **12** 个工单：\n\n| 模块 | 数量 |\n| --- | --- |\n| 桌面端 | 7 |\n| 手机端 | 5 |\n\n- 桌面端以打包问题为主\n- 手机端集中在配对流程\n\n```bash\njira export --week 38\n```", thinking: "先拉取工单列表，再按 component 分组。", toolCalls: [{ toolCallId: "t1", toolName: "web_search", args: "{\"query\":\"jira week 38\"}", result: "12 issues", durationMs: 820 }], at: Date.now() - 3_590_000 },
@@ -136,9 +185,44 @@ if (longTurns > 0) {
 // ---- Files ------------------------------------------------------------------
 // Every session's working directory is one fixture folder, served by the desktop's real
 // file service; its home is the fixture root, so anything outside it is refused.
-const filesHome = join(tmpdir(), "astravia-interop-files");
+const filesHome = mkdtempSync(join(tmpdir(), "astravia-interop-files-"));
+const logs = new RemoteTaskOutputs();
+const chatExports = new RemoteTextSnapshots();
+const drafts = new RemoteQueueDrafts();
+const recovered = {
+	id: "q-build", text: "Review", attachments: [{ kind: "file" as const, path: join(filesHome, "notes.txt") }],
+	context: [{ type: "capture", modelVisible: true, content: "attached capture" }],
+};
+const buildQueue = { paused: false, entries: [{ id: recovered.id, kind: "message", behavior: "followUp", displayText: recovered.text }] };
+const buildTask = { id: "build", startedAt: 1, outputFile: join(filesHome, "build.log") };
+writeFileSync(buildTask.outputFile, "\u0001".repeat(128 * 1024 - 1) + "🦉\nLast match\r\n");
+process.once("exit", () => rmSync(filesHome, { recursive: true, force: true }));
+process.once("SIGTERM", () => process.exit(0));
+const kbRoot = join(filesHome, "sources");
+const library = join(kbRoot, "library");
+mkdirSync(library, { recursive: true });
+const wikiPages = new Set(["guide.md", "notes.md"]);
+for (const name of wikiPages) writeFileSync(join(library, name), name);
+const knowledge = new RemoteKnowledgeDirectory(
+	() => kbRoot,
+	() => ({
+		isProcessing: () => false,
+		listDirectory: async () => readdirSync(library).map((name) => ({ id: name, name, type: "file" })),
+		listFileStatuses: async () => Object.fromEntries([...wikiPages].map((name) => [
+			`library/${name}`, { status: "processed", wikiPath: name },
+		])),
+		deleteEntry: async (_kbId: string, id: string) => {
+			rmSync(join(library, id));
+			wikiPages.delete(id);
+		},
+		deleteWiki: async (_kbId: string, ids: string[]) => {
+			for (const id of ids) wikiPages.delete(id);
+		},
+	}),
+);
 const filesCwd = join(filesHome, "session");
 mkdirSync(join(filesCwd, "out"), { recursive: true });
+mkdirSync(join(filesCwd, "docs"));
 mkdirSync(join(filesHome, ".ssh"), { recursive: true });
 writeFileSync(join(filesCwd, "weekly.md"), "# 第 38 周周报\n\n共 **12** 个工单。\n\n| 模块 | 数量 |\n| --- | --- |\n| 桌面端 | 7 |\n| 手机端 | 5 |\n");
 writeFileSync(join(filesCwd, "report.html"), "<!doctype html><meta name=viewport content='width=device-width'><h1>周报</h1><p id=n></p><script>document.getElementById('n').textContent = '脚本已运行';</script>");
@@ -183,6 +267,11 @@ const remoteFiles = new RemoteFiles({
 	path,
 });
 const realFilesCwd = realpathSync(filesCwd);
+allowProjectRoot(realFilesCwd);
+const management = new RemoteFileManagement(async (target: string) => {
+	// Simulate the OS trash by moving into the private fixture, never the user’s trash.
+	renameSync(target, join(realFilesHome, crypto.randomUUID()));
+});
 
 function emitAll(deviceId: string, name: string, payload: unknown, sessionId?: string): void {
 	const journal = journalFor(deviceId);
@@ -299,14 +388,586 @@ async function streamReply(deviceId: string, sessionId: string, text: string, no
 }
 
 let streamedOnOpen = false;
+// The UI harness has a second page so the ordinary LAN and relay fixtures
+// still exercise a pre-pagination desktop.
+const workspaceFixture = process.env.ASTRAVIA_INTEROP_REPIN === "1";
+const reviewSession = {
+	id: "s-review",
+	projectCwd: "/Users/dev/docs",
+	projectName: "docs",
+	title: "Review document",
+	updatedAt: 1,
+	status: "waiting_input",
+	pendingPlanReview: true,
+};
+let phoneProject = { id: "docs", name: "docs", folder: "docs", archived: false };
+let projectRevision = 1;
+let exported = false;
+let prRequested = false;
+let gitRevision = 1;
+const versions = ["Original prompt"];
+let selectedVersion = 0;
+const goals = new Map<string, CodingAgentGoalState>();
+const workspaceMemory = new Map<string, string>();
+let teamEdited = false;
+let batchName = "";
+const watchingTasks = new Set<string>();
+let currentRun: string | undefined = "run-1";
+let scheduledExample: RemoteAutomationTask & { updatedAt: number } = {
+	policy: { precheckTimeoutSeconds: 30, webhooks: { count: 2, when: "failure" }, notifyClaw: true },
+	id: "digest", name: "Daily digest", prompt: "Review the project", enabled: false, running: false, createdAt: 0, lastRunAt: 123456,
+	scheduleKind: "daily", scheduleSummary: "09:00", timing: { scheduleKind: "daily", hour: 9, minute: 0 },
+	projectCwd: "/Users/dev/docs", projectName: "docs", targetMode: "new-session", updatedAt: 1,
+};
+const searchSession = { id: "s-search", projectCwd: "/Users/dev/docs", projectName: "docs", title: "Earlier discussion", status: "running" };
+const queued: { id: string; kind: "message"; behavior: "followUp" | "steer"; displayText: string }[] = [];
+const queue = { paused: false, entries: queued };
+let rejectFirstFollowUp = true;
+// The editor uses a virtual tracked file, separate from the temporary project.
+const editedFile = { path: "draft.txt", version: "a".repeat(64), text: "Original" };
+let conflictOnFirstSave = true;
+let pendingApproval = false;
+let approvalRevision = 0;
 
-function handleRequest(deviceId: string, connection: Connection, request: { requestId: string; method: string; sessionId?: string; payload?: any }): void {
+function deviceStatus() {
+	return {
+		deviceName: desktopName,
+		osLabel: "macOS",
+		lanEndpoints: [`127.0.0.1:${lanPort}`],
+		relayEnabled: true,
+		runningSessionCount: 1,
+		fileRead: true,
+		automations: true,
+		automationManagement: true,
+		batchTasks: true,
+		batchCreate: true,
+		teams: true,
+		teamMembers: true,
+		projectManagement: true,
+		fileReferences: true,
+		fileManagement: true,
+		goalMode: true,
+		knowledge: true,
+		knowledgeBatch: true,
+		sessionQueue: true,
+		queueEditing: true,
+		queueAttachments: true,
+		activity: true,
+		automationAbort: true,
+		knowledgeRecords: true,
+		messageDeletion: true,
+		sessionTimeline: true,
+		sessionExport: true,
+		automationBinding: true,
+		sessionAgents: true,
+		automationModels: true,
+		automationCalendar: true,
+		automationAgents: true,
+		automationDedicated: true,
+		automationLatest: true,
+		automationRetarget: true,
+		automationEvents: true,
+		automationProjectHistory: true,
+		automationCron: true,
+		taskOutput: true,
+		messageVersions: true,
+		toolResult: true,
+		approvals: true,
+		approvalRevision,
+		...(workspaceFixture
+			? {
+					memory: true,
+					sessionSearch: true,
+					fileWrite: true,
+					gitDiff: true,
+				}
+			: {}),
+	};
+}
+
+type FixtureRequest = Pick<RemoteRequest, "requestId" | "sessionId"> & {
+	[M in keyof RemoteRequestPayloads]: { method: M; payload: RemoteRequestPayloads[M] };
+}[keyof RemoteRequestPayloads];
+
+async function handleRequest(deviceId: string, connection: Connection, request: FixtureRequest): Promise<void> {
 	const ok = (payload: unknown) => void connection.respond(request.requestId, { success: true, payload }).catch(() => undefined);
 	const sessionId = request.sessionId ?? "";
 	switch (request.method) {
 		case "session.list":
-			ok({ sessions });
+			if (!workspaceFixture) ok({ sessions });
+			else if (request.payload?.before === sessions.at(-1)?.id) ok({ sessions: [reviewSession], hasMore: false });
+			else ok({ sessions, hasMore: true });
 			return;
+		case "session.export":
+			ok(await chatExports.read(deviceId, sessionId, request.payload ?? {}, () => conversationExport(histories.get(sessionId) ?? [])));
+			return;
+		case "session.timeline":
+			ok(conversationTimeline(histories.get(sessionId) ?? [], request.payload));
+			return;
+		case "session.search": {
+			const matches = String(request.payload?.query).toLowerCase() === "needle";
+			ok({ results: matches ? [{ session: searchSession, snippet: "A needle in the history" }] : [], hasMore: false });
+			return;
+		}
+		case "tool.result":
+			if (sessionId === "s-report" && request.payload?.toolCallId === "t1") {
+				ok({ toolCallId: "t1", toolName: "web_search", result: "12 issues\n" + "line\n".repeat(300) + "Last match", isError: false });
+			} else {
+				void connection.respond(request.requestId, { success: false, error: { code: "too_large", message: "too_large", retryable: false } }).catch(() => undefined);
+			}
+			return;
+		case "approval.list":
+			ok({ items: pendingApproval ? [{ requestId: "review", kind: "sandbox", sessionId: "s-report", title: "Write", scope: "file.write", target: "/notes/report.md" }] : [] });
+			return;
+		case "approval.respond":
+			if (pendingApproval && sessionId === "s-report" && request.payload?.requestId === "review" && request.payload?.decision === "allow_once") {
+				pendingApproval = false;
+				approvalRevision++;
+				ok({ responded: true });
+				emitAll(deviceId, "device.status", deviceStatus());
+			} else ok({ responded: false });
+			return;
+		case "session.goal": {
+			const update = (goal: CodingAgentGoalState | null) => {
+				if (goal) goals.set(sessionId, goal);
+				else goals.delete(sessionId);
+				emitAll(deviceId, "session.state", { status: "idle", goal: presentGoal(goal) }, sessionId);
+				return goal;
+			};
+			const action = goalAction(request.payload);
+			const result = await applyGoal(
+				{
+					read: async () => goals.get(sessionId) ?? null,
+					begin: async () => {
+						const objective = action.action === "start" ? action.objective : goals.get(sessionId)?.objective;
+						if (!objective) throw new Error("Goal required");
+						const now = new Date().toISOString();
+						const goal: CodingAgentGoalState = {
+							goalId: "test-goal",
+							objective,
+							status: "active",
+							tokensUsed: 15,
+							timeUsedSeconds: 2.5,
+							continuationCount: 1,
+							createdAt: now,
+							updatedAt: now,
+						};
+						update(goal);
+						return { goal, completion: Promise.resolve() };
+					},
+					pause: async () => {
+						const previous = goals.get(sessionId);
+						if (!previous) throw new Error("Goal required");
+						const paused = { ...previous, status: "paused" as const };
+						update(paused);
+						return paused;
+					},
+					clear: async () => {
+						update(null);
+						return null;
+					},
+				},
+				sessionId,
+				action,
+				() => false,
+				() => {
+					throw new Error("Unexpected goal failure");
+				},
+			);
+			ok(result);
+			return;
+		}
+		case "file.references":
+			ok(await remoteFileReferences.search(realFilesCwd, request.payload?.query));
+			return;
+		case "session.versions":
+			if (selectedVersion < 0) {
+				ok({ status: "ready", version: "removed", hasMore: false, messages: [] });
+				return;
+			}
+			ok({
+				status: "ready",
+				version: String(selectedVersion),
+				hasMore: false,
+				messages: [
+					{
+						entryId: "user-" + selectedVersion,
+						text: versions[selectedVersion],
+						canEdit: true,
+						index: selectedVersion,
+						count: versions.length,
+					},
+				],
+			});
+			return;
+		case "session.versions.change": {
+			const { entryId, version, action } = request.payload;
+			if (selectedVersion < 0 || entryId !== "user-" + selectedVersion || version !== String(selectedVersion)) {
+				ok({ status: "conflict" });
+				return;
+			}
+			if (action === "fork") {
+				const fork = { ...searchSession, id: "s-fork", status: "idle", title: versions[selectedVersion] };
+				histories.set(fork.id, [{ kind: "user", id: entryId, text: versions[selectedVersion], at: 1 }]);
+				ok({ status: "forked", session: fork });
+				return;
+			}
+			if (action === "delete") {
+				selectedVersion = -1;
+				histories.set(sessionId, []);
+			} else {
+				if (action === "edit") selectedVersion = versions.push(request.payload.text) - 1;
+				else selectedVersion += action === "previous" ? -1 : 1;
+				histories.set(sessionId, [
+					{ kind: "user", id: "user-" + selectedVersion, text: versions[selectedVersion], at: 1 },
+				]);
+			}
+			emitAll(deviceId, "session.state", { status: "idle", historyChanged: true }, sessionId);
+			ok({ status: "changed" });
+			return;
+		}
+		case "session.queue.draft": {
+			if (sessionId === "s-build" && request.payload.itemId === recovered.id && request.payload.includeAttachments) {
+				ok(drafts.offer({ deviceId, sessionKey: sessionId }, recovered.id, recovered));
+				return;
+			}
+			const item = queued.find((entry) => entry.id === request.payload?.itemId);
+			ok(item && { itemId: item.id, text: item.displayText });
+			return;
+		}
+		case "session.queue": {
+			const change = request.payload;
+			if (sessionId === "s-build") {
+				if (change.action === "remove" && change.draftId) {
+					drafts.take({deviceId, sessionKey: sessionId}, change.draftId, change.itemId, {
+						peekQueuedMessage: () => buildQueue.entries.length ? recovered : null,
+						removeQueuedMessage: () => !!buildQueue.entries.pop(),
+					}, sessionId);
+				}
+				ok(buildQueue);
+				return;
+			}
+			if (change.action === "swap") {
+				const i = queued.findIndex((item) => item.id === change.firstId);
+				if (i >= 0 && queued[i + 1]?.id === change.secondId)
+					[queued[i], queued[i + 1]] = [queued[i + 1], queued[i]];
+			} else if ("itemId" in change) {
+				const index = queued.findIndex((entry) => entry.id === change.itemId);
+				if (change.action === "guide" && index >= 0) queued[index].behavior = "steer";
+				if (change.action === "remove" && index >= 0) queued.splice(index, 1);
+			}
+			ok(queue);
+			return;
+		}
+		case "knowledge.records":
+			ok(await readProcessingRecord(
+				[
+					{ path: "kb/recent", modifiedAt: 1_779_800_000_000, access: { readHistory: true } },
+					{ path: "kb/older", modifiedAt: 1_779_700_000_000, access: { readHistory: true } },
+				],
+				async (path: string) => [{
+					type: "error",
+					message: "private diagnostics",
+					code: path === "kb/recent" ? "AI_TIMEOUT" : "AI_RATE_LIMITED",
+					timestamp: "2026-05-20T08:00:00.000Z",
+				}],
+				request.payload?.id,
+			));
+			return;
+		case "knowledge.list":
+			ok({ processing: false, bases: [{ id: "library", name: "Library", fileCount: readdirSync(library).length }] });
+			return;
+		case "knowledge.dir":
+			ok(await knowledge.list(request.payload.kbId, request.payload.relPath ?? ""));
+			return;
+		case "knowledge.batch":
+			ok(await knowledge.batch(request.payload));
+			return;
+		case "session.task.output":
+			if (sessionId === "s-report" && request.payload?.taskId === buildTask.id) {
+				ok(await logs.read(deviceId, sessionId, buildTask, request.payload, async () => readFileSync(buildTask.outputFile, "utf8")));
+			} else {
+				void connection.respond(request.requestId, { success: false, error: { code: "not_found", message: "not_found", retryable: false } }).catch(() => undefined);
+			}
+			return;
+		case "session.activity":
+			ok({
+				backgroundTasks: [{ id: buildTask.id, kind: "bash", title: "make", status: "running", detail: "Last match" }],
+				plan: reviewSession.pendingPlanReview
+					? { content: "Review document", pendingRequestId: "plan-1" }
+					: { content: "Document approved", status: "approved" },
+			});
+			return;
+		case "session.plan.respond":
+			if (request.payload?.requestId === "plan-1" && request.payload?.decision === "approve") {
+				reviewSession.pendingPlanReview = false;
+				reviewSession.status = "running";
+				emitAll(deviceId, "session.state", { status: "running" }, sessionId);
+			}
+			ok({ responded: true });
+			return;
+		case "memory.read": {
+			const cwd = String(request.payload?.cwd ?? "");
+			ok({
+				user: { content: workspaceMemory.get("") ?? "Personal" },
+				project: { content: workspaceMemory.get(cwd) ?? cwd },
+			});
+			return;
+		}
+		case "memory.write":
+			workspaceMemory.set(String(request.payload?.cwd ?? ""), String(request.payload?.content ?? ""));
+			ok({ saved: true });
+			return;
+		case "team.catalog": {
+			const member = { id: "m", handle: "lead", name: "Lead", isLeader: !teamEdited, bindingKind: "reference", responsibility: "" };
+			const expert = { id: "n", handle: "review", name: "Reviewer", isLeader: true, bindingKind: "reference", responsibility: "" };
+			ok({
+				agents: [{ id: "a", name: "Reviewer", libraryHandle: "review" }],
+				teams: [{
+					id: "t",
+					name: "Review team",
+					editableRevision: teamEdited ? 2 : 1,
+					leaderMemberId: teamEdited ? "n" : "m",
+					members: teamEdited ? [member, expert] : [member],
+				}],
+				sessions: [],
+			});
+			return;
+		}
+		case "team.members.update": {
+			const added = request.payload?.members?.[1];
+			if (
+				!teamEdited &&
+				added?.kind === "new" &&
+				added.agentProfileId === "a" &&
+				added.bindingKind === "reference" &&
+				added.leader === true &&
+				request.payload.expectedRevision === 1
+			) {
+				teamEdited = true;
+				ok({ saved: true });
+			} else {
+				ok({ conflict: true });
+			}
+			return;
+		}
+		case "batch.create":
+			if (request.payload?.executionMode === "sandbox" && String(request.payload.folders) === "/Users/dev/docs") {
+				batchName = String(request.payload.name);
+				ok({ projectId: "batch" });
+			} else {
+				ok({ nameTaken: true });
+			}
+			return;
+		case "batch.list":
+			ok({
+				projects: batchName ? [{
+					id: "batch", name: batchName, executionMode: "sandbox", pending: 1, total: 1,
+					tasks: [{ id: "t", name: "docs pending", status: "pending" }],
+				}] : [],
+			});
+			return;
+		case "automation.preview":
+			ok(previewAutomation(request.payload));
+			return;
+		case "automation.latest":
+			ok({ session: request.payload.id === scheduledExample.id ? sessions.find((s) => s.id === "s-report") ?? null : null });
+			return;
+		case "automation.list":
+			if (request.payload?.watch === true) watchingTasks.add(deviceId);
+			ok({ tasks: [{ ...scheduledExample, running: Boolean(currentRun), runId: currentRun }] });
+			return;
+		case "automation.run": {
+			const accepted = request.payload.id === scheduledExample.id && request.payload.updatedAt === scheduledExample.updatedAt && !currentRun;
+			if (accepted) {
+				currentRun = "manual-1";
+				if (watchingTasks.has(deviceId)) emitAll(deviceId, "automation.changed", undefined);
+			}
+			ok({ accepted });
+			return;
+		}
+		case "automation.abort": {
+			const accepted = request.payload?.id === scheduledExample.id && currentRun !== undefined && request.payload.runId === currentRun;
+			if (accepted) {
+				currentRun = undefined;
+				if (watchingTasks.has(deviceId)) emitAll(deviceId, "automation.changed", undefined);
+			}
+			ok({ accepted });
+			return;
+		}
+		case "automation.retarget":
+		case "automation.update":
+			if (request.payload?.id !== scheduledExample.id || request.payload.updatedAt !== scheduledExample.updatedAt) {
+				ok({ conflict: true });
+				return;
+			}
+			scheduledExample = {
+				...scheduledExample,
+				...(request.method === "automation.retarget" ? {
+					projectCwd: request.payload.projectCwd,
+					targetMode: request.payload.target === "fresh" ? "new-session" as const : "same-session" as const,
+					boundSessionId: request.payload.target === "existing" ? sessionId : undefined,
+				} : {}),
+				name: String(request.payload.name),
+				prompt: String(request.payload.prompt),
+				...(request.payload.timing ? { timing: request.payload.timing, scheduleKind: request.payload.timing.scheduleKind } : {}),
+				...(request.payload.agentProfileId === undefined ? {} : {
+					agentProfileId: request.payload.agentProfileId ?? undefined,
+					agentName: request.payload.agentProfileId === "a" ? "Reviewer" : undefined,
+				}),
+				...(request.payload.model === undefined ? {} : { model: request.payload.model ?? undefined }),
+				updatedAt: scheduledExample.updatedAt + 1,
+			};
+			ok({ task: scheduledExample });
+			return;
+		case "automation.project.history": {
+			if (request.payload?.projectCwd !== scheduledExample.projectCwd) {
+				ok({ records: [], hasMore: false });
+				return;
+			}
+			const second = request.payload.before === "first-report";
+			ok({
+				records: second
+					? [{ id: "other-report", taskName: "Link audit", startedAt: 80000, status: "success", sessionId: "s-docs" }]
+					: [{ id: "first-report", taskName: scheduledExample.name, startedAt: 123456, status: "failed", sessionId: "s-report" }],
+				hasMore: !second,
+			});
+			return;
+		}
+		case "automation.history":
+			ok({
+				records: [
+					{ id: "r1", startedAt: 123456, status: "failed", error: "Review limit reached", sessionId: "s-report", durationMs: 61000 },
+					{ id: "r2", startedAt: 80000, status: "success", durationMs: 321, notificationFailed: true },
+					{ id: "r3", startedAt: 1000, status: "missed", missedCount: 2, missedUntil: 61000 },
+				],
+				hasMore: false,
+			});
+			return;
+		case "automation.bind": {
+			const target = sessions.find((s) => s.id === sessionId && s.projectCwd === request.payload.projectCwd && s.canBindAutomation === true);
+			if (!target) {
+				void connection.respond(request.requestId, { success: false, error: { code: "forbidden", message: "unavailable", retryable: false } });
+				return;
+			}
+			ok({ task: {
+				model: request.payload.model,
+				scheduleKind: request.payload.scheduleKind, timing: rc.readAutomationTiming(request.payload),
+				id: "bound", name: request.payload.name, prompt: request.payload.prompt, targetMode: "same-session", boundSessionId: target.id,
+				projectCwd: target.projectCwd, projectName: target.projectName, scheduleSummary: "Daily", enabled: request.payload.enabled ?? true, updatedAt: Date.now(),
+			} });
+			return;
+		}
+		case "automation.dedicate":
+			ok({ task: {
+				id: "dedicated", name: request.payload.name, prompt: request.payload.prompt, enabled: request.payload.enabled ?? true, updatedAt: Date.now(),
+				projectCwd: request.payload.projectCwd ?? conversationCwd, targetMode: "same-session",
+				scheduleKind: request.payload.scheduleKind, timing: rc.readAutomationTiming(request.payload),
+				agentProfileId: request.payload.agentProfileId, model: request.payload.model, scheduleSummary: "Daily",
+			} });
+			return;
+		case "automation.create":
+			ok({ task: {
+				agentProfileId: request.payload.agentProfileId,
+				agentName: request.payload.agentProfileId === "a" ? "Reviewer" : undefined,
+				model: request.payload.model,
+				scheduleKind: request.payload.scheduleKind, timing: rc.readAutomationTiming(request.payload),
+				id: "weekly",
+				createdAt: Date.now(),
+				...(request.payload?.scheduleKind === "once" && request.payload.enabled !== false
+					? { nextRunAt: request.payload.at }
+					: {}),
+				enabled: request.payload.enabled ?? true,
+				prompt: request.payload.prompt,
+				name: String(request.payload?.name),
+				scheduleSummary: request.payload?.scheduleKind === "once" && Number(request.payload.at) > Date.now()
+					? "Once " + String(request.payload.projectCwd)
+					: "Days " + String(request.payload?.weekdays),
+			} });
+			return;
+		case "project.catalog":
+			ok({
+				version: String(projectRevision),
+				projects: [phoneProject],
+				job: exported ? { id: "export-1", kind: "export", status: "done", name: phoneProject.name } : undefined,
+			});
+			return;
+		case "project.manage": {
+			const { version, action } = request.payload;
+			if (version !== String(projectRevision)) return ok({ status: "conflict" });
+			if (action === "export" && request.payload.projectId === phoneProject.id) {
+				exported = true;
+				return ok({ status: "pending" });
+			}
+			if (action !== "rename" || request.payload.projectId !== phoneProject.id || !request.payload.name)
+				return ok({ status: "invalid" });
+			projectRevision++;
+			phoneProject = { ...phoneProject, name: request.payload.name };
+			ok({ status: "saved" });
+			return;
+		}
+		case "project.git.branches":
+			if (request.payload.projectId !== phoneProject.id) return ok({ status: "missing" });
+			ok({
+				status: "ready",
+				git: {
+					version: String(gitRevision),
+					current: "main",
+					branches: ["main", "task"],
+					dirty: gitRevision < 3,
+					hasHead: true,
+					canCommit: gitRevision === 2,
+					truncated: false,
+					changes:
+						gitRevision === 3
+							? []
+							: [
+									{
+										path: "docs.md",
+										status: gitRevision === 1 ? " M" : "M ",
+										canStage: gitRevision === 1,
+										canUnstage: gitRevision === 2,
+									},
+								],
+					worktrees: [{ id: "tree", name: "task", snapshot: false, undoable: false }],
+					job: prRequested ? { id: "pr-1", kind: "pullRequest", status: "declined" } : undefined,
+				},
+			});
+			return;
+		case "project.git.change": {
+			const { version, projectId, action } = request.payload;
+			if (projectId !== phoneProject.id || version !== String(gitRevision)) return ok({ status: "conflict" });
+			if (action === "pullRequest" && request.payload.number === 42) {
+				prRequested = true;
+				return ok({ status: "pending" });
+			}
+			if (action === "preview" && request.payload.path === "docs.md")
+				return ok({
+					status: "preview",
+					diff: { path: request.payload.path, staged: "", unstaged: "+docs", binary: false, truncated: false },
+				});
+			if (
+				(action === "stage" && request.payload.path === "docs.md" && gitRevision === 1) ||
+				(action === "commit" && request.payload.message === "Docs" && gitRevision === 2)
+			) {
+				gitRevision++;
+				return ok({ status: "saved" });
+			}
+			if (action === "chat" && request.payload.worktreeId === "tree") {
+				const session = {
+					...searchSession,
+					id: "s-worktree",
+					status: "idle",
+					title: "Task",
+					worktree: { branch: "task" },
+				};
+				sessions.unshift(session);
+				histories.set(session.id, []);
+				return ok({ status: "session", session });
+			}
+			ok({ status: "invalid" });
+			return;
+		}
 		case "project.list": {
 			const count = (cwd: string) => sessions.filter((entry) => entry.projectCwd === cwd).length;
 			ok({
@@ -317,16 +978,32 @@ function handleRequest(deviceId: string, connection: Connection, request: { requ
 			});
 			return;
 		}
+		case "session.agents":
+			ok({ agents: [{ id: "a", name: "Reviewer", description: "Review code", libraryHandle: "review" }] });
+			return;
+		case "session.agent.create":
 		case "session.create": {
 			const project = projects.find((entry) => entry.cwd === request.payload?.projectCwd);
 			const session = { id: `s-${rc.randomToken(6)}`, projectCwd: project?.cwd ?? conversationCwd, projectName: project?.name ?? "对话", title: "", updatedAt: Date.now(), status: "idle", live: true };
 			sessions.unshift(session);
 			histories.set(session.id, []);
-			ok({ session });
+			if (request.method === "session.agent.create") {
+				const agentProfileId = request.payload.agentProfileId;
+				if (agentProfileId === "a") expertChats.set(session.id, "Reviewer");
+				ok({ session, agentProfileId: agentProfileId === "a" ? "a" : "unexpected" });
+			} else ok({ session });
 			emitAll(deviceId, "session.list", { sessions });
 			return;
 		}
 		case "session.open":
+			if (workspaceFixture && sessionId === searchSession.id) {
+				ok({ session: searchSession, state: { status: searchSession.status, queue } });
+				return;
+			}
+			if (workspaceFixture && sessionId === reviewSession.id) {
+				ok({ session: reviewSession, state: reviewSession });
+				return;
+			}
 			ok({ session: sessions.find((entry) => entry.id === sessionId), state: { status: "idle" } });
 			// `ASTRAVIA_INTEROP_STREAM_ON_OPEN=<session>` starts a reply there a moment after the phone
 			// opens it, for timing how the chat scrolls while it streams.
@@ -336,27 +1013,77 @@ function handleRequest(deviceId: string, connection: Connection, request: { requ
 			}
 			return;
 		case "session.history": {
+			if (workspaceFixture && sessionId === searchSession.id) {
+				ok({ entries: [{ kind: "user", id: "needle", text: "A needle in the history", at: 1 }], state: { status: searchSession.status, queue } });
+				return;
+			}
+			if (workspaceFixture && sessionId === reviewSession.id) {
+				ok({ entries: [], state: reviewSession });
+				return;
+			}
 			const session = sessions.find((entry) => entry.id === sessionId);
 			const page = pageTranscript(histories.get(sessionId) ?? [], request.payload ?? {});
 			console.info(`[interop] history ${sessionId} before=${request.payload?.before ?? "-"} → ${page.entries.length}${page.hasMore ? " +more" : ""}`);
 			// `ASTRAVIA_INTEROP_OLDER_DELAY=<ms>` answers older pages late, like a slow link would.
 			const lag = request.payload?.before ? Number(process.env.ASTRAVIA_INTEROP_OLDER_DELAY ?? 0) : 0;
-			setTimeout(() => ok({ entries: page.entries, hasMore: page.hasMore, state: { status: session?.status ?? "idle", ...modelState(sessionId), pendingQuestion: pendingQuestions.get(sessionId) } }), lag);
+			setTimeout(() => ok({ entries: page.entries, hasMore: page.hasMore, state: { status: session?.status ?? "idle", ...modelState(sessionId), ...(sessionId === "s-build" ? {queue: buildQueue} : {}), pendingQuestion: pendingQuestions.get(sessionId) } }), lag);
+			return;
+		}
+		case "session.prompt.recalled": {
+			const { draftId, text } = request.payload;
+			ok(await drafts.send({ deviceId, sessionKey: sessionId }, draftId, text, async (prompt: {text:string; attachments?: {path:string}[]; context?: readonly {content:unknown}[]}) => {
+				if (prompt.attachments?.[0]?.path !== recovered.attachments[0].path || prompt.context?.[0]?.content !== "attached capture") throw new Error("Incomplete draft");
+				return {accepted: true, queued: true, queue: { paused: false, entries: [
+					{id: "requeued", behavior: "followUp", kind: "message", displayText: prompt.text},
+				] }};
+			}));
 			return;
 		}
 		case "session.prompt": {
+			if (request.payload?.text === "review report access") {
+				pendingApproval = true;
+				ok({ accepted: true });
+				approvalRevision++;
+				emitAll(deviceId, "device.status", deviceStatus());
+				return;
+			}
+			if (workspaceFixture && sessionId === searchSession.id && request.payload?.streamingBehavior === "followUp") {
+				if (rejectFirstFollowUp) {
+					rejectFirstFollowUp = false;
+					ok({ accepted: false });
+					return;
+				}
+				queued.push({
+					id: `q${queued.length + 1}`,
+					kind: "message",
+					behavior: "followUp",
+					displayText: String(request.payload.text),
+				});
+				ok({ accepted: true, queued: true, queue });
+				return;
+			}
 			const ids: string[] = Array.isArray(request.payload?.attachments) ? request.payload.attachments : [];
 			const attached = ids.map((id) => uploads.get(id));
 			if (attached.some((upload) => !upload || upload.sessionId !== sessionId)) {
 				void connection.respond(request.requestId, { success: false, error: { code: "not_found", message: "unknown upload", retryable: false } }).catch(() => undefined);
 				return;
 			}
+			const references = request.payload?.references
+				? await remoteFileReferences.resolve(realFilesCwd, request.payload.references)
+				: [];
 			for (const id of ids) uploads.delete(id);
 			ok({ accepted: true });
-			const note = attached.length ? `（附件：${attached.map((upload) => `${upload?.name} ${upload?.bytes}B`).join("、")}）` : "";
+			const files = references
+				.map((ref: { path: string }) => ` [${path.relative(realFilesCwd, ref.path)}]`)
+				.join("");
+			const note =
+				files +
+				(attached.length
+					? `（附件：${attached.map((upload) => `${upload?.name} ${upload?.bytes}B`).join("、")}）`
+					: "");
 			const text = String(request.payload?.text ?? "");
 			if (text.includes("模拟报错")) void failReply(deviceId, sessionId, text);
-			else void streamReply(deviceId, sessionId, text, note);
+			else void streamReply(deviceId, sessionId, text, (expertChats.get(sessionId) ?? "") + note);
 			return;
 		}
 		case "session.upload": {
@@ -366,6 +1093,7 @@ function handleRequest(deviceId: string, connection: Connection, request: { requ
 			ok({ uploadId });
 			return;
 		}
+		case "automation.models":
 		case "model.list":
 			ok({ models });
 			return;
@@ -398,8 +1126,9 @@ function handleRequest(deviceId: string, connection: Connection, request: { requ
 				void connection.respond(request.requestId, { success: false, error: { code: "not_found", message: "Desktop session was not found", retryable: false } }).catch(() => undefined);
 				return;
 			}
-			if (typeof request.payload?.title === "string" && request.payload.title.trim()) session.title = request.payload.title.trim();
-			if (typeof request.payload?.pinned === "boolean") {
+			if (request.method === "session.rename" && request.payload.title.trim())
+				session.title = request.payload.title.trim();
+			if (request.method === "session.pin") {
 				if (request.payload.pinned) session.pinnedAt = Date.now();
 				else delete session.pinnedAt;
 			}
@@ -438,9 +1167,43 @@ function handleRequest(deviceId: string, connection: Connection, request: { requ
 			ok({ aborted: true });
 			emitAll(deviceId, "session.state", { status: "aborted" }, sessionId);
 			return;
+		case "project.git.status":
+			ok({ isRepo: true, branch: "test", entries: [{ path: editedFile.path, status: "MM" }], truncated: true });
+			return;
+		case "project.git.diff":
+			ok({ path: editedFile.path, staged: "+Index change", unstaged: "+" + editedFile.text, binary: false, truncated: false });
+			return;
+		case "file.manage":
+			ok(await management.run(realFilesCwd, request.payload, () => {}));
+			return;
+		case "file.edit":
+			if (workspaceFixture && request.payload?.path === editedFile.path) ok({ text: editedFile.text, version: editedFile.version });
+			else ok({});
+			return;
+		case "file.save": {
+			if (conflictOnFirstSave) {
+				conflictOnFirstSave = false;
+				editedFile.version = "b".repeat(64);
+				editedFile.text = "Elsewhere";
+			}
+			if (!workspaceFixture || request.payload?.path !== editedFile.path || request.payload?.version !== editedFile.version) {
+				void connection.respond(request.requestId, { success: false, error: { code: "file_changed", message: "changed", retryable: false } }).catch(() => undefined);
+				return;
+			}
+			editedFile.text = String(request.payload.text);
+			editedFile.version = "c".repeat(64);
+			ok({ version: editedFile.version });
+			return;
+		}
 		case "file.list":
 		case "file.stat":
 		case "file.read": {
+			if (workspaceFixture && request.payload?.path === editedFile.path && request.method !== "file.list") {
+				const data = Buffer.from(editedFile.text);
+				if (request.method === "file.stat") ok({ file: { name: editedFile.path, path: editedFile.path, mimeType: "text/plain", size: data.length, modifiedAt: 1 } });
+				else ok({ data: data.toString("base64"), offset: 0, totalSize: data.length, modifiedAt: 1, mimeType: "text/plain" });
+				return;
+			}
 			const serve = request.method === "file.list" ? remoteFiles.list : request.method === "file.stat" ? remoteFiles.stat : remoteFiles.read;
 			serve.call(remoteFiles, realFilesCwd, request.payload).then(ok, (error: { code?: string; message?: string }) => {
 				const code = error.code ?? "internal_error";
@@ -460,10 +1223,14 @@ function attach(deviceId: string, connection: Connection): void {
 	connection.onEvent((event: any) => {
 		if (event.type === "state") console.info(`[interop] ${new Date().toISOString().slice(11, 23)} ${deviceId.slice(0, 6)} link ${event.state}`);
 		if (event.type === "error") console.info(`[interop] ${deviceId.slice(0, 6)} error ${event.error.code}: ${event.error.message}`);
-		if (event.type === "remote-request") handleRequest(deviceId, connection, event.request);
+		if (event.type === "remote-request") {
+			void handleRequest(deviceId, connection, event.request).catch((error: unknown) =>
+				connection.respond(event.request.requestId, { success: false, error: toRemoteError(error) }),
+			);
+		}
 		if (event.type === "state" && event.state === "online") {
 			links.add(connection);
-			emitAll(deviceId, "device.status", { deviceName: desktopName, osLabel: "macOS", lanEndpoints: [`127.0.0.1:${lanPort}`], relayEnabled: true, runningSessionCount: 1, fileRead: true });
+			emitAll(deviceId, "device.status", deviceStatus());
 		}
 		if (event.type === "state" && (event.state === "closed" || event.state === "failed" || event.state === "reconnecting")) links.delete(connection);
 	});

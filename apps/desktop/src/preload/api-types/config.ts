@@ -169,6 +169,10 @@ export interface DesktopConfigData {
 			name: string;
 			renamed?: boolean;
 			desktopControl?: boolean;
+			fileWrite?: boolean;
+			fileManagement?: boolean;
+			projectManagement?: boolean;
+			approvals?: boolean;
 			mobileSecretHash: string;
 			mobileIdentityKey?: string;
 			createdAt: number;

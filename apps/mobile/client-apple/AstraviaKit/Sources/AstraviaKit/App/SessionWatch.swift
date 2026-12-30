@@ -5,6 +5,7 @@ public struct SessionAlert: Equatable, Sendable {
 	public enum Kind: String, Equatable, Sendable {
 		/// The desktop asked a question and waits for an answer.
 		case needsInput
+		case planReview
 		/// A turn ran to its end.
 		case finished
 		case failed
@@ -108,16 +109,18 @@ public struct SessionWatch {
 	/// seen for the first time raise none: a list restored from the cache or a
 	/// first fetch would otherwise announce everything at once.
 	public mutating func update(from old: [RemoteSessionSummary], to new: [RemoteSessionSummary], now: Double = WallClock.nowMs(), question: (String) -> String? = { _ in nil }) -> [SessionAlert] {
-		let before = Dictionary(old.map { ($0.id, $0.status) }, uniquingKeysWith: { first, _ in first })
+		let before = Dictionary(old.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
 		var alerts: [SessionAlert] = []
 		var nextSince: [String: Double] = [:]
 		for session in new {
 			if session.status.isActive {
-				nextSince[session.id] = busySince[session.id] ?? (before[session.id]?.isActive == true ? session.updatedAt : now)
+				nextSince[session.id] = busySince[session.id] ?? (before[session.id]?.status.isActive == true ? session.updatedAt : now)
 			}
-			guard let previous = before[session.id], previous != session.status,
-			      let kind = Self.alert(from: previous, to: session.status)
+			guard let previous = before[session.id],
+			      previous.status != session.status || (previous.pendingPlanReview == true) != (session.pendingPlanReview == true),
+			      let change = Self.alert(from: previous.status, to: session.status)
 			else { continue }
+			let kind: SessionAlert.Kind = change == .needsInput && session.pendingPlanReview == true ? .planReview : change
 			alerts.append(SessionAlert(
 				sessionId: session.id,
 				title: Self.title(session),
@@ -144,7 +147,7 @@ public struct SessionWatch {
 					title: Self.title(session),
 					waiting: session.status == .waitingInput,
 					since: busySince[session.id] ?? session.updatedAt,
-					question: session.status == .waitingInput ? question(session.id).flatMap(LiveQuestion.init) : nil
+					question: session.status == .waitingInput && session.pendingPlanReview != true ? question(session.id).flatMap(LiveQuestion.init) : nil
 				)
 			}
 		)

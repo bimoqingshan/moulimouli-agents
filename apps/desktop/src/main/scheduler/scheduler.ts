@@ -2,10 +2,10 @@ import type { RuntimeHost } from "@astravia/runtime-core";
 import { Cron } from "croner";
 import { powerMonitor } from "electron";
 import { type AutomationNotRunReason, automationScheduleToCron, type ScheduledTask } from "../../shared/automation.js";
-import { emitTaskEvent } from "../ipc/scheduler.js";
 import { getAppLogger } from "../logger.js";
 import { getSharedRuntime } from "../runtime.js";
 import { isValidSchedule, localTimezone, nextFireTime, summarizeFireTimes } from "./cron.js";
+import { emitTaskEvent } from "./task-events.js";
 import { executeTask, shutdownSchedulerTaskExecutor } from "./task-executor.js";
 import {
 	generateId,

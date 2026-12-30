@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Folder
@@ -42,6 +43,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import org.jetbrains.compose.resources.stringResource
+import org.jetbrains.compose.resources.StringResource
 import org.astravia.android.domain.remote.AttachmentKind
 import org.astravia.android.domain.work.PromptAttachment
 import org.astravia.android.resources.Res
@@ -49,6 +51,8 @@ import org.astravia.android.resources.chat_attach_camera
 import org.astravia.android.resources.chat_attach_files
 import org.astravia.android.resources.chat_attach_files_hint
 import org.astravia.android.resources.chat_attach_photos
+import org.astravia.android.resources.project_refs_title
+import org.astravia.android.resources.project_refs_hint
 import org.astravia.android.resources.chat_attach_skills
 import org.astravia.android.resources.chat_attach_skills_hint
 import org.astravia.android.resources.chat_remove_attachment
@@ -60,8 +64,12 @@ sealed interface AttachmentPick {
     /** Pictures are already fitted to one upload; files are as picked. */
     data class Picked(val attachments: List<PromptAttachment>) : AttachmentPick
 
-    /** A file one encrypted frame cannot carry, or a picture that would not shrink enough. */
+    /** An oversized file or a picture that would not shrink enough. */
     data class TooLarge(val name: String) : AttachmentPick
+
+    data object TooMany : AttachmentPick
+
+    data object ReadFailed : AttachmentPick
 
     data object CameraUnavailable : AttachmentPick
 
@@ -90,6 +98,7 @@ fun AttachmentSheet(
     onDismiss: () -> Unit,
     /** Opens the skill picker; null when the composer cannot reference skills. */
     onSkills: (() -> Unit)? = null,
+    onReferences: (() -> Unit)? = null,
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 12.dp)) {
@@ -103,40 +112,20 @@ fun AttachmentSheet(
                     launchers.camera()
                 }
             }
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .clickable {
-                        onDismiss()
-                        launchers.files()
-                    }.padding(horizontal = 24.dp, vertical = 14.dp)
-                    .testTag("attach.files"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                Icon(Icons.Filled.Folder, contentDescription = null)
-                Column {
-                    Text(stringResource(Res.string.chat_attach_files), style = MaterialTheme.typography.bodyLarge)
-                    Text(stringResource(Res.string.chat_attach_files_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.astraviaExtra.secondaryText)
+            AttachmentOption(Icons.Filled.Folder, Res.string.chat_attach_files, Res.string.chat_attach_files_hint, "attach.files") {
+                onDismiss()
+                launchers.files()
+            }
+            if (onReferences != null) {
+                AttachmentOption(Icons.Filled.FolderOpen, Res.string.project_refs_title, Res.string.project_refs_hint, "attach.references") {
+                    onDismiss()
+                    onReferences()
                 }
             }
             if (onSkills != null) {
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            onDismiss()
-                            onSkills()
-                        }.padding(horizontal = 24.dp, vertical = 14.dp)
-                        .testTag("attach.skills"),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                ) {
-                    Icon(Icons.Filled.AutoAwesome, contentDescription = null)
-                    Column {
-                        Text(stringResource(Res.string.chat_attach_skills), style = MaterialTheme.typography.bodyLarge)
-                        Text(stringResource(Res.string.chat_attach_skills_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.astraviaExtra.secondaryText)
-                    }
+                AttachmentOption(Icons.Filled.AutoAwesome, Res.string.chat_attach_skills, Res.string.chat_attach_skills_hint, "attach.skills") {
+                    onDismiss()
+                    onSkills()
                 }
             }
         }
@@ -198,6 +187,21 @@ fun AttachmentRow(attachments: List<PromptAttachment>, onRemove: (String) -> Uni
                     contentAlignment = Alignment.Center,
                 ) { Icon(Icons.Filled.Close, contentDescription = null, tint = colors.pillInk, modifier = Modifier.size(12.dp)) }
             }
+        }
+    }
+}
+
+@Composable
+private fun AttachmentOption(icon: ImageVector, title: StringResource, hint: StringResource, tag: String, select: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = select).padding(horizontal = 24.dp, vertical = 14.dp).testTag(tag),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Icon(icon, contentDescription = null)
+        Column {
+            Text(stringResource(title), style = MaterialTheme.typography.bodyLarge)
+            Text(stringResource(hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.astraviaExtra.secondaryText)
         }
     }
 }

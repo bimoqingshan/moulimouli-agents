@@ -8,7 +8,7 @@ vi.mock("electron", () => ({ ipcMain: { handle: vi.fn(), removeHandler: vi.fn() 
 vi.mock("../logger.js", () => ({ getAppLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }) }));
 vi.mock("../runtimes/manager.js", () => ({ getRuntimeManager: () => ({ shouldBlockGitCommand: () => false }) }));
 
-import { cloneProject, deriveRepoDirName, isCloneableRepoUrl } from "./project-clone.js";
+import { cloneProject, deriveRepoDirName, isCloneableRepoUrl } from "../projects/project-clone.js";
 
 describe("isCloneableRepoUrl", () => {
 	it.each([

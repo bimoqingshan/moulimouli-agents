@@ -194,6 +194,112 @@ public struct CloudModelOption: Equatable, Sendable, Identifiable {
 	}
 }
 
+public struct CloudModelVendorGroup: Equatable, Sendable, Identifiable {
+	public var id: String { vendor }
+	public var vendor: String
+	public var models: [CloudModelOption]
+
+	public init(vendor: String, models: [CloudModelOption]) {
+		self.vendor = vendor
+		self.models = models
+	}
+}
+
+public enum CloudModelCatalogGrouper {
+	public static func inferVendor(_ model: CloudModelOption) -> String {
+		let explicit = model.vendor.trimmingCharacters(in: .whitespacesAndNewlines)
+		if !explicit.isEmpty { return normalizeVendorDisplay(explicit) }
+		let id = model.modelId.lowercased()
+		let combined = "\(id) \(model.name.lowercased())"
+		if let slash = model.modelId.firstIndex(of: "/") {
+			return normalizeVendorDisplay(String(model.modelId[..<slash]))
+		}
+		if combined.contains("minimax") || combined.contains("hailuo") || combined.contains("海螺") { return "MiniMax" }
+		if combined.contains("kling") || combined.contains("可灵") { return "Kling" }
+		if combined.contains("seedance") || combined.contains("seedream") || combined.contains("doubao") || combined.contains("jimeng") || combined.contains("即梦") { return "ByteDance" }
+		if combined.contains("deepseek") { return "DeepSeek" }
+		if combined.contains("gpt") || combined.contains("openai") || combined.contains("sora") || id.hasPrefix("o1") || id.hasPrefix("o3") || id.hasPrefix("o4") { return "OpenAI" }
+		if combined.contains("claude") || combined.contains("anthropic") { return "Anthropic" }
+		if combined.contains("gemini") || combined.contains("veo") || combined.contains("nano-banana") || combined.contains("banana") || combined.contains("imagen") { return "Google" }
+		if combined.contains("qwen") || combined.contains("happywan") || combined.contains("wan") || combined.contains("通义") || combined.contains("万相") { return "Alibaba" }
+		if combined.contains("glm") || combined.contains("zhipu") || combined.contains("智谱") { return "Zhipu" }
+		if combined.contains("kimi") || combined.contains("moonshot") { return "Moonshot" }
+		if combined.contains("vidu") { return "Vidu" }
+		if combined.contains("pixverse") { return "PixVerse" }
+		if combined.contains("flux") { return "FLUX" }
+		if combined.contains("midjourney") { return "Midjourney" }
+		if combined.contains("grok") || combined.contains("xai") { return "xAI" }
+		if combined.contains("llama") || combined.contains("meta") { return "Meta" }
+		if combined.contains("mistral") { return "Mistral" }
+		if combined.contains("muse") { return "Muse" }
+		if combined.contains("magi") { return "Magi" }
+		return ""
+	}
+
+	private static func normalizeVendorDisplay(_ raw: String) -> String {
+		let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+		switch trimmed.lowercased() {
+		case "openai": return "OpenAI"
+		case "anthropic": return "Anthropic"
+		case "google": return "Google"
+		case "deepseek": return "DeepSeek"
+		case "minimax", "hailuo": return "MiniMax"
+		case "kling": return "Kling"
+		case "bytedance", "doubao", "volcengine", "seedance", "seedream": return "ByteDance"
+		case "alibaba", "qwen", "dashscope", "aliyun": return "Alibaba"
+		case "zhipu", "glm": return "Zhipu"
+		case "moonshot", "kimi": return "Moonshot"
+		case "xai", "x-ai": return "xAI"
+		case "meta": return "Meta"
+		case "mistral": return "Mistral"
+		case "vidu": return "Vidu"
+		case "pixverse": return "PixVerse"
+		case "flux", "black-forest-labs": return "FLUX"
+		case "midjourney": return "Midjourney"
+		default: return trimmed
+		}
+	}
+
+	public static func groupByVendor(
+		_ models: [CloudModelOption],
+		query: String = "",
+		otherVendorLabel: String = "Other"
+	) -> [CloudModelVendorGroup] {
+		let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+		let filtered: [CloudModelOption]
+		if needle.isEmpty {
+			filtered = models
+		} else {
+			filtered = models.filter { m in
+				let vendor = inferVendor(m)
+				return m.modelId.lowercased().contains(needle)
+					|| m.displayName.lowercased().contains(needle)
+					|| vendor.lowercased().contains(needle)
+			}
+		}
+		guard !filtered.isEmpty else { return [] }
+		var order: [String] = []
+		var buckets: [String: [CloudModelOption]] = [:]
+		for model in filtered {
+			let v = inferVendor(model)
+			let key = v.isEmpty ? otherVendorLabel : v
+			if buckets[key] == nil {
+				order.append(key)
+				buckets[key] = []
+			}
+			buckets[key]?.append(model)
+		}
+		return order
+			.sorted { lhs, rhs in
+				let lOther = lhs == otherVendorLabel
+				let rOther = rhs == otherVendorLabel
+				if lOther != rOther { return !lOther }
+				return lhs.lowercased() < rhs.lowercased()
+			}
+			.map { CloudModelVendorGroup(vendor: $0, models: buckets[$0] ?? []) }
+	}
+}
+
 public struct CloudConversationSummary: Codable, Equatable, Sendable, Identifiable {
 	public var id: String
 	public var title: String
@@ -298,6 +404,77 @@ public struct CloudMediaTaskPollResult: Equatable, Sendable {
 	}
 }
 
+/// Original bytes stay in memory until an accepted turn can refer to the uploaded asset.
+public struct CloudDraftAttachment: Sendable, Identifiable {
+	public static let maxCount = 4
+	public static let maxBytes = 30 * 1024 * 1024
+	public let id = UUID()
+	public let name: String
+	public let mimeType: String
+	public let data: Data
+
+	var kind: String {
+		if mimeType.hasPrefix("image/") { return "image" }
+		if mimeType.hasPrefix("video/") { return "video" }
+		return "file"
+	}
+
+	private let inlineText: String?
+	private var isInlineImage: Bool { kind == "image" && data.count <= 1_048_576 }
+	public var requiresUpload: Bool { !isInlineImage && inlineText == nil }
+
+	// History stores at most 2,000,000 JSON bytes. Allow 4 KiB per file for tags, names and asset URLs.
+	var historyBytes: Int {
+		let metadata = 4096
+		if isInlineImage { return metadata + 4 * ((data.count + 2) / 3) }
+		guard let inlineText else { return metadata }
+		return metadata + inlineText.cloudHistoryBytes
+	}
+
+	init(name: String, mimeType: String, data: Data) {
+		self.name = name
+		self.mimeType = mimeType
+		self.data = data
+		self.inlineText = Self.readText(name: name, mimeType: mimeType, data: data)
+	}
+
+	/// Only known text formats that fit in full may travel inline.
+	private static func readText(name: String, mimeType: String, data: Data) -> String? {
+		guard data.count <= 120_000, !data.contains(0), !mimeType.hasPrefix("image/"), !mimeType.hasPrefix("video/") else { return nil }
+		let ext = (name as NSString).pathExtension.lowercased()
+		let plain: Set<String> = [
+			"txt", "md", "markdown", "json", "yaml", "yml", "xml", "csv", "tsv",
+			"swift", "kt", "kts", "java", "js", "jsx", "ts", "tsx", "py", "go",
+			"rs", "c", "cpp", "h", "hpp", "html", "css", "scss", "sql", "sh", "toml", "ini", "log",
+		]
+		guard plain.contains(ext) || (ext.isEmpty && mimeType.hasPrefix("text/")),
+		      let text = String(data: data, encoding: .utf8), !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+		return text
+	}
+
+	var inline: CloudAttachment? {
+		if isInlineImage {
+			return CloudAttachment(kind: kind, name: name, mimeType: mimeType, dataUrl: "data:\(mimeType);base64,\(data.base64EncodedString())")
+		}
+		guard let inlineText else { return nil }
+		return CloudAttachment(kind: kind, name: name, mimeType: mimeType, textContent: inlineText)
+	}
+}
+
+extension String {
+	// Match UTF-8 JSON escaping, including the server's HTML escaping.
+	var cloudHistoryBytes: Int {
+		unicodeScalars.reduce(utf8.count) { total, scalar in
+			switch scalar.value {
+			case 8, 9, 10, 12, 13, 34, 92: return total + 1
+			case 0..<32, 38, 60, 62: return total + 5
+			case 0x2028, 0x2029: return total + 3
+			default: return total
+			}
+		}
+	}
+}
+
 public struct CloudAttachment: Equatable, Sendable, Identifiable {
 	public var id: String {
 		if !assetId.isEmpty { return "asset-\(assetId)" }
@@ -309,6 +486,7 @@ public struct CloudAttachment: Equatable, Sendable, Identifiable {
 	public var mimeType: String
 	public var dataUrl: String
 	public var textContent: String
+	public var textStatus: String
 	public var assetId: String
 	public var assetUrl: String
 	public var title: String
@@ -327,6 +505,7 @@ public struct CloudAttachment: Equatable, Sendable, Identifiable {
 		mimeType: String = "application/octet-stream",
 		dataUrl: String = "",
 		textContent: String = "",
+		textStatus: String = "",
 		assetId: String = "",
 		assetUrl: String = "",
 		title: String = "",
@@ -344,6 +523,7 @@ public struct CloudAttachment: Equatable, Sendable, Identifiable {
 		self.mimeType = mimeType
 		self.dataUrl = dataUrl
 		self.textContent = textContent
+		self.textStatus = textStatus
 		self.assetId = assetId
 		self.assetUrl = assetUrl
 		self.title = title
@@ -574,5 +754,134 @@ public struct CloudMarketSkill: Codable, Equatable, Sendable, Identifiable {
 		self.version = version
 		self.tags = tags
 		self.downloadCount = downloadCount
+	}
+}
+
+public struct CloudResourceAsset: Equatable, Sendable, Identifiable {
+	public var id: String
+	public var conversationId: String
+	public var conversationTitle: String
+	public var kind: String
+	public var category: String
+	public var name: String
+	public var title: String
+	public var mimeType: String
+	public var sizeBytes: Int64
+	public var assetUrl: String
+	public var previewUrl: String
+	public var dataUrl: String
+	public var textContent: String
+	public var pageCount: Int
+	public var durationSeconds: Int
+	public var createdAt: Int64
+	public var deletable: Bool
+
+	public init(
+		id: String,
+		conversationId: String = "",
+		conversationTitle: String = "",
+		kind: String = "file",
+		category: String = "other",
+		name: String,
+		title: String = "",
+		mimeType: String = "application/octet-stream",
+		sizeBytes: Int64 = 0,
+		assetUrl: String = "",
+		previewUrl: String = "",
+		dataUrl: String = "",
+		textContent: String = "",
+		pageCount: Int = 0,
+		durationSeconds: Int = 0,
+		createdAt: Int64 = 0,
+		deletable: Bool = false
+	) {
+		self.id = id
+		self.conversationId = conversationId
+		self.conversationTitle = conversationTitle
+		self.kind = kind
+		self.category = category
+		self.name = name
+		self.title = title
+		self.mimeType = mimeType
+		self.sizeBytes = sizeBytes
+		self.assetUrl = assetUrl
+		self.previewUrl = previewUrl
+		self.dataUrl = dataUrl
+		self.textContent = textContent
+		self.pageCount = pageCount
+		self.durationSeconds = durationSeconds
+		self.createdAt = createdAt
+		self.deletable = deletable
+	}
+}
+
+public struct CloudResourceListResult: Equatable, Sendable {
+	public var assets: [CloudResourceAsset]
+	public var total: Int
+	public var counts: [String: Int]
+
+	public init(assets: [CloudResourceAsset] = [], total: Int = 0, counts: [String: Int] = [:]) {
+		self.assets = assets
+		self.total = total
+		self.counts = counts
+	}
+}
+
+public struct CloudMemoryState: Equatable, Sendable {
+	public var enabled: Bool
+	public var content: String
+	public var updatedAt: Int64
+
+	public init(enabled: Bool = false, content: String = "", updatedAt: Int64 = 0) {
+		self.enabled = enabled
+		self.content = content
+		self.updatedAt = updatedAt
+	}
+}
+
+public struct CloudUploadedAsset: Equatable, Sendable {
+	public var id: String
+	public var kind: String
+	public var name: String
+	public var mimeType: String
+	public var sizeBytes: Int64
+	public var assetUrl: String
+	public var textContent: String
+	public var textStatus: String
+
+	public init(
+		id: String,
+		kind: String,
+		name: String,
+		mimeType: String,
+		sizeBytes: Int64,
+		assetUrl: String,
+		textContent: String = "",
+		textStatus: String = ""
+	) {
+		self.id = id
+		self.kind = kind
+		self.name = name
+		self.mimeType = mimeType
+		self.sizeBytes = sizeBytes
+		self.assetUrl = assetUrl
+		self.textContent = textContent
+		self.textStatus = textStatus
+	}
+}
+
+public extension CloudAttachment {
+	var documentSummary: String? {
+		guard kind == "file", !assetId.isEmpty else { return nil }
+		switch textStatus {
+		case "partial" where !textContent.isEmpty: return L10n.CloudDocument.partial(textContent.unicodeScalars.count)
+		case "read" where !textContent.isEmpty: return L10n.CloudDocument.read(textContent.unicodeScalars.count)
+		case "no_text": return L10n.CloudDocument.noText
+		case "unreadable": return L10n.CloudDocument.unreadable
+		case "too_large": return L10n.CloudDocument.tooLarge
+		case "busy": return L10n.CloudDocument.busy
+		case "unsupported": return L10n.CloudDocument.unsupported
+		default: return L10n.CloudDocument.unavailable
+		}
 	}
 }

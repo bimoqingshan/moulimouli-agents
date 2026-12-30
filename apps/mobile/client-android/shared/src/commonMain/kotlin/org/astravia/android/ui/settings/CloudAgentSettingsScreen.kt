@@ -18,7 +18,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -45,7 +45,11 @@ import org.astravia.android.domain.cloud.DEFAULT_CLOUD_SERVER_URL
 import org.astravia.android.resources.Res
 import org.astravia.android.resources.back
 import org.astravia.android.resources.cloud_agent_auto_expand_thinking
-import org.astravia.android.resources.cloud_agent_default_model
+import org.astravia.android.resources.cloud_agent_default_chat_model
+import org.astravia.android.resources.cloud_agent_default_image_model
+import org.astravia.android.resources.cloud_agent_default_models_header
+import org.astravia.android.resources.cloud_agent_default_models_hint
+import org.astravia.android.resources.cloud_agent_default_video_model
 import org.astravia.android.resources.cloud_agent_effort_auto
 import org.astravia.android.resources.cloud_agent_effort_high
 import org.astravia.android.resources.cloud_agent_effort_low
@@ -64,11 +68,12 @@ import org.astravia.android.resources.cloud_agent_server_header
 import org.astravia.android.resources.cloud_agent_server_reset
 import org.astravia.android.resources.cloud_agent_system_prompt_header
 import org.astravia.android.resources.cloud_agent_system_prompt_hint
-import org.astravia.android.resources.cloud_chat_image_tag
 import org.astravia.android.resources.cloud_chat_market_skills
 import org.astravia.android.resources.cloud_chat_no_models
+import org.astravia.android.resources.cloud_model_auto_selected
 import org.astravia.android.resources.cloud_settings_agent_title
 import org.astravia.android.resources.save
+import org.astravia.android.ui.cloud.CloudCategorizedModelPickerSheet
 import org.astravia.android.ui.design.GlassCapsuleButton
 import org.astravia.android.ui.design.GlassCircleButton
 import org.astravia.android.ui.design.form.FormMetrics
@@ -84,7 +89,9 @@ import org.astravia.android.ui.work.workColors
 fun CloudAgentSettingsScreen(
     state: CloudState,
     onBack: () -> Unit,
-    onSelectModel: (String) -> Unit,
+    onSetDefaultTextModel: (String) -> Unit,
+    onSetDefaultImageModel: (String) -> Unit,
+    onSetDefaultVideoModel: (String) -> Unit,
     onReasoningEffort: (CloudReasoningEffort) -> Unit,
     onAutoExpandThinking: (Boolean) -> Unit,
     onDefaultSystemPrompt: (String) -> Unit,
@@ -93,6 +100,7 @@ fun CloudAgentSettingsScreen(
     var systemPrompt by remember(state.defaultSystemPrompt) { mutableStateOf(state.defaultSystemPrompt) }
     var serverInput by remember(state.serverUrl) { mutableStateOf(state.serverUrl) }
     var savedBanner by remember { mutableStateOf(false) }
+    var pickingCategory by remember { mutableStateOf<String?>(null) }
 
     val presets =
         listOf(
@@ -238,7 +246,10 @@ fun CloudAgentSettingsScreen(
                 }
             }
 
-            Section(header = stringResource(Res.string.cloud_agent_default_model)) {
+            Section(
+                header = stringResource(Res.string.cloud_agent_default_models_header),
+                footer = stringResource(Res.string.cloud_agent_default_models_hint),
+            ) {
                 if (state.models.isEmpty()) {
                     custom {
                         Text(
@@ -251,31 +262,50 @@ fun CloudAgentSettingsScreen(
                 } else {
                     custom {
                         Column(Modifier.fillMaxWidth()) {
-                            state.models.forEach { model ->
-                                val selected = model.modelId == state.activeModel?.modelId
+                            val rows =
+                                listOf(
+                                    Triple(
+                                        "text",
+                                        stringResource(Res.string.cloud_agent_default_chat_model),
+                                        state.activeDefaultTextModel?.displayName,
+                                    ),
+                                    Triple(
+                                        "image",
+                                        stringResource(Res.string.cloud_agent_default_image_model),
+                                        state.activeDefaultImageModel?.displayName,
+                                    ),
+                                    Triple(
+                                        "video",
+                                        stringResource(Res.string.cloud_agent_default_video_model),
+                                        state.activeDefaultVideoModel?.displayName,
+                                    ),
+                                )
+                            rows.forEach { (cat, label, value) ->
                                 Row(
                                     Modifier
                                         .fillMaxWidth()
-                                        .clickable { onSelectModel(model.modelId) }
-                                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                                        .clickable { pickingCategory = cat }
+                                        .padding(horizontal = 16.dp, vertical = 14.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Column(Modifier.weight(1f)) {
-                                        Text(model.displayName, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        val meta =
-                                            listOfNotNull(
-                                                model.vendor.takeIf { it.isNotBlank() },
-                                                if (model.category == "image") stringResource(Res.string.cloud_chat_image_tag) else null,
-                                                if (model.reasoning) stringResource(Res.string.cloud_agent_reasoning_header) else null,
-                                                model.contextWindow.takeIf { it > 0 }?.let { "${it / 1000}K" },
-                                            ).joinToString(" · ")
-                                        if (meta.isNotBlank()) {
-                                            Text(meta, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        }
-                                    }
-                                    if (selected) {
-                                        Icon(Icons.Filled.Check, contentDescription = null, tint = MaterialTheme.workColors.green)
-                                    }
+                                    Text(
+                                        label,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Text(
+                                        value ?: stringResource(Res.string.cloud_model_auto_selected),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 8.dp),
+                                    )
+                                    Icon(
+                                        Icons.Filled.ChevronRight,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
                                 }
                             }
                         }
@@ -318,5 +348,34 @@ fun CloudAgentSettingsScreen(
                 }
             }
         }
+    }
+
+    val activeCat = pickingCategory
+    if (activeCat != null) {
+        val pickerTitle =
+            when (activeCat) {
+                "image" -> stringResource(Res.string.cloud_agent_default_image_model)
+                "video" -> stringResource(Res.string.cloud_agent_default_video_model)
+                else -> stringResource(Res.string.cloud_agent_default_chat_model)
+            }
+        CloudCategorizedModelPickerSheet(
+            models = state.models,
+            selectedTextModelId = state.activeModel?.modelId.orEmpty(),
+            defaultTextModelId = state.activeDefaultTextModel?.modelId.orEmpty(),
+            defaultImageModelId = state.activeDefaultImageModel?.modelId.orEmpty(),
+            defaultVideoModelId = state.activeDefaultVideoModel?.modelId.orEmpty(),
+            lockedCategory = activeCat,
+            title = pickerTitle,
+            onSelectCategoryModel = { category, modelId ->
+                when (category) {
+                    "image" -> onSetDefaultImageModel(modelId)
+                    "video" -> onSetDefaultVideoModel(modelId)
+                    else -> onSetDefaultTextModel(modelId)
+                }
+                savedBanner = true
+                pickingCategory = null
+            },
+            onDismiss = { pickingCategory = null },
+        )
     }
 }

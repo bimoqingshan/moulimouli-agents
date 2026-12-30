@@ -38,8 +38,13 @@ function pushPath(segments: InputSegment[], path: string): void {
 	segments.push({ kind: "file", path });
 }
 
+type PathVisitor = (path: string, start: number) => void;
+
 /** 剥离旧会话的行首前缀，返回还原出的 token 与剩余正文。 */
-function takeLegacyPrefixes(text: string): {
+function takeLegacyPrefixes(
+	text: string,
+	visit?: PathVisitor,
+): {
 	legacyRef: LegacyPromptRef | null;
 	paths: string[];
 	body: string;
@@ -60,6 +65,7 @@ function takeLegacyPrefixes(text: string): {
 		const path = fileMatch[1].trim();
 		// 手敲的多行 `@something` 不是附件行，遇到第一个就停，剩下的留在正文里。
 		if (!isAttachmentPath(path)) break;
+		visit?.(path, text.length - remaining.length + 1 + fileMatch[1].indexOf(path));
 		paths.push(path);
 		remaining = fileMatch[2];
 	}
@@ -76,7 +82,7 @@ function connectorSegment(body: string): InputSegment {
 	return tool ? { kind: "connector", name, tool } : { kind: "connector", name };
 }
 /** 扫描正文中的行内 token；不认识的 `@…` 原样留作文本。 */
-function scanInline(body: string, segments: InputSegment[]): void {
+function scanInline(body: string, segments: InputSegment[], visit?: PathVisitor): void {
 	let cursor = 0;
 	TOKEN_RE.lastIndex = 0;
 	for (let match = TOKEN_RE.exec(body); match !== null; match = TOKEN_RE.exec(body)) {
@@ -101,6 +107,7 @@ function scanInline(body: string, segments: InputSegment[]): void {
 		if (quotedPath !== undefined) {
 			if (!isAttachmentPath(quotedPath)) continue;
 			pushText(segments, body.slice(cursor, start));
+			visit?.(quotedPath, start + 2);
 			pushPath(segments, quotedPath);
 			cursor = start + raw.length;
 			continue;
@@ -111,6 +118,7 @@ function scanInline(body: string, segments: InputSegment[]): void {
 		const path = trailing ? barePath.slice(0, barePath.length - trailing.length) : barePath;
 		if (!isAttachmentPath(path)) continue;
 		pushText(segments, body.slice(cursor, start));
+		visit?.(path, start + 1);
 		pushPath(segments, path);
 		cursor = start + raw.length - trailing.length;
 	}
@@ -127,4 +135,18 @@ export function parseInputSegments(text: string): ParsedInput {
 	for (const path of paths) pushPath(segments, path);
 	scanInline(body, segments);
 	return { segments, legacyRef };
+}
+
+/** 只替换解析器识别的附件路径，保留重复出现在正文里的文本、旧前缀、引号与句读。 */
+export function mapInputAttachmentPaths(text: string, display: (path: string) => string): string {
+	let result = "";
+	let cursor = 0;
+	const replace = (path: string, start: number) => {
+		result += text.slice(cursor, start) + display(path);
+		cursor = start + path.length;
+	};
+	const { body } = takeLegacyPrefixes(text, replace);
+	const offset = text.length - body.length;
+	scanInline(body, [], (path, start) => replace(path, offset + start));
+	return result + text.slice(cursor);
 }

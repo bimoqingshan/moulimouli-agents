@@ -10,11 +10,19 @@ struct CloudChatView: View {
 	@Environment(CloudChatModel.self) private var cloud
 	@Environment(AppModel.self) private var model
 	@Environment(Router.self) private var router
-	@State private var input = ""
-	@State private var attachments: [CloudAttachment] = []
-	@State private var selectedPhoto: PhotosPickerItem?
+	private var input: String { cloud.draftText }
+	private var attachments: [CloudDraftAttachment] { cloud.draftAttachments }
+	@State private var selectedPhotos: [PhotosPickerItem] = []
 	@State private var showPhotoPicker = false
+	@State private var showCameraPicker = false
 	@State private var showFileImporter = false
+	@State private var reportingMessage: CloudMessage?
+	@State private var reportReason = "inappropriate"
+	@State private var reportDetail = ""
+	@State private var reportBusy = false
+	@State private var reportNotice: String?
+	@State private var readingFiles = false
+	@State private var uploadError: String?
 	@State private var modelSheetOpen = false
 	@State private var settingsSheetOpen = false
 	@State private var editingMessage: CloudMessage?
@@ -58,7 +66,13 @@ struct CloudChatView: View {
 										},
 										onRegenerate: {
 											cloud.regenerateFrom(msg.id)
-										}
+										},
+										onReport: {
+											reportReason = "inappropriate"
+											reportDetail = ""
+											reportingMessage = msg
+										},
+										voiceRate: cloud.voiceRate
 									)
 									.id(msg.id)
 								}
@@ -107,6 +121,44 @@ struct CloudChatView: View {
 						}
 					}
 				}
+			}
+
+			if let reportNotice, !reportNotice.isEmpty {
+				Text(reportNotice)
+					.font(.footnote)
+					.foregroundStyle(Theme.green)
+					.frame(maxWidth: .infinity, alignment: .leading)
+					.padding(.horizontal, 16)
+					.padding(.bottom, 2)
+			}
+
+			if let uploadError, !uploadError.isEmpty {
+				Text(uploadError)
+					.font(.footnote)
+					.foregroundStyle(Theme.red)
+					.frame(maxWidth: .infinity, alignment: .leading)
+					.padding(.horizontal, 16)
+					.padding(.bottom, 2)
+			}
+
+			if attachments.contains(where: \.requiresUpload) {
+				Text(L10n.MouliUI.cloudUploadOriginal)
+					.font(.caption)
+					.foregroundStyle(Theme.dim)
+					.frame(maxWidth: .infinity, alignment: .leading)
+					.padding(.horizontal, 16)
+			}
+
+			if readingFiles || cloud.preparingDraft {
+				HStack(spacing: 6) {
+					ProgressView().controlSize(.mini)
+					Text(L10n.MouliUI.cloudPreparing)
+						.font(.caption)
+						.foregroundStyle(Theme.dim)
+				}
+				.frame(maxWidth: .infinity, alignment: .leading)
+				.padding(.horizontal, 16)
+				.padding(.bottom, 2)
 			}
 
 			if let err = cloud.error, !err.isEmpty, (cloud.lastErrorIsQuota || cloud.messages.last?.error != err) {
@@ -161,9 +213,9 @@ struct CloudChatView: View {
 			if !attachments.isEmpty {
 				ScrollView(.horizontal, showsIndicators: false) {
 					HStack(spacing: 8) {
-						ForEach(Array(attachments.enumerated()), id: \.offset) { idx, att in
+						ForEach(attachments) { att in
 							HStack(spacing: 6) {
-								if let img = decodeDataURLImage(att.dataUrl) {
+								if att.mimeType.hasPrefix("image/"), att.data.count <= 1_048_576, let img = UIImage(data: att.data) {
 									Image(uiImage: img)
 										.resizable()
 										.scaledToFill()
@@ -171,7 +223,7 @@ struct CloudChatView: View {
 										.clipShape(.rect(cornerRadius: 8))
 										.onTapGesture { previewImage = img }
 								} else {
-									Image(systemName: att.kind == "image" ? "photo" : "doc.text")
+									Image(systemName: att.mimeType.hasPrefix("image/") ? "photo" : "doc.text")
 										.font(.caption)
 								}
 								Text(att.name)
@@ -179,7 +231,7 @@ struct CloudChatView: View {
 									.lineLimit(1)
 									.frame(maxWidth: 110)
 								Button {
-									attachments.remove(at: idx)
+									cloud.removeDraftAttachment(att.id)
 								} label: {
 									Image(systemName: "xmark.circle.fill")
 										.font(.caption)
@@ -248,9 +300,19 @@ struct CloudChatView: View {
 		.sheet(isPresented: $modelSheetOpen) {
 			CloudModelPickerSheet(
 				models: cloud.models,
-				selectedModelId: cloud.activeModel?.modelId ?? ""
-			) { modelId in
-				cloud.selectModel(modelId)
+				selectedTextModelId: cloud.activeModel?.modelId ?? "",
+				defaultTextModelId: cloud.activeDefaultTextModel?.modelId ?? "",
+				defaultImageModelId: cloud.activeDefaultImageModel?.modelId ?? "",
+				defaultVideoModelId: cloud.activeDefaultVideoModel?.modelId ?? ""
+			) { category, modelId in
+				switch category {
+				case "image":
+					cloud.setDefaultImageModel(modelId)
+				case "video":
+					cloud.setDefaultVideoModel(modelId)
+				default:
+					cloud.selectModel(modelId)
+				}
 				modelSheetOpen = false
 			}
 		}
@@ -273,48 +335,127 @@ struct CloudChatView: View {
 				}
 			)
 		}
-		.photosPicker(isPresented: $showPhotoPicker, selection: $selectedPhoto, matching: .images)
-		.onChange(of: selectedPhoto) { _, item in
-			guard let item else { return }
+		.photosPicker(
+			isPresented: $showPhotoPicker,
+			selection: $selectedPhotos,
+			maxSelectionCount: max(1, CloudDraftAttachment.maxCount - attachments.count),
+			matching: .images
+		)
+		.onChange(of: selectedPhotos) { _, items in
+			guard !items.isEmpty else { return }
+			selectedPhotos = []
+			let account = cloud.user?.id
+			let server = cloud.serverUrl
+			readingFiles = true
+			uploadError = nil
 			Task {
-				if let data = try? await item.loadTransferable(type: Data.self),
-				   let uiImage = UIImage(data: data),
-				   let jpeg = downscaleImageForUpload(uiImage).jpegData(compressionQuality: 0.72)
-				{
-					let att = CloudAttachment(
-						kind: "image",
-						name: "photo_\(Int(Date().timeIntervalSince1970)).jpg",
-						mimeType: "image/jpeg",
-						dataUrl: "data:image/jpeg;base64,\(jpeg.base64EncodedString())"
-					)
-					attachments = Array((attachments + [att]).prefix(4))
+				defer { readingFiles = false }
+				for (index, item) in items.enumerated() {
+					guard let data = try? await item.loadTransferable(type: Data.self),
+					      let image = UIImage(data: data),
+					      let jpeg = downscaleImageForUpload(image).jpegData(compressionQuality: 0.72) else {
+						uploadError = L10n.MouliUI.cloudFileInvalid
+						continue
+					}
+					guard cloud.user?.id == account, cloud.serverUrl == server else { return }
+					cloud.addDraftAttachment(name: "photo_\(Int(Date().timeIntervalSince1970))_\(index).jpg", mimeType: "image/jpeg", data: jpeg)
 				}
-				selectedPhoto = nil
 			}
 		}
-		.fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.plainText, .sourceCode, .json, .data], allowsMultipleSelection: false) { result in
-			guard case let .success(urls) = result, let url = urls.first else { return }
-			let scoped = url.startAccessingSecurityScopedResource()
-			defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-			if let data = try? Data(contentsOf: url) {
-				let slice = data.prefix(48_000)
-				let text = String(decoding: slice, as: UTF8.self)
-				let att = CloudAttachment(
-					kind: "file",
-					name: url.lastPathComponent,
-					mimeType: "text/plain",
-					textContent: text
-				)
-				attachments = Array((attachments + [att]).prefix(4))
+		.fullScreenCover(isPresented: $showCameraPicker) {
+			CameraPicker { image in
+				showCameraPicker = false
+				guard let image, let jpeg = downscaleImageForUpload(image).jpegData(compressionQuality: 0.72) else { return }
+				uploadError = nil
+				cloud.addDraftAttachment(name: "camera_\(Int(Date().timeIntervalSince1970)).jpg", mimeType: "image/jpeg", data: jpeg)
+			}
+			.ignoresSafeArea()
+		}
+		.fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.item], allowsMultipleSelection: false) { result in
+			guard case let .success(urls) = result, let url = urls.first else {
+				uploadError = L10n.MouliUI.cloudFileInvalid
+				return
+			}
+			let mime = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+			let maxBytes = CloudDraftAttachment.maxBytes
+			let account = cloud.user?.id
+			let server = cloud.serverUrl
+			readingFiles = true
+			uploadError = nil
+			Task {
+				defer { readingFiles = false }
+				let data = await Task.detached(priority: .userInitiated) {
+					try? AttachmentFile.read(url, maxBytes: maxBytes)
+				}.value
+				guard let data else {
+					uploadError = L10n.MouliUI.cloudFileInvalid
+					return
+				}
+				guard cloud.user?.id == account, cloud.serverUrl == server else { return }
+				cloud.addDraftAttachment(name: url.lastPathComponent, mimeType: mime, data: data)
 			}
 		}
-		.onAppear {
-			if input.isEmpty && !cloud.draftText.isEmpty {
-				input = cloud.draftText
+		.onChange(of: cloud.streaming) { wasStreaming, isStreaming in
+			if wasStreaming && !isStreaming && cloud.voiceAutoRead,
+			   let last = cloud.messages.last,
+			   last.role == "assistant",
+			   !last.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+			{
+				ReadAloud.shared.toggle(turnId: last.id, markdown: last.content, rate: cloud.voiceRate)
 			}
 		}
-		.onChange(of: input) { _, next in
-			cloud.setDraftText(next)
+		.sheet(item: $reportingMessage) { targetMsg in
+			NavigationStack {
+				Form {
+					Section {
+						Picker(L10n.MouliUI.reportTitle, selection: $reportReason) {
+							Text(L10n.MouliUI.reportReasonInappropriate).tag("inappropriate")
+							Text(L10n.MouliUI.reportReasonIllegal).tag("illegal")
+							Text(L10n.MouliUI.reportReasonMisinformation).tag("misinformation")
+							Text(L10n.MouliUI.reportReasonCopyright).tag("copyright")
+							Text(L10n.MouliUI.reportReasonOther).tag("other")
+						}
+					}
+					Section {
+						TextField(L10n.MouliUI.reportDetailHint, text: $reportDetail, axis: .vertical)
+							.lineLimit(3...6)
+					}
+				}
+				.navigationTitle(L10n.MouliUI.reportTitle)
+				.navigationBarTitleDisplayMode(.inline)
+				.toolbar {
+					ToolbarItem(placement: .topBarLeading) {
+						Button(L10n.Common.cancel) { reportingMessage = nil }
+					}
+					ToolbarItem(placement: .topBarTrailing) {
+						Button(L10n.MouliUI.feedbackSubmit) {
+							guard !reportBusy else { return }
+							reportBusy = true
+							let convId = cloud.activeConversationId
+							let reason = reportReason
+							let detail = reportDetail.trimmingCharacters(in: .whitespacesAndNewlines)
+							Task {
+								defer { reportBusy = false }
+								do {
+									try await cloud.submitReport(
+										category: "ai_content",
+										conversationId: convId,
+										messageId: targetMsg.id,
+										reason: reason,
+										detail: detail
+									)
+									reportNotice = L10n.MouliUI.reportSubmitted
+								} catch {
+									reportNotice = error.localizedDescription
+								}
+								reportingMessage = nil
+							}
+						}
+						.disabled(reportBusy)
+					}
+				}
+			}
+			.presentationDetents([.medium])
 		}
 		.sheet(isPresented: Binding(get: { previewImage != nil }, set: { if !$0 { previewImage = nil } })) {
 			if let img = previewImage {
@@ -421,8 +562,9 @@ struct CloudChatView: View {
 				VStack(spacing: 10) {
 					ForEach([L10n.Cloud.prompt1, L10n.Cloud.prompt2, L10n.Cloud.prompt3], id: \.self) { prompt in
 						Button {
+							guard !cloud.preparingDraft, !readingFiles else { return }
 							cloud.error = nil
-							cloud.sendMessage(prompt)
+							_ = cloud.sendMessage(prompt)
 						} label: {
 							Text(prompt)
 								.font(.subheadline)
@@ -445,6 +587,11 @@ struct CloudChatView: View {
 	private var composer: some View {
 		HStack(alignment: .bottom, spacing: 6) {
 			Menu {
+				if UIImagePickerController.isSourceTypeAvailable(.camera) {
+					Button { showCameraPicker = true } label: {
+						Label(L10n.MouliUI.cloudAttachCamera, systemImage: "camera")
+					}
+				}
 				Button { showPhotoPicker = true } label: {
 					Label(L10n.Cloud.attachPhotos, systemImage: "photo")
 				}
@@ -459,13 +606,14 @@ struct CloudChatView: View {
 			}
 			.padding(.leading, 6)
 			.padding(.bottom, 6)
+			.disabled(readingFiles || cloud.preparingDraft || attachments.count >= CloudDraftAttachment.maxCount)
 			.accessibilityLabel(L10n.Cloud.attach)
 
 			TextField(
 				L10n.Cloud.placeholder,
 				text: Binding(
 					get: { dictation.listening && !dictation.transcript.isEmpty ? dictation.transcript : input },
-					set: { if !dictation.listening { input = $0 } }
+					set: { if !dictation.listening { cloud.setDraftText($0) } }
 				),
 				axis: .vertical
 			)
@@ -478,7 +626,7 @@ struct CloudChatView: View {
 					if dictation.listening {
 						let heard = await dictation.stop().trimmingCharacters(in: .whitespacesAndNewlines)
 						if !heard.isEmpty {
-							input = input.isEmpty ? heard : "\(input) \(heard)"
+							cloud.setDraftText(input.isEmpty ? heard : "\(input) \(heard)")
 						}
 					} else {
 						await dictation.start()
@@ -507,15 +655,11 @@ struct CloudChatView: View {
 				.accessibilityLabel(L10n.Cloud.stop)
 				.accessibilityIdentifier("cloud.stop")
 			} else {
-				let canSend = !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty
+				let canSend = !readingFiles && !cloud.preparingDraft && !cloud.loadingMessages &&
+					(!input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty)
 				Button {
-					let text = input
-					let sent = attachments
-					input = ""
-					cloud.setDraftText("")
-					attachments = []
-					cloud.error = nil
-					cloud.sendMessage(text, attachments: sent)
+					uploadError = nil
+					Task { await cloud.sendDraft() }
 				} label: {
 					Image(systemName: "arrow.up")
 						.font(.system(size: 15, weight: .semibold))
@@ -589,6 +733,8 @@ private struct CloudMessageRow: View {
 	var onPreviewArtifact: (CloudAttachment) -> Void
 	var onEdit: () -> Void
 	var onRegenerate: () -> Void
+	var onReport: () -> Void
+	var voiceRate: Float = 1.0
 	@State private var showReasoning = false
 	@State private var didInitReasoning = false
 
@@ -596,7 +742,7 @@ private struct CloudMessageRow: View {
 		if message.role == "user" {
 			VStack(alignment: .trailing, spacing: 6) {
 				if !message.attachments.isEmpty {
-					HStack(spacing: 6) {
+					VStack(alignment: .trailing, spacing: 6) {
 						ForEach(Array(message.attachments.enumerated()), id: \.offset) { _, att in
 							if let img = decodeDataURLImage(att.dataUrl) {
 								Image(uiImage: img)
@@ -605,6 +751,8 @@ private struct CloudMessageRow: View {
 									.frame(width: 150, height: 150)
 									.clipShape(.rect(cornerRadius: 14))
 									.onTapGesture { onPreviewImage(img) }
+							} else if let summary = att.documentSummary {
+								CloudDocumentChip(attachment: att, summary: summary)
 							} else {
 								Label(att.name, systemImage: att.kind == "image" ? "photo" : "doc.text")
 									.font(.caption2)
@@ -780,7 +928,7 @@ private struct CloudMessageRow: View {
 							.accessibilityLabel(L10n.Cloud.copy)
 
 							Button {
-								ReadAloud.shared.toggle(turnId: message.id, markdown: message.content)
+								ReadAloud.shared.toggle(turnId: message.id, markdown: message.content, rate: voiceRate)
 							} label: {
 								Image(systemName: ReadAloud.shared.turnId == message.id ? "speaker.wave.2.fill" : "speaker.wave.2")
 									.font(.caption)
@@ -803,6 +951,14 @@ private struct CloudMessageRow: View {
 						}
 						.buttonStyle(.plain)
 						.accessibilityLabel(L10n.Cloud.regenerate)
+
+						Button(action: onReport) {
+							Image(systemName: "flag")
+								.font(.caption)
+								.foregroundStyle(.secondary)
+						}
+						.buttonStyle(.plain)
+						.accessibilityLabel(L10n.MouliUI.reportAction)
 					}
 				}
 			}
@@ -892,65 +1048,163 @@ private struct CloudConversationSettingsSheet: View {
 	}
 }
 
-private struct CloudModelPickerSheet: View {
+struct CloudModelPickerSheet: View {
 	@Environment(\.dismiss) private var dismiss
 	var models: [CloudModelOption]
-	var selectedModelId: String
-	var onSelect: (String) -> Void
+	var selectedTextModelId: String
+	var defaultTextModelId: String
+	var defaultImageModelId: String
+	var defaultVideoModelId: String
+	var lockedCategory: String? = nil
+	var title: String? = nil
+	var onSelect: (_ category: String, _ modelId: String) -> Void
 
-	private var groupedModels: [(title: String, items: [CloudModelOption])] {
-		let text = models.filter { $0.category == "text" }
-		let image = models.filter { $0.category == "image" }
-		let video = models.filter { $0.category == "video" }
-		return [
-			(L10n.Cloud.modelGroupText, text),
-			(L10n.Cloud.modelGroupImage, image),
-			(L10n.Cloud.modelGroupVideo, video),
-		].filter { !$0.items.isEmpty }
+	@State private var activeCategory: String = "text"
+	@State private var query: String = ""
+	@State private var expandedVendors: [String: Bool] = [:]
+
+	private var availableCategories: [String] {
+		if let lockedCategory { return [lockedCategory] }
+		let cats = ["text", "image", "video"].filter { cat in models.contains { $0.category == cat } }
+		return cats.isEmpty ? ["text"] : cats
+	}
+
+	private var currentCheckedId: String {
+		switch activeCategory {
+		case "image": defaultImageModelId
+		case "video": defaultVideoModelId
+		default: lockedCategory != nil ? defaultTextModelId : selectedTextModelId
+		}
+	}
+
+	private var currentDefaultId: String {
+		switch activeCategory {
+		case "image": defaultImageModelId
+		case "video": defaultVideoModelId
+		default: defaultTextModelId
+		}
+	}
+
+	private var vendorGroups: [CloudModelVendorGroup] {
+		let catModels = models.filter { $0.category == activeCategory }
+		return CloudModelCatalogGrouper.groupByVendor(
+			catModels,
+			query: query,
+			otherVendorLabel: L10n.Cloud.modelVendorOther
+		)
+	}
+
+	private func categoryTitle(_ cat: String) -> String {
+		switch cat {
+		case "image": L10n.Cloud.modelGroupImage
+		case "video": L10n.Cloud.modelGroupVideo
+		default: L10n.Cloud.modelGroupText
+		}
 	}
 
 	var body: some View {
 		NavigationStack {
 			List {
-				if models.isEmpty {
+				if lockedCategory == nil && availableCategories.count > 1 {
+					Section {
+						Picker("", selection: $activeCategory) {
+							ForEach(availableCategories, id: \.self) { cat in
+								Text(categoryTitle(cat)).tag(cat)
+							}
+						}
+						.pickerStyle(.segmented)
+						.listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+						.listRowBackground(Color.clear)
+					}
+				}
+
+				if models.isEmpty || vendorGroups.isEmpty {
 					Text(L10n.Cloud.noModels)
 						.foregroundStyle(.secondary)
 				} else {
-					ForEach(groupedModels, id: \.title) { group in
-						Section(group.title) {
-							ForEach(group.items) { item in
-								Button {
-									onSelect(item.modelId)
-								} label: {
-									HStack {
-										VStack(alignment: .leading, spacing: 2) {
-											Text(item.displayName).foregroundStyle(Theme.ink)
-											let meta = [
-												item.vendor.isEmpty ? nil : item.vendor,
-												item.category == "image" ? L10n.Cloud.imageTag : (item.category == "video" ? L10n.Cloud.videoTag : nil),
-												item.reasoning ? L10n.Cloud.agentReasoningHeader : nil,
-												item.contextWindow > 0 ? "\(item.contextWindow / 1000)K" : nil,
-											].compactMap { $0 }.joined(separator: " · ")
-											if !meta.isEmpty {
-												Text(meta).font(.caption).foregroundStyle(.secondary)
+					let groups = vendorGroups
+					ForEach(groups) { group in
+						let containsActive = group.models.contains {
+							$0.modelId == currentCheckedId || $0.modelId == currentDefaultId
+						}
+						let defaultExpanded = !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+							|| groups.count <= 2
+							|| containsActive
+						let binding = Binding<Bool>(
+							get: { expandedVendors[group.vendor] ?? defaultExpanded },
+							set: { expandedVendors[group.vendor] = $0 }
+						)
+						Section {
+							DisclosureGroup(isExpanded: binding) {
+								ForEach(group.models) { item in
+									let isSelected = item.modelId == currentCheckedId
+									let isDefault = !currentDefaultId.isEmpty && item.modelId == currentDefaultId
+									Button {
+										onSelect(activeCategory, item.modelId)
+									} label: {
+										HStack {
+											VStack(alignment: .leading, spacing: 2) {
+												HStack(spacing: 6) {
+													Text(item.displayName)
+														.fontWeight(isSelected ? .semibold : .regular)
+														.foregroundStyle(Theme.ink)
+													if isDefault {
+														Text(L10n.Cloud.modelDefaultBadge)
+															.font(.caption2.weight(.semibold))
+															.foregroundStyle(Theme.green)
+															.padding(.horizontal, 6)
+															.padding(.vertical, 2)
+															.background(Theme.green.opacity(0.14), in: .rect(cornerRadius: 5))
+													}
+												}
+												let meta = [
+													item.modelId == item.displayName ? nil : item.modelId,
+													item.category == "image" ? L10n.Cloud.imageTag : (item.category == "video" ? L10n.Cloud.videoTag : nil),
+													item.reasoning ? L10n.Cloud.agentReasoningHeader : nil,
+													item.contextWindow > 0 ? "\(item.contextWindow / 1000)K" : nil,
+												].compactMap { $0 }.joined(separator: " · ")
+												if !meta.isEmpty {
+													Text(meta).font(.caption).foregroundStyle(.secondary)
+												}
+											}
+											Spacer()
+											if isSelected {
+												Image(systemName: "checkmark").foregroundStyle(Theme.green)
 											}
 										}
-										Spacer()
-										if item.modelId == selectedModelId {
-											Image(systemName: "checkmark").foregroundStyle(Theme.green)
-										}
 									}
+								}
+							} label: {
+								HStack(spacing: 8) {
+									Image(systemName: "folder.fill")
+										.font(.caption)
+										.foregroundStyle(.secondary)
+									Text(group.vendor)
+										.font(.subheadline.weight(.semibold))
+										.foregroundStyle(Theme.ink)
+									Spacer()
+									Text("\(group.models.count)")
+										.font(.caption)
+										.foregroundStyle(.secondary)
 								}
 							}
 						}
 					}
 				}
 			}
-			.navigationTitle(L10n.Cloud.selectModel)
+			.searchable(text: $query, prompt: L10n.Cloud.modelSearchHint)
+			.navigationTitle(title ?? L10n.Cloud.selectModel)
 			.navigationBarTitleDisplayMode(.inline)
 			.toolbar {
 				ToolbarItem(placement: .topBarTrailing) {
 					Button(L10n.Common.close) { dismiss() }
+				}
+			}
+			.onAppear {
+				if let lockedCategory {
+					activeCategory = lockedCategory
+				} else if let first = availableCategories.first {
+					activeCategory = first
 				}
 			}
 		}
@@ -1251,6 +1505,47 @@ private struct CloudArtifactWebView: UIViewRepresentable {
 				await UIApplication.shared.open(url)
 			}
 			return .cancel
+		}
+	}
+}
+
+private struct CloudDocumentChip: View {
+	let attachment: CloudAttachment
+	let summary: String
+	@State private var preview = false
+
+	var body: some View {
+		VStack(alignment: .leading, spacing: 5) {
+			Label(attachment.name, systemImage: "doc.text")
+				.lineLimit(2).truncationMode(.middle)
+			Text(summary)
+				.foregroundStyle(Theme.dim)
+			if !attachment.textContent.isEmpty {
+				Button(L10n.CloudDocument.preview) { preview = true }
+					.buttonStyle(.borderless)
+			}
+		}
+		.font(.caption)
+		.padding(10)
+		.background(Theme.card2, in: .rect(cornerRadius: 12))
+		.sheet(isPresented: $preview) {
+			NavigationStack {
+				ScrollView {
+					VStack(alignment: .leading, spacing: 12) {
+						Text(summary).font(.caption).foregroundStyle(.secondary)
+						Text(verbatim: attachment.textContent).textSelection(.enabled)
+					}
+					.frame(maxWidth: .infinity, alignment: .leading)
+					.padding()
+				}
+				.navigationTitle(attachment.name)
+				.navigationBarTitleDisplayMode(.inline)
+				.toolbar {
+					ToolbarItem(placement: .confirmationAction) {
+						Button(L10n.Common.close) { preview = false }
+					}
+				}
+			}
 		}
 	}
 }

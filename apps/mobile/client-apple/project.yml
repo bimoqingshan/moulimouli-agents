@@ -40,6 +40,9 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.astravia.mobile
+        MOULI_PUSH_ENTITLEMENTS_development: Config/RemotePush.entitlements
+        MOULI_PUSH_ENTITLEMENTS_production: Config/RemotePush.entitlements
+        CODE_SIGN_ENTITLEMENTS: $(MOULI_PUSH_ENTITLEMENTS_$(MOULI_APNS_ENVIRONMENT))
         PRODUCT_NAME: Astravia
         TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon

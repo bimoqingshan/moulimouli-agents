@@ -71,6 +71,7 @@ object AndroidAppContainer {
                 secrets = secrets,
                 scope = scope,
                 deviceName = deviceName,
+                assetCacheDir = File(context.cacheDir, "cloud-assets"),
             )
         val container = AppContainer(preferences = preferences, scope = scope, mirror = DesktopMirror(platform, scope), cloud = cloud)
         // Started here too, for when the link service brings the process back without a screen.

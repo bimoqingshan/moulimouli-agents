@@ -42,6 +42,18 @@ class RemoteProtocolTest {
     }
 
     @Test
+    fun desktopSearchAndQueueMethodsUseThePublicWireNames() {
+        val search = RemoteProtocol.decode(
+            """{"type":"request","requestId":"r1","method":"session.search","payload":{"query":"body","limit":50}}""",
+        )
+        val queue = RemoteProtocol.decode(
+            """{"type":"request","requestId":"r2","sessionId":"s","method":"session.queue","payload":{"action":"guide","itemId":"q"}}""",
+        )
+        assertEquals(RemoteRequestMethod.SessionSearch, assertIs<RemoteRequest>(search).method)
+        assertEquals(RemoteRequestMethod.SessionQueue, assertIs<RemoteRequest>(queue).method)
+    }
+
+    @Test
     fun invalidResponseAndSequenceAreRejected() {
         assertFailsWith<RemoteProtocolException> {
             RemoteProtocol.decode(

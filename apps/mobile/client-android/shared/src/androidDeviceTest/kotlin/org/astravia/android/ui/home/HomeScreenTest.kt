@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -28,6 +29,8 @@ import org.junit.Rule
 import org.junit.runner.RunWith
 import org.astravia.android.app.ThemeMode
 import org.astravia.android.domain.remote.RemoteProjectSummary
+import org.astravia.android.domain.remote.RemoteAutomationTask
+import org.astravia.android.domain.remote.RemoteDeviceStatus
 import org.astravia.android.domain.remote.RemoteQuestionAnswer
 import org.astravia.android.domain.remote.RemoteSessionState
 import org.astravia.android.domain.remote.RemoteSessionStatus
@@ -35,12 +38,19 @@ import org.astravia.android.domain.remote.RemoteSessionSummary
 import org.astravia.android.domain.remote.link.LinkSnapshot
 import org.astravia.android.domain.remote.link.LinkStatus
 import org.astravia.android.domain.work.MirrorState
+import org.astravia.android.domain.work.AutomationListLoad
 import org.astravia.android.domain.work.ModelChoice
 import org.astravia.android.domain.work.ProjectScope
 import org.astravia.android.domain.work.PromptDraft
 import org.astravia.android.domain.work.SessionFilter
 import org.astravia.android.domain.work.SessionStatusGroup
 import org.astravia.android.resources.Res
+import org.astravia.android.resources.task_overview_total
+import org.astravia.android.resources.task_overview_running
+import org.astravia.android.resources.task_overview_incomplete
+import org.astravia.android.resources.task_overview_failed
+import org.astravia.android.resources.task_overview_retry
+import org.astravia.android.resources.task_overview_empty
 import org.astravia.android.resources.app_name
 import org.astravia.android.resources.home_connect_computer
 import org.astravia.android.resources.link_connected
@@ -53,6 +63,8 @@ import org.astravia.android.resources.work_empty_filtered
 import org.astravia.android.resources.work_group_waiting
 import org.astravia.android.ui.str
 import org.astravia.android.ui.theme.AstraviaTheme
+import org.astravia.android.ui.navigation.HomePage
+import org.astravia.android.ui.settings.AutomationsScreen
 import org.astravia.android.ui.work.WorkActions
 
 @RunWith(AndroidJUnit4::class)
@@ -274,6 +286,132 @@ class HomeScreenTest {
         assertEquals(order.sorted(), order, "pinned first, then the one waiting on you, then newest first")
         composeRule.onNodeWithTag("session.run").performClick()
         assertEquals("run", opened)
+    }
+
+    @Test
+    fun opensOnlyThisProjectsTasksAndReturnsToTheFilteredSessions() {
+        val first = HomePage.Project("/a")
+        var pages by mutableStateOf(listOf<HomePage>(first))
+        var current by mutableStateOf(paired.copy(
+            projects = listOf(RemoteProjectSummary("/a", "Docs", "project", 1), RemoteProjectSummary("/b", "Docs", "project", 1)),
+            sessions = listOf(session("waiting", RemoteSessionStatus.WaitingInput, 2, "/a"), session("done", RemoteSessionStatus.Idle, 1, "/a")),
+        ))
+        val supported = RemoteDeviceStatus("desk", null, emptyList(), false, 0, automations = true)
+        val task = RemoteAutomationTask("a", "Audit", projectCwd = "/a", projectName = "Docs", enabled = true, running = true)
+        val other = task.copy(id = "b", name = "Other", projectCwd = "/b")
+        var rows = listOf(task, other)
+        val actions = RecordingActions()
+        val refresh = { current = current.copy(automationLoad = AutomationListLoad.Ready, automations = rows) }
+        composeRule.setContent {
+            AstraviaTheme(ThemeMode.Light) {
+                val saved = rememberProjectPageState(pages, null)
+                when (val page = pages.last()) {
+                    is HomePage.Project -> saved.SaveableStateProvider(page.cwd) {
+                        ProjectScreen(
+                            page.cwd, current, actions, onBack = {}, onOpenSession = {}, onNewSession = {}, onRefresh = {},
+                            onRefreshAutomations = refresh,
+                            onOpenAutomations = { project, id -> pages = pages + HomePage.Automations(project, taskId = id) },
+                        )
+                    }
+                    is HomePage.Automations -> AutomationsScreen(
+                        state = current, initialProject = page.project, initialTaskId = page.taskId, onBack = { pages = pages.dropLast(1) },
+                        onRefresh = refresh, onToggle = { _, _ -> }, onRunNow = { _, _ -> },
+                        onCreate = { _, _ -> }, onDelete = {}, onPair = {},
+                    )
+                    else -> error("unexpected route")
+                }
+            }
+        }
+        val entry = composeRule.onNodeWithTag("project.automations")
+        entry.assertDoesNotExist()
+        composeRule.runOnIdle { current = current.copy(link = current.link.copy(desktop = supported)) }
+        entry.assertTextContains("${str(Res.string.task_overview_total)} 1", substring = true)
+            .assertTextContains("${str(Res.string.task_overview_running)} 1", substring = true)
+        composeRule.runOnIdle {
+            rows = listOf(task.copy(running = false, lastStatus = "failed"), other)
+            current = current.copy(automationChanges = 1)
+        }
+        entry.assertTextContains("${str(Res.string.task_overview_incomplete)} 1", substring = true)
+        composeRule.onNodeWithTag("filter.status").performClick()
+        composeRule.onNodeWithText(str(Res.string.work_group_waiting), substring = true).performClick()
+        composeRule.onNodeWithTag("session.done").assertDoesNotExist()
+        entry.performClick()
+        composeRule.onNodeWithTag("auto.scope").assertTextContains("Docs · /a")
+        composeRule.onNodeWithText("Audit").assertIsDisplayed()
+        composeRule.onNodeWithText("Other").assertDoesNotExist()
+        composeRule.runOnIdle { current = current.copy(automationLoad = AutomationListLoad.Failed) }
+        composeRule.onNodeWithText(str(Res.string.task_overview_failed)).assertIsDisplayed()
+        composeRule.onNodeWithText(str(Res.string.task_overview_retry)).performClick()
+        composeRule.onNodeWithText(str(Res.string.task_overview_failed)).assertDoesNotExist()
+        composeRule.onNodeWithTag("auto.back").performClick()
+        composeRule.onNodeWithTag("session.waiting").assertIsDisplayed()
+        composeRule.onNodeWithTag("session.done").assertDoesNotExist()
+        composeRule.runOnIdle {
+            rows = listOf(other)
+            current = current.copy(automationChanges = 2)
+        }
+        entry.assertTextContains(str(Res.string.task_overview_empty))
+        entry.performClick()
+        composeRule.onNodeWithText(str(Res.string.task_overview_empty)).assertIsDisplayed()
+        composeRule.onNodeWithTag("auto.new").performClick()
+        composeRule.onNodeWithTag("auto.project").assertTextContains("Docs · /a")
+    }
+
+    @Test
+    fun projectHighlightsFiveTasksOpensJustOneAndStaysInScopeWhenItMoves() {
+        val desk = RemoteDeviceStatus("desk", null, emptyList(), false, 0, automations = true, automationManagement = true)
+        val action = RecordingActions()
+        fun task(id: String, date: Long, running: Boolean = false, enabled: Boolean = true, cwd: String = "/a") =
+            RemoteAutomationTask(id, "Review", "# Instructions for $id", enabled = enabled, running = running,
+                lastRunAt = date, projectCwd = cwd, projectName = "Docs")
+        val live = task("manual", 1, running = true, enabled = false)
+        val others = listOf(task("paused", 99, enabled = false), task("other", 88, running = true, cwd = "/b")) +
+            (1L..5L).map { task("task$it", it) }
+        var current by mutableStateOf(paired.copy(
+            link = paired.link.copy(desktop = desk),
+            projects = listOf(RemoteProjectSummary("/a", "Docs", "project", 1), RemoteProjectSummary("/b", "Docs", "project", 1)),
+            sessions = emptyList(), automations = others + live, automationLoad = AutomationListLoad.Ready,
+        ))
+        var page by mutableStateOf<HomePage.Automations?>(null)
+        composeRule.setContent {
+            AstraviaTheme(ThemeMode.Light) {
+                val selected = page
+                if (selected == null) {
+                    ProjectScreen(
+                        "/a", current, action, onBack = {}, onOpenSession = {}, onNewSession = {}, onRefresh = {},
+                        onRefreshAutomations = {}, onOpenAutomations = { scope, id -> page = HomePage.Automations(scope, taskId = id) },
+                    )
+                } else {
+                    AutomationsScreen(
+                        state = current, initialProject = selected.project, initialTaskId = selected.taskId,
+                        onBack = { page = null }, onRefresh = {}, onToggle = { _, _ -> }, onRunNow = { _, _ -> },
+                        onCreate = { _, _ -> }, onDelete = {}, onPair = {},
+                    )
+                }
+            }
+        }
+        val tags = listOf("manual", "task5", "task4", "task3", "task2").map { "project.task.$it" }
+        assertTrue(tags.map(::top).zipWithNext().all { (a, b) -> a < b })
+        for (hidden in listOf("task1", "other", "paused")) composeRule.onNodeWithTag("project.task.$hidden").assertDoesNotExist()
+        composeRule.onNodeWithTag(tags.first()).performClick()
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodesWithText("Instructions for manual").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("Instructions for manual").assertIsDisplayed()
+        composeRule.onNodeWithTag("auto.new").assertDoesNotExist()
+        composeRule.onNodeWithTag("auto.search").assertDoesNotExist()
+        composeRule.onNodeWithTag("auto.toggle.task5").assertDoesNotExist()
+        composeRule.runOnIdle { current = current.copy(automations = others + live.copy(name = "Updated", running = false)) }
+        composeRule.onNodeWithText("Updated").assertExists()
+        composeRule.runOnIdle { current = current.copy(automations = others + live.copy(projectCwd = "/b")) }
+        composeRule.onNodeWithTag("auto.missing").assertIsDisplayed()
+        composeRule.onNodeWithTag("auto.toggle.manual").assertDoesNotExist()
+        composeRule.onNodeWithTag("auto.all").performClick()
+        composeRule.onNodeWithTag("auto.scope").assertTextContains("Docs · /a")
+        composeRule.onNodeWithTag("auto.toggle.paused").assertExists()
+        composeRule.onNodeWithTag("auto.toggle.other").assertDoesNotExist()
+        composeRule.onNodeWithTag("auto.back").performClick()
+        composeRule.onNodeWithTag("project.task.task5").assertIsDisplayed()
     }
 
     @Test

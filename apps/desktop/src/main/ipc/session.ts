@@ -6,7 +6,6 @@ import type {
 	CodingAgentQuestionFunctionRequest,
 	CodingAgentQuestionResult,
 	CodingAgentSandboxAuthorizationDecision,
-	CodingAgentSandboxAuthorizationFunctionRequest,
 } from "@astravia/coding-agent/function-extensions";
 import type {
 	AgentPluginContinuationInvocation,
@@ -258,6 +257,7 @@ const CHANNELS = {
 	MCP_APP_READ_RESOURCE: "astravia:session:mcp-app-read-resource",
 	MCP_APP_RELEASE: "astravia:session:mcp-app-release",
 	SANDBOX_GRANT_REQUEST: "astravia:session:sandbox-grant-request",
+	SANDBOX_GRANT_RESOLVED: "astravia:session:sandbox-grant-resolved",
 	SANDBOX_GRANT_RESPONSE: "astravia:session:sandbox-grant-response",
 	SANDBOX_GRANTS_LIST: "astravia:session:sandbox-grants-list",
 	SANDBOX_GRANTS_REVOKE: "astravia:session:sandbox-grants-revoke",
@@ -576,8 +576,6 @@ export function registerSessionIpc(webContents: WebContents): { warmRuntime: () 
 	});
 	const subscriptionMap = new Map<string, () => void>();
 	const questionMap = new Map<string, (result: CodingAgentQuestionResult) => void>();
-	const mcpElicitationMap = new Map<string, (result: DesktopMcpElicitationResponse) => void>();
-	const sandboxGrantMap = new Map<string, (decision: CodingAgentSandboxAuthorizationDecision) => void>();
 	const pluginToolMap = new Map<string, (result: unknown) => void>();
 	const pluginToolRendererHost = new PluginToolRendererHostLifecycle({
 		// 插件工具干活期间主窗口不节流，窗口在后台（切到别的应用、最小化）也照常推进。
@@ -742,70 +740,49 @@ export function registerSessionIpc(webContents: WebContents): { warmRuntime: () 
 		},
 	});
 
-	const unregisterMcpElicitationHandler = mcpElicitationBroker.setInteractiveHandler((request, signal) => {
-		if (webContents.isDestroyed()) return Promise.resolve({ action: "cancel" });
-		return new Promise<DesktopMcpElicitationResponse>((resolve) => {
-			const waitingKey = `mcp-elicitation:${request.requestId}`;
-			const finish = (result: DesktopMcpElicitationResponse): void => {
-				mcpElicitationMap.delete(request.requestId);
-				signal?.removeEventListener("abort", onAbort);
-				petPresentationController.endWaiting(request.sessionId, waitingKey);
-				resolve(result);
-			};
-			const onAbort = (): void => finish({ action: "cancel" });
-			if (signal?.aborted) {
-				resolve({ action: "cancel" });
+	const unregisterMcpElicitationHandler = mcpElicitationBroker.setPresenter({
+		present(request) {
+			if (webContents.isDestroyed()) {
+				mcpElicitationBroker.respond(request.requestId, { action: "cancel" });
 				return;
 			}
-			signal?.addEventListener("abort", onAbort, { once: true });
-			mcpElicitationMap.set(request.requestId, finish);
+			const waitingKey = `mcp-elicitation:${request.requestId}`;
 			petPresentationController.beginWaiting(request.sessionId, waitingKey, "notice.waiting.mcp");
 			webContents.send(CHANNELS.MCP_ELICITATION_REQUEST, request);
 			const sessionPath = getRuntime().getSessionPath(request.sessionId);
-			// MCP 询问也算「等你处理」：命令面板的「进行中」与 Dock 徽标看同一份集合。
 			if (sessionPath) setPendingQuestion(sessionPath, waitingKey, true);
 			const cwd = sessionCwdMap.get(request.sessionId);
 			if (sessionPath && cwd) void notify({ type: "agent-question-pending", sessionPath, cwd });
-		});
-	});
-	const unregisterMcpElicitationResolved = mcpElicitationBroker.onResolved((event) => {
-		if (!webContents.isDestroyed()) webContents.send(CHANNELS.MCP_ELICITATION_RESOLVED, event);
-		const sessionPath = getRuntime().getSessionPath(event.sessionId);
-		if (sessionPath) setPendingQuestion(sessionPath, `mcp-elicitation:${event.requestId}`, false);
+		},
+		resolved(event) {
+			petPresentationController.endWaiting(event.sessionId, `mcp-elicitation:${event.requestId}`);
+			if (!webContents.isDestroyed()) webContents.send(CHANNELS.MCP_ELICITATION_RESOLVED, event);
+			const sessionPath = getRuntime().getSessionPath(event.sessionId);
+			if (sessionPath) setPendingQuestion(sessionPath, `mcp-elicitation:${event.requestId}`, false);
+		},
 	});
 	const unregisterMcpTasksChanged = mcpTaskRegistry.onChanged((event) => {
 		if (!webContents.isDestroyed()) webContents.send(CHANNELS.MCP_TASKS_CHANGED, event);
 	});
 
-	const sandboxAuthorizationHandler = (
-		request: CodingAgentSandboxAuthorizationFunctionRequest,
-		signal?: AbortSignal,
-	): Promise<CodingAgentSandboxAuthorizationDecision> => {
-		if (webContents.isDestroyed()) return Promise.resolve("deny");
-		return new Promise<CodingAgentSandboxAuthorizationDecision>((resolve) => {
-			const waitingKey = `sandbox:${request.requestId}`;
-			const finish = (decision: CodingAgentSandboxAuthorizationDecision): void => {
-				sandboxGrantMap.delete(request.requestId);
-				if (signal) signal.removeEventListener("abort", onAbort);
-				petPresentationController.endWaiting(request.sessionId, waitingKey);
-				resolve(decision);
-			};
-			const onAbort = (): void => finish("deny");
-			if (signal?.aborted) {
-				resolve("deny");
+	const unregisterSandboxAuthorizationHandler = sandboxAuthorizationBroker.setPresenter({
+		present(request) {
+			if (webContents.isDestroyed()) {
+				sandboxAuthorizationBroker.respond(request.requestId, "deny");
 				return;
 			}
-			if (signal) signal.addEventListener("abort", onAbort, { once: true });
-			sandboxGrantMap.set(request.requestId, finish);
+			const waitingKey = `sandbox:${request.requestId}`;
 			petPresentationController.beginWaiting(request.sessionId, waitingKey, "notice.waiting.permission");
 			webContents.send(CHANNELS.SANDBOX_GRANT_REQUEST, request);
 			const sessionPath = getRuntime().getSessionPath(request.sessionId);
 			const cwd = sessionCwdMap.get(request.sessionId);
 			if (sessionPath && cwd) void notify({ type: "agent-question-pending", sessionPath, cwd });
-		});
-	};
-	const unregisterSandboxAuthorizationHandler =
-		sandboxAuthorizationBroker.setInteractiveHandler(sandboxAuthorizationHandler);
+		},
+		resolved(event) {
+			petPresentationController.endWaiting(event.sessionId, `sandbox:${event.requestId}`);
+			if (!webContents.isDestroyed()) webContents.send(CHANNELS.SANDBOX_GRANT_RESOLVED, event);
+		},
+	});
 
 	ipcMain.handle(CHANNELS.PLUGIN_HOST_READY, (event) => {
 		if (event.sender !== webContents) return;
@@ -1631,7 +1608,7 @@ export function registerSessionIpc(webContents: WebContents): { warmRuntime: () 
 
 	ipcMain.handle(CHANNELS.MCP_ELICITATION_RESPONSE, (_event, requestId: unknown, result: unknown) => {
 		assertNonEmptyString(requestId, "requestId");
-		mcpElicitationMap.get(requestId)?.(normalizeMcpElicitationResponse(result));
+		mcpElicitationBroker.respondFromWindow(requestId, normalizeMcpElicitationResponse(result));
 	});
 	ipcMain.handle(CHANNELS.MCP_TASKS_LIST, (_event, sessionId: unknown) => {
 		if (sessionId === undefined) return mcpTaskRegistry.listPublic();
@@ -1669,11 +1646,9 @@ export function registerSessionIpc(webContents: WebContents): { warmRuntime: () 
 
 	ipcMain.handle(CHANNELS.SANDBOX_GRANT_RESPONSE, (_event, requestId: unknown, decision: unknown) => {
 		assertNonEmptyString(requestId, "requestId");
-		const resolve = sandboxGrantMap.get(requestId);
-		if (!resolve) return;
 		const value: CodingAgentSandboxAuthorizationDecision =
 			decision === "allow_once" || decision === "allow_session" ? decision : "deny";
-		resolve(value);
+		sandboxAuthorizationBroker.respond(requestId, value);
 	});
 
 	ipcMain.handle(CHANNELS.PLUGIN_TOOL_RESPONSE, (_event, requestId: unknown, result: unknown) => {
@@ -1950,12 +1925,8 @@ export function registerSessionIpc(webContents: WebContents): { warmRuntime: () 
 		}
 		questionMap.clear();
 		planReviewBroker.cancelAll();
-		for (const resolve of mcpElicitationMap.values()) resolve({ action: "cancel" });
-		mcpElicitationMap.clear();
-		for (const resolve of sandboxGrantMap.values()) {
-			resolve("deny");
-		}
-		sandboxGrantMap.clear();
+		mcpElicitationBroker.cancelAll();
+		sandboxAuthorizationBroker.cancelAll();
 		for (const resolve of pluginToolMap.values()) {
 			resolve({ error: "Plugin host renderer is unavailable" });
 		}
@@ -2122,12 +2093,8 @@ export function registerSessionIpc(webContents: WebContents): { warmRuntime: () 
 			}
 			questionMap.clear();
 			planReviewBroker.cancelAll();
-			for (const resolve of mcpElicitationMap.values()) resolve({ action: "cancel" });
-			mcpElicitationMap.clear();
-			for (const resolve of sandboxGrantMap.values()) {
-				resolve("deny");
-			}
-			sandboxGrantMap.clear();
+			mcpElicitationBroker.cancelAll();
+			sandboxAuthorizationBroker.cancelAll();
 			for (const resolve of pluginToolMap.values()) {
 				resolve({ error: "Plugin host renderer disposed" });
 			}
@@ -2144,7 +2111,6 @@ export function registerSessionIpc(webContents: WebContents): { warmRuntime: () 
 			unregisterPlanReviewPresenter();
 			unregisterQuestionResolved();
 			unregisterMcpElicitationHandler();
-			unregisterMcpElicitationResolved();
 			unregisterMcpTasksChanged();
 			unregisterSandboxAuthorizationHandler();
 			pluginRuntimeSource.setToolInvoker(undefined);

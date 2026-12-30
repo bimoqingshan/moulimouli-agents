@@ -12,6 +12,7 @@ struct AttachmentSheet: View {
 	@Binding var draft: PromptDraft
 	/// Skills was picked; this sheet closes and the composer opens the skill picker.
 	var onSkills: () -> Void
+	var onReferences: (() -> Void)?
 	@Environment(\.dismiss) private var dismiss
 	@State private var recent: [PHAsset] = []
 	@State private var photoItems: [PhotosPickerItem] = []
@@ -48,6 +49,12 @@ struct AttachmentSheet: View {
 			VStack(spacing: 0) {
 				row(symbol: "folder", title: L10n.Chat.attachFiles, detail: L10n.Chat.attachFilesHint, identifier: "attach.files") {
 					pickingFiles = true
+				}
+				if let onReferences {
+					row(symbol: "folder.badge.plus", title: L10n.ProjectRefs.title, detail: L10n.ProjectRefs.hint, identifier: "attach.references") {
+						onReferences()
+						dismiss()
+					}
 				}
 				row(symbol: "sparkles", title: L10n.Chat.attachSkills, detail: L10n.Chat.attachSkillsHint, identifier: "attach.skills") {
 					onSkills()
@@ -193,7 +200,7 @@ struct AttachmentSheet: View {
 		defer { adding = false }
 		notice = nil
 		guard let data = await Self.imageData(for: asset),
-		      let jpeg = ImageDownscaler.jpeg(from: data, maxBytes: PromptDraft.maxAttachmentBytes)
+		      let jpeg = ImageDownscaler.jpeg(from: data, maxBytes: RemoteAPI.maxUploadBytes)
 		else { return }
 		if add(PromptAttachment(kind: .image, name: "photo-\(draft.attachments.count + 1).jpg", mimeType: "image/jpeg", data: jpeg)) { dismiss() }
 	}
@@ -238,7 +245,7 @@ struct AttachmentSheet: View {
 		var added = 0
 		for item in items {
 			guard let data = try? await item.loadTransferable(type: Data.self),
-			      let jpeg = ImageDownscaler.jpeg(from: data, maxBytes: PromptDraft.maxAttachmentBytes)
+			      let jpeg = ImageDownscaler.jpeg(from: data, maxBytes: RemoteAPI.maxUploadBytes)
 			else { continue }
 			if add(PromptAttachment(kind: .image, name: "photo-\(draft.attachments.count + 1).jpg", mimeType: "image/jpeg", data: jpeg)) { added += 1 }
 		}
@@ -247,7 +254,7 @@ struct AttachmentSheet: View {
 	}
 
 	private func addPhoto(_ image: UIImage) {
-		guard let jpeg = ImageDownscaler.jpeg(from: image, maxBytes: PromptDraft.maxAttachmentBytes) else { return }
+		guard let jpeg = ImageDownscaler.jpeg(from: image, maxBytes: RemoteAPI.maxUploadBytes) else { return }
 		if add(PromptAttachment(kind: .image, name: "photo-\(draft.attachments.count + 1).jpg", mimeType: "image/jpeg", data: jpeg)) { dismiss() }
 	}
 
@@ -255,11 +262,25 @@ struct AttachmentSheet: View {
 		notice = nil
 		var added = 0
 		for url in urls {
-			let scoped = url.startAccessingSecurityScopedResource()
-			defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-			guard let data = try? Data(contentsOf: url) else { continue }
 			let type = UTType(filenameExtension: url.pathExtension)
-			let attachment = if type?.conforms(to: .image) == true, let jpeg = ImageDownscaler.jpeg(from: data, maxBytes: PromptDraft.maxAttachmentBytes) {
+			let data: Data
+			do {
+				if type?.conforms(to: .image) == true {
+					// Camera originals can exceed the file limit before JPEG downscaling.
+					let scoped = url.startAccessingSecurityScopedResource()
+					defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+					data = try Data(contentsOf: url, options: .mappedIfSafe)
+				} else {
+					data = try AttachmentFile.read(url, maxBytes: PromptDraft.maxAttachmentBytes)
+				}
+			} catch PromptAttachmentError.tooLarge {
+				notice = L10n.Chat.attachTooLarge(url.lastPathComponent)
+				continue
+			} catch {
+				notice = L10n.Common.unknownError
+				continue
+			}
+			let attachment = if type?.conforms(to: .image) == true, let jpeg = ImageDownscaler.jpeg(from: data, maxBytes: RemoteAPI.maxUploadBytes) {
 				PromptAttachment(kind: .image, name: url.deletingPathExtension().lastPathComponent + ".jpg", mimeType: "image/jpeg", data: jpeg)
 			} else {
 				PromptAttachment(kind: .file, name: url.lastPathComponent, mimeType: type?.preferredMIMEType ?? "application/octet-stream", data: data)
@@ -326,7 +347,7 @@ private struct RecentPhoto: View {
 }
 
 /// The system camera, for the Camera tile.
-private struct CameraPicker: UIViewControllerRepresentable {
+struct CameraPicker: UIViewControllerRepresentable {
 	var onFinish: (UIImage?) -> Void
 
 	func makeUIViewController(context: Context) -> UIImagePickerController {

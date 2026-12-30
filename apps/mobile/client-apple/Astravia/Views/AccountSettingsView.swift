@@ -18,6 +18,10 @@ struct AccountSettingsView: View {
 	@State private var newPassword = ""
 	@State private var confirmPassword = ""
 	@State private var confirmSignOut = false
+	@State private var deleteAccountOpen = false
+	@State private var deletePassword = ""
+	@State private var deleteBusy = false
+	@State private var deleteError: String?
 
 	var body: some View {
 		List {
@@ -216,6 +220,15 @@ struct AccountSettingsView: View {
 				Button(L10n.Cloud.authSignOut, role: .destructive) { confirmSignOut = true }
 					.frame(maxWidth: .infinity)
 			}
+
+			Section {
+				Button(L10n.MouliUI.accountDeleteAction, role: .destructive) {
+					deletePassword = ""
+					deleteError = nil
+					deleteAccountOpen = true
+				}
+				.frame(maxWidth: .infinity)
+			}
 		}
 		.navigationTitle(L10n.Cloud.settingsAccountTitle)
 		.navigationBarTitleDisplayMode(.inline)
@@ -292,6 +305,63 @@ struct AccountSettingsView: View {
 			}
 		} message: {
 			Text(L10n.Cloud.authSignOutConfirm)
+		}
+		.sheet(isPresented: $deleteAccountOpen) {
+			NavigationStack {
+				Form {
+					Section {
+						Text(L10n.MouliUI.accountDeleteMessage)
+							.font(.subheadline)
+							.foregroundStyle(.secondary)
+					}
+					Section {
+						SecureField(L10n.MouliUI.accountDeletePasswordHint, text: $deletePassword)
+							.textContentType(.password)
+					}
+					if let deleteError, !deleteError.isEmpty {
+						Section {
+							Text(deleteError)
+								.font(.footnote)
+								.foregroundStyle(Theme.red)
+						}
+					}
+					Section {
+						Button(role: .destructive) {
+							deleteBusy = true
+							deleteError = nil
+							Task {
+								defer { deleteBusy = false }
+								do {
+									try await cloud.deleteAccount(password: deletePassword)
+									deleteAccountOpen = false
+									dismiss()
+								} catch {
+									deleteError = error.localizedDescription
+								}
+							}
+						} label: {
+							HStack {
+								Spacer()
+								if deleteBusy {
+									ProgressView()
+								} else {
+									Text(L10n.MouliUI.accountDeleteConfirm)
+								}
+								Spacer()
+							}
+						}
+						.disabled(deleteBusy)
+					}
+				}
+				.navigationTitle(L10n.MouliUI.accountDeleteTitle)
+				.navigationBarTitleDisplayMode(.inline)
+				.toolbar {
+					ToolbarItem(placement: .topBarLeading) {
+						Button(L10n.Common.cancel) { deleteAccountOpen = false }
+					}
+				}
+			}
+			.presentationDetents([.medium])
 		}
 	}
 

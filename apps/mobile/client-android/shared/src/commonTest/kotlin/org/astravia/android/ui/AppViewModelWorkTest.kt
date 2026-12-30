@@ -11,10 +11,12 @@ import kotlinx.coroutines.test.setMain
 import org.astravia.android.app.AppContainer
 import org.astravia.android.app.AppPreferences
 import org.astravia.android.app.ThemeMode
+import org.astravia.android.domain.cloud.AppMode
 import org.astravia.android.domain.remote.pairing.InviteCodeLookup
 import org.astravia.android.domain.remote.pairing.PairingFailure
 import org.astravia.android.domain.remote.protocol.InviteCode
 import org.astravia.android.domain.work.ProjectScope
+import org.astravia.android.domain.work.AutomationProjectScope
 import org.astravia.android.resources.Res
 import org.astravia.android.resources.invalid_pairing_invite
 import org.astravia.android.resources.pair_invite_not_found
@@ -54,6 +56,25 @@ class AppViewModelWorkTest {
             assertEquals(Slot.NewSession(), vm.state.value.slot)
             assertFalse(vm.state.value.drawerOpen)
             assertFalse(vm.state.value.backEnabled)
+        }
+
+    @Test
+    fun desktopNotificationAndBoardOpenTheSelectedChatOverCloud() =
+        runTest(dispatcher) {
+            val vm = viewModel()
+            advanceUntilIdle()
+            vm.setMode(AppMode.Cloud)
+            vm.openCloudSettings()
+            vm.show("from-notification")
+            assertEquals(AppMode.Computer, vm.state.value.mode)
+            assertFalse(vm.state.value.showCloudSettings)
+            assertEquals(Slot.Session("from-notification"), vm.state.value.slot)
+            vm.setMode(AppMode.Cloud)
+            vm.openBoard()
+            vm.show("from-board")
+            assertEquals(AppMode.Computer, vm.state.value.mode)
+            assertFalse(vm.state.value.showBoard)
+            assertEquals(Slot.Session("from-board"), vm.state.value.slot)
         }
 
     @Test
@@ -99,6 +120,27 @@ class AppViewModelWorkTest {
         }
 
     @Test
+    fun backFromProjectTasksReturnsToTheSameProjectInHomeAndGlobalSearch() =
+        runTest(dispatcher) {
+            val vm = viewModel()
+            advanceUntilIdle()
+            val project = HomePage.Project("/a")
+            val tasks = HomePage.Automations(AutomationProjectScope("/a", "Docs", false), "pair", taskId = "review")
+            vm.push(project)
+            vm.push(tasks)
+            assertEquals(listOf(project, tasks), vm.state.value.homePath)
+            vm.handleBack()
+            assertEquals(listOf<HomePage>(project), vm.state.value.homePath)
+            vm.pushCloudSettings(HomePage.GlobalSearch)
+            vm.pushCloudSettings(project)
+            vm.pushCloudSettings(tasks)
+            vm.handleBack()
+            assertEquals(listOf(HomePage.GlobalSearch, project), vm.state.value.cloudSettingsPath)
+            vm.handleBack()
+            assertEquals(listOf<HomePage>(HomePage.GlobalSearch), vm.state.value.cloudSettingsPath)
+        }
+
+    @Test
     fun newSessionInAProjectAndAFailedStartReturnsToNewSession() =
         runTest(dispatcher) {
             val vm = viewModel()
@@ -127,8 +169,10 @@ class AppViewModelWorkTest {
 
             vm.push(HomePage.Settings)
             vm.closeDrawer()
+            vm.setMode(AppMode.Cloud)
             vm.openBoard()
             vm.showAllSessions()
+            assertEquals(AppMode.Computer, vm.state.value.mode)
             assertFalse(vm.state.value.showBoard)
             assertTrue(vm.state.value.drawerOpen)
             assertEquals(emptyList(), vm.state.value.homePath, "all sessions is Home's own list, not the page left open")

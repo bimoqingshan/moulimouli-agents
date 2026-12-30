@@ -300,6 +300,10 @@ import Testing
 			case .sessionDelete:
 				sessions.removeAll { $0["id"]?.stringValue == request.sessionId }
 				try? connection.respond(requestId: request.requestId, success: true, payload: ["deleted": true])
+			case .automationCreate:
+				var fields = request.payload?.objectValue ?? [:]
+				fields["id"] = "auto-1"
+				try? connection.respond(requestId: request.requestId, success: true, payload: ["task": .object(fields)])
 			case .projectList:
 				try? connection.respond(requestId: request.requestId, success: true, payload: ["projects": [
 					["cwd": "/conv", "name": "对话", "kind": "conversation", "sessionCount": 1],

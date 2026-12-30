@@ -62,6 +62,11 @@ import org.astravia.android.domain.cloud.CloudRedeemResult
 import org.astravia.android.domain.cloud.CloudState
 import org.astravia.android.domain.cloud.CloudUsagePoint
 import org.astravia.android.resources.Res
+import org.astravia.android.resources.account_delete_action
+import org.astravia.android.resources.account_delete_confirm
+import org.astravia.android.resources.account_delete_message
+import org.astravia.android.resources.account_delete_password_hint
+import org.astravia.android.resources.account_delete_title
 import org.astravia.android.resources.back
 import org.astravia.android.resources.cancel
 import org.astravia.android.resources.cloud_account_announcements_header
@@ -130,6 +135,7 @@ fun AccountSettingsScreen(
     onRefreshAnnouncements: () -> Unit,
     onMarkAnnouncementRead: (String) -> Unit,
     onSignOut: () -> Unit,
+    onDeleteAccount: suspend (String) -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
     val openBrowser = rememberExternalBrowserLauncher()
@@ -140,6 +146,7 @@ fun AccountSettingsScreen(
     var editNicknameOpen by remember { mutableStateOf(false) }
     var changePasswordOpen by remember { mutableStateOf(false) }
     var confirmSignOut by remember { mutableStateOf(false) }
+    var deleteAccountOpen by remember { mutableStateOf(false) }
     var expandedAnnouncementId by remember { mutableStateOf<String?>(null) }
 
     val walletFailedText = stringResource(Res.string.cloud_account_wallet_failed)
@@ -453,7 +460,77 @@ fun AccountSettingsScreen(
                     onClick = { confirmSignOut = true },
                 )
             }
+
+            Section {
+                button(
+                    stringResource(Res.string.account_delete_action),
+                    role = ButtonRole.Destructive,
+                    onClick = { deleteAccountOpen = true },
+                )
+            }
         }
+    }
+
+    if (deleteAccountOpen) {
+        var deletePassword by remember { mutableStateOf("") }
+        var deleteBusy by remember { mutableStateOf(false) }
+        var deleteError by remember { mutableStateOf<String?>(null) }
+        AlertDialog(
+            onDismissRequest = { if (!deleteBusy) deleteAccountOpen = false },
+            title = { Text(stringResource(Res.string.account_delete_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        stringResource(Res.string.account_delete_message),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        value = deletePassword,
+                        onValueChange = { deletePassword = it; deleteError = null },
+                        label = { Text(stringResource(Res.string.account_delete_password_hint)) },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    deleteError?.let {
+                        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.workColors.red)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !deleteBusy,
+                    onClick = {
+                        deleteBusy = true
+                        scope.launch {
+                            try {
+                                onDeleteAccount(deletePassword)
+                                deleteAccountOpen = false
+                                onBack()
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Throwable) {
+                                deleteError = e.message
+                            } finally {
+                                deleteBusy = false
+                            }
+                        }
+                    },
+                ) {
+                    Text(
+                        stringResource(Res.string.account_delete_confirm),
+                        color = MaterialTheme.workColors.red,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(enabled = !deleteBusy, onClick = { deleteAccountOpen = false }) {
+                    Text(stringResource(Res.string.cancel))
+                }
+            },
+        )
     }
 
     if (editNicknameOpen) {

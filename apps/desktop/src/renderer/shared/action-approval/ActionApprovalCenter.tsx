@@ -10,12 +10,12 @@ export function ActionApprovalCenter(): null {
 		const disposeRequest = window.astravia.actionApproval.onRequest((request) => {
 			enqueue(request);
 		});
-		const disposeTimeout = window.astravia.actionApproval.onTimeout((event) => {
+		const disposeResolved = window.astravia.actionApproval.onResolved((event) => {
 			autoReject(event.approvalId);
 		});
 		return () => {
 			disposeRequest();
-			disposeTimeout();
+			disposeResolved();
 		};
 	}, [autoReject, enqueue]);
 

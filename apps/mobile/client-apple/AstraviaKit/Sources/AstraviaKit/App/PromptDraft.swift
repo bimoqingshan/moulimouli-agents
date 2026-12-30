@@ -20,12 +20,11 @@ public struct PromptAttachment: Equatable, Identifiable, Sendable {
 		self.data = data
 	}
 
-	var json: JSONValue {
+	var uploadFields: [String: JSONValue] {
 		[
 			"kind": .string(kind.rawValue),
 			"name": .string(name),
 			"mimeType": .string(mimeType),
-			"data": .string(data.base64EncodedString()),
 		]
 	}
 }
@@ -35,15 +34,53 @@ public enum PromptAttachmentError: Error, Equatable {
 	case tooMany
 }
 
+/// Display metadata only. The desktop owns the original references, images and context.
+public struct RecalledMaterials: Equatable, Sendable {
+	let id: String
+	public let files: [TranscriptAttachment]
+	public let imageCount: Int
+	public let contextCount: Int
+	public let resourceCount: Int
+
+	init?(_ raw: JSONValue) {
+		func count(_ key: String) -> Int? {
+			guard let value = raw[key]?.numberValue.flatMap(Int.init(exactly:)), (0 ... 100).contains(value) else { return nil }
+			return value
+		}
+		guard let id = raw["id"]?.stringValue, !id.isEmpty, id.utf16.count <= 256,
+		      let items = raw["files"]?.arrayValue, let imageCount = count("imageCount"),
+		      let contextCount = count("contextCount"), let resourceCount = count("resourceCount"),
+		      (1 ... 100).contains(items.count + imageCount + contextCount + resourceCount) else { return nil }
+		var files: [TranscriptAttachment] = []
+		for item in items {
+			guard let kind = item["kind"]?.stringValue, ["file", "directory", "image"].contains(kind),
+			      let name = item["name"]?.stringValue, !name.isEmpty, name.utf16.count <= 256,
+			      !name.contains("/"), !name.contains("\\") else { return nil }
+			files.append(TranscriptAttachment(kind: kind == "image" ? .image : .file, name: kind == "directory" ? name + "/" : name))
+		}
+		self.id = id
+		self.files = files
+		self.imageCount = imageCount
+		self.contextCount = contextCount
+		self.resourceCount = resourceCount
+	}
+}
+
+enum RecalledDraftError: Error { case unavailable }
+
 /// What the composer holds before sending: text, attachments and referenced
-/// skills, within the limits the link can carry in one encrypted frame.
+/// skills for one prompt.
 public struct PromptDraft: Equatable, Sendable {
-	/// Per attachment, before base64: what one `session.upload` frame carries.
-	/// Pictures are downscaled to fit; other files are refused.
-	public static let maxAttachmentBytes = RemoteAPI.maxUploadBytes
+	public static let maxAttachmentBytes = RemoteAPI.maxFileBytes
 	public static let maxAttachments = 6
+	public static let maxGoalLength = 16_000
+
+	public var isPlainText: Bool { materials == nil && attachments.isEmpty && references.isEmpty && skills.isEmpty }
+	public var canStartGoal: Bool { isPlainText && !trimmedText.isEmpty && trimmedText.utf16.count <= Self.maxGoalLength }
 
 	public var text = ""
+	public var materials: RecalledMaterials?
+	public private(set) var references: [ProjectReference] = []
 	public private(set) var attachments: [PromptAttachment] = []
 	/// In the order they were picked; at most one scene, as on the desktop.
 	public private(set) var skills: [SkillReference] = []
@@ -63,7 +100,7 @@ public struct PromptDraft: Equatable, Sendable {
 	/// itself; attachments ride along with them.
 	public var canSend: Bool { !trimmedText.isEmpty || !skills.isEmpty }
 
-	public var isEmpty: Bool { trimmedText.isEmpty && attachments.isEmpty && skills.isEmpty }
+	public var isEmpty: Bool { trimmedText.isEmpty && isPlainText }
 
 	public mutating func add(_ attachment: PromptAttachment) throws {
 		guard attachments.count < Self.maxAttachments else { throw PromptAttachmentError.tooMany }
@@ -88,7 +125,21 @@ public struct PromptDraft: Equatable, Sendable {
 		skills.removeAll { $0.id == id }
 	}
 
+	public mutating func toggleReference(_ entry: ProjectReference) {
+		if let index = references.firstIndex(where: { $0.id == entry.id }) {
+			references.remove(at: index)
+		} else if let index = references.firstIndex(where: { $0.path == entry.path }) {
+			references[index] = entry
+		} else if references.count < Self.maxAttachments {
+			references.append(entry)
+		}
+	}
+
+	public mutating func clearReferences() { references = [] }
+
 	public mutating func clear() {
+		clearReferences()
+		materials = nil
 		text = ""
 		attachments = []
 		skills = []

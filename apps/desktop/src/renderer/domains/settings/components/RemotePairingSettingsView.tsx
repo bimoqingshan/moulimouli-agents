@@ -1,3 +1,4 @@
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@astravia-org/ui";
 import { Button } from "@shared/components/ui/button";
 import { Switch } from "@shared/components/ui/switch";
 import type { ReactNode } from "react";
@@ -358,10 +359,51 @@ function Row({
 
 export function RemotePairingSettingsView({ model }: { model: RemotePairingSettingsModel }): JSX.Element {
 	const [relayOpen, setRelayOpen] = useState(false);
+	const [pendingGrant, setPendingGrant] = useState<{
+		id: string;
+		permission: "projectManagement" | "fileManagement";
+	}>();
+	const grant =
+		pendingGrant && model.devices.find((device) => device.id === pendingGrant.id && !device[pendingGrant.permission]);
+	const fileGrant = pendingGrant?.permission === "fileManagement";
 	const { labels } = model;
 	useSettingsPageHeader({ title: labels.title, description: labels.description });
 	return (
 		<div className="mx-auto w-full max-w-[680px] px-8 pt-2 pb-12">
+			<Dialog
+				open={!!grant}
+				onOpenChange={(open) => {
+					if (!open) setPendingGrant(undefined);
+				}}
+			>
+				{grant && (
+					<DialogContent className="sm:max-w-[440px]">
+						<DialogHeader>
+							<DialogTitle>
+								{grant.name} · {fileGrant ? labels.devices.fileManagement : labels.devices.projectManagement}
+							</DialogTitle>
+							<DialogDescription>
+								{fileGrant ? labels.devices.fileScope : labels.devices.projectScope}
+							</DialogDescription>
+						</DialogHeader>
+						<DialogFooter>
+							<Button variant="outline" onClick={() => setPendingGrant(undefined)}>
+								{labels.devices.cancelGrant}
+							</Button>
+							<Button
+								disabled={model.busy}
+								onClick={() => {
+									setPendingGrant(undefined);
+									if (fileGrant) model.actions.setFileManagement(grant.id, true);
+									else model.actions.setProjectManagement(grant.id, true);
+								}}
+							>
+								{fileGrant ? labels.devices.allowFiles : labels.devices.allowProjects}
+							</Button>
+						</DialogFooter>
+					</DialogContent>
+				)}
+			</Dialog>
 
 			{model.error ? (
 				<div role="alert" className="mt-5 rounded-xl bg-destructive/10 px-4 py-3 text-[12px] text-destructive">
@@ -410,7 +452,7 @@ export function RemotePairingSettingsView({ model }: { model: RemotePairingSetti
 				{model.devices.length === 0 ? (
 					<EmptyPhones title={labels.devices.empty} hint={labels.devices.emptyHint} />
 				) : (
-					<ul className="grid grid-cols-[repeat(auto-fill,minmax(260px,1fr))] gap-x-2">
+					<ul className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,330px),1fr))] gap-x-2">
 						{model.devices.map((device) => (
 							<li key={device.id}>
 								<Row
@@ -420,6 +462,72 @@ export function RemotePairingSettingsView({ model }: { model: RemotePairingSetti
 									detailClassName={device.online ? "text-foreground" : "text-muted-foreground"}
 								>
 									<div className="flex shrink-0 items-center gap-0.5">
+										<Button
+											variant="ghost"
+											size="icon-sm"
+											aria-pressed={device.fileWrite}
+											aria-label={`${device.name} · ${labels.devices.fileWrite}`}
+											title={labels.devices.fileWrite}
+											disabled={model.busy}
+											className={device.fileWrite ? "bg-primary/10 text-primary" : "text-muted-foreground"}
+											onClick={() => model.actions.setFileWrite(device.id, !device.fileWrite)}
+										>
+											<span
+												aria-hidden="true"
+												className={device.fileWrite ? "icon-[solar--pen-bold] h-4 w-4" : "icon-[solar--pen-linear] h-4 w-4"}
+											/>
+										</Button>
+										<Button
+											variant="ghost"
+											size="icon-sm"
+											aria-pressed={device.fileManagement}
+											aria-label={`${device.name} · ${labels.devices.fileManagement}`}
+											title={labels.devices.fileManagement}
+											disabled={model.busy}
+											className={
+												device.fileManagement ? "bg-primary/10 text-primary" : "text-muted-foreground"
+											}
+											onClick={() =>
+												device.fileManagement
+													? model.actions.setFileManagement(device.id, false)
+													: setPendingGrant({ id: device.id, permission: "fileManagement" })
+											}
+										>
+											<span className="icon-[solar--file-text-linear] h-4 w-4" aria-hidden="true" />
+										</Button>
+										<Button
+											variant="ghost"
+											size="icon-sm"
+											aria-pressed={device.projectManagement}
+											aria-label={`${device.name} · ${labels.devices.projectManagement}`}
+											title={labels.devices.projectManagement}
+											disabled={model.busy}
+											className={
+												device.projectManagement ? "bg-primary/10 text-primary" : "text-muted-foreground"
+											}
+											onClick={() =>
+												device.projectManagement
+													? model.actions.setProjectManagement(device.id, false)
+													: setPendingGrant({ id: device.id, permission: "projectManagement" })
+											}
+										>
+											<span className="icon-[solar--folder-open-linear] h-4 w-4" aria-hidden="true" />
+										</Button>
+										<Button
+											variant="ghost"
+											size="icon-sm"
+											aria-pressed={device.approvals}
+											aria-label={`${device.name} · ${labels.devices.approvals}`}
+											title={labels.devices.approvals}
+											disabled={model.busy}
+											className={device.approvals ? "bg-primary/10 text-primary" : "text-muted-foreground"}
+											onClick={() => model.actions.setApprovals(device.id, !device.approvals)}
+										>
+											<span
+												aria-hidden="true"
+												className={device.approvals ? "icon-[solar--shield-check-bold] h-4 w-4" : "icon-[solar--shield-check-linear] h-4 w-4"}
+											/>
+										</Button>
 										{/* Screen control needs the phone connected and the relay on; otherwise the button would do nothing. */}
 										{device.online && model.cloud.enabled ? (
 											<Button

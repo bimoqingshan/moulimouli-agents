@@ -6,6 +6,9 @@ import { describe, expect, it, vi } from "vitest";
  * 调用方已经读过时把结果传进来，就不再读第二遍。
  */
 // 不用 importActual：那个模块会连带加载 electron，在 vitest 里会因 app 未初始化而炸。
+vi.mock("../worktrees/worktree-service.js", () => ({
+	resolveWorktreeSessionCwd: vi.fn(async () => "/ws/.astravia/worktrees/feature"),
+}));
 vi.mock("../ipc/fs.js", () => ({
 	allowProjectRoot: vi.fn(),
 	readDesktopConfig: vi.fn(),
@@ -31,6 +34,22 @@ const { resolveDesktopSessionConfig } = await import("./resolve-session-config")
 const preloaded = { defaultAgentMode: "work", defaultExecutionMode: "sandbox" } as never;
 
 describe("会话配置解析", () => {
+	it("运行在已核对的工作树中，记录仍归属项目分片", async () => {
+		const { codingAgentSessionShardPath } = await import("@astravia/coding-agent/bootstrap");
+		const { resolveWorktreeSessionCwd } = await import("../worktrees/worktree-service.js");
+		const resolved = await resolveDesktopSessionConfig(
+			{ cwd: "/ws", worktreePath: "/ws/.astravia/worktrees/feature" },
+			"other",
+			"interactive",
+			preloaded,
+		);
+		expect(resolveWorktreeSessionCwd).toHaveBeenCalledWith("/ws", "/ws/.astravia/worktrees/feature");
+		expect(resolved.config).toMatchObject({
+			cwd: "/ws/.astravia/worktrees/feature",
+			sessionDir: codingAgentSessionShardPath("/ws"),
+		});
+		expect(resolved.config).not.toHaveProperty("worktreePath");
+	});
 	it("传入了已读配置时不再读第二遍", async () => {
 		const reader = vi.mocked(readDesktopConfig);
 		reader.mockClear();

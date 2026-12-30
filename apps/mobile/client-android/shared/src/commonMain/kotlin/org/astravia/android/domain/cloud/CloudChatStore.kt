@@ -1,22 +1,94 @@
 package org.astravia.android.domain.cloud
 
+import org.astravia.android.domain.remote.RemotePush
 import com.russhwolf.settings.Settings
 import com.russhwolf.settings.set
+import java.io.File
+import kotlin.io.encoding.Base64
+import kotlin.io.encoding.ExperimentalEncodingApi
 import kotlin.random.Random
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import org.astravia.android.app.APP_VERSION
 import org.astravia.android.core.nowEpochMs
+import org.astravia.android.domain.remote.AttachmentKind
 import org.astravia.android.domain.remote.pairing.SecretStore
+import org.astravia.android.domain.work.IncomingShare
+import org.astravia.android.domain.work.PromptAttachment
+
+private val TEXT_EXTENSIONS = setOf(
+    "txt", "md", "markdown", "json", "yaml", "yml", "xml", "csv", "tsv",
+    "swift", "kt", "kts", "java", "js", "jsx", "ts", "tsx", "py", "go",
+    "rs", "c", "cpp", "h", "hpp", "html", "css", "scss", "sql", "sh", "toml", "ini", "log",
+)
+
+private fun PromptAttachment.cloudInlineText(): String? {
+    if (data.size > 120_000 || data.contains(0.toByte())) return null
+    val ext = name.substringAfterLast('.', "").lowercase()
+    if (ext !in TEXT_EXTENSIONS && !(ext.isEmpty() && mimeType.startsWith("text/"))) return null
+    return runCatching { data.decodeToString(throwOnInvalidSequence = true) }.getOrNull()?.takeIf { it.isNotBlank() }
+}
+
+internal val PromptAttachment.requiresCloudUpload: Boolean
+    get() = kind != AttachmentKind.Image && cloudInlineText() == null
+
+// History stores at most 2,000,000 JSON bytes. Allow 4 KiB per file for tags, names and asset URLs.
+private fun PromptAttachment.historyBytes(): Int {
+    val metadata = 4096
+    if (kind == AttachmentKind.Image) return metadata + 4 * ((data.size + 2) / 3)
+    val text = cloudInlineText() ?: return metadata
+    return metadata + text.historyBytes()
+}
+
+private fun String.historyBytes(): Int =
+    fold(encodeToByteArray().size) { total, char ->
+        total + when (char.code) {
+            8, 9, 10, 12, 13, 34, 92 -> 1
+            in 0..31, 38, 60, 62 -> 5
+            0x2028, 0x2029 -> 3
+            else -> 0
+        }
+    }
+
+/** Derives a stable cache key from a cloud asset URL, ignoring rotating ?ticket= tokens. */
+object CloudAssetCacheKey {
+    private val assetIdRegex = Regex("""/cloud-assets/([A-Za-z0-9_-]+)/content""")
+
+    fun fromUrl(url: String): String {
+        val trimmed = url.trim()
+        if (trimmed.isEmpty()) return ""
+        val match = assetIdRegex.find(trimmed)
+        if (match != null) {
+            return match.groupValues[1]
+        }
+        val clean = trimmed.substringBefore('?').substringBefore('#')
+        var h1 = 0x811c9dc5u
+        var h2 = 0x9e3779b9u
+        for (ch in clean) {
+            h1 = (h1 xor ch.code.toUInt()) * 0x01000193u
+            h2 = ((h2 shl 5) or (h2 shr 27)) xor ch.code.toUInt()
+        }
+        return "url_${h1.toString(16).padStart(8, '0')}_${h2.toString(16).padStart(8, '0')}"
+    }
+}
+
+private const val MAX_ASSET_MEMORY_BYTES = 24L * 1024L * 1024L
 
 /**
  * Holds authentication, models, cloud chat history, streaming turns, and same-account
@@ -28,24 +100,46 @@ class CloudChatStore(
     private val api: CloudApi = CloudApiClient(),
     private val scope: CoroutineScope,
     private val deviceName: String = "Android",
+    private val assetCacheDir: File? = null,
 ) {
     private val json = Json { ignoreUnknownKeys = true }
+    private val assetCacheLock = Any()
+    private val assetMemoryCache = LinkedHashMap<String, ByteArray>(16, 0.75f, true)
+    private var assetMemoryBytes = 0L
+    private val inFlightAssets = mutableMapOf<String, Deferred<ByteArray>>()
 
     private val _state =
         MutableStateFlow(
             CloudState(
                 serverUrl = loadServerUrl(),
-                selectedModelId = loadModelId(),
+                pushRoute = settings.getStringOrNull(KEY_PUSH_ROUTE)?.takeIf(RemotePush::validRoute),
+                selectedModelId = loadModelId().ifBlank { loadDefaultTextModelId() },
+                defaultTextModelId = loadDefaultTextModelId(),
                 conversations = loadCachedConversations(),
                 defaultSystemPrompt = settings.getStringOrNull(KEY_DEFAULT_SYSTEM_PROMPT).orEmpty(),
                 reasoningEffort = CloudReasoningEffort.fromStorage(settings.getStringOrNull(KEY_REASONING_EFFORT)),
                 autoExpandThinking = settings.getBooleanOrNull(KEY_AUTO_EXPAND_THINKING) ?: false,
                 draftText = settings.getStringOrNull(KEY_DRAFT_TEXT).orEmpty(),
+                mediaOptions =
+                    CloudMediaOptions(
+                        imageModel = settings.getStringOrNull(KEY_DEFAULT_IMAGE_MODEL).orEmpty(),
+                        videoModel = settings.getStringOrNull(KEY_DEFAULT_VIDEO_MODEL).orEmpty(),
+                    ),
             ),
         )
     val state: StateFlow<CloudState> = _state.asStateFlow()
 
-    private var streamJob: Job? = null
+    private class ActiveCloudRun(
+        var convId: String?,
+        val assistantId: String,
+        var messages: List<CloudMessage>,
+        var job: Job? = null,
+    )
+
+    private val activeRuns = mutableMapOf<String, ActiveCloudRun>()
+    private var modelRefresh: Job? = null
+    private var draftTarget = 0L
+    private val draftAssets = mutableMapOf<String, CloudAttachment>()
     private var started = false
     private val deviceId: String = loadOrCreateDeviceId()
     private var pendingOAuth: PendingOAuthSession? = loadPendingOAuth()
@@ -259,6 +353,8 @@ class CloudChatStore(
             )
         }
         refreshWorkspace()
+        // The first send after sign-in needs the model list, not the other workspace refreshes.
+        modelRefresh?.join()
     }
 
     fun refreshWorkspace() {
@@ -269,31 +365,7 @@ class CloudChatStore(
                 _state.update { it.copy(subscription = sub) }
             }
         }
-        scope.launch {
-            runCatching {
-                val models = withAuth { token -> api.fetchModels(_state.value.serverUrl, token) }
-                _state.update { current ->
-                    val kept =
-                        current.selectedModelId.takeIf { id ->
-                            models.any { it.modelId == id || it.id == id }
-                        } ?: models.firstOrNull { it.category == "text" }?.modelId
-                            ?: models.firstOrNull()?.modelId.orEmpty()
-                    if (kept.isNotBlank()) saveModelId(kept)
-                    val nextMedia =
-                        current.mediaOptions.copy(
-                            imageModel =
-                                current.mediaOptions.imageModel.ifBlank {
-                                    models.firstOrNull { it.category == "image" }?.modelId.orEmpty()
-                                },
-                            videoModel =
-                                current.mediaOptions.videoModel.ifBlank {
-                                    models.firstOrNull { it.category == "video" }?.modelId.orEmpty()
-                                },
-                        )
-                    current.copy(models = models, selectedModelId = kept, mediaOptions = nextMedia)
-                }
-            }
-        }
+        refreshModels()
         refreshConversations()
         refreshOnlineDesktops()
         scope.launch {
@@ -302,6 +374,50 @@ class CloudChatStore(
                 _state.update { it.copy(marketSkills = skills) }
             }
         }
+    }
+
+    private fun refreshModels(): Job {
+        modelRefresh?.takeIf { it.isActive }?.let { return it }
+        return scope.launch {
+            runCatching {
+                val models = withAuth { token -> api.fetchModels(_state.value.serverUrl, token) }
+                currentCoroutineContext().ensureActive()
+                _state.update { current ->
+                    val defaultText =
+                        current.defaultTextModelId.takeIf { id ->
+                            models.any { it.category == "text" && (it.modelId == id || it.id == id) }
+                        } ?: models.firstOrNull { it.category == "text" }?.modelId
+                            ?: models.firstOrNull()?.modelId.orEmpty()
+                    if (defaultText.isNotBlank()) saveDefaultTextModelId(defaultText)
+                    val kept =
+                        current.selectedModelId.takeIf { id ->
+                            models.any { it.modelId == id || it.id == id }
+                        } ?: defaultText
+                    if (kept.isNotBlank()) saveModelId(kept)
+                    val defaultImage =
+                        current.mediaOptions.imageModel.takeIf { id ->
+                            id.isNotBlank() && models.any { it.category == "image" && (it.modelId == id || it.id == id) }
+                        } ?: models.firstOrNull { it.category == "image" }?.modelId.orEmpty()
+                    if (defaultImage.isNotBlank()) settings[KEY_DEFAULT_IMAGE_MODEL] = defaultImage
+                    val defaultVideo =
+                        current.mediaOptions.videoModel.takeIf { id ->
+                            id.isNotBlank() && models.any { it.category == "video" && (it.modelId == id || it.id == id) }
+                        } ?: models.firstOrNull { it.category == "video" }?.modelId.orEmpty()
+                    if (defaultVideo.isNotBlank()) settings[KEY_DEFAULT_VIDEO_MODEL] = defaultVideo
+                    val nextMedia =
+                        current.mediaOptions.copy(
+                            imageModel = defaultImage,
+                            videoModel = defaultVideo,
+                        )
+                    current.copy(
+                        models = models,
+                        selectedModelId = kept,
+                        defaultTextModelId = defaultText,
+                        mediaOptions = nextMedia,
+                    )
+                }
+            }
+        }.also { modelRefresh = it }
     }
 
     fun setDraftText(text: String) {
@@ -359,18 +475,90 @@ class CloudChatStore(
         }.trim()
     }
 
-    private val _pendingShare = MutableStateFlow<Pair<String, List<CloudAttachment>>?>(null)
-    val pendingShare: StateFlow<Pair<String, List<CloudAttachment>>?> = _pendingShare.asStateFlow()
-
-    fun stageShareForCloud(text: String, attachments: List<CloudAttachment> = emptyList()) {
-        if (text.isBlank() && attachments.isEmpty()) return
-        _pendingShare.value = text to attachments
+    /** App shares must never pick up unsubmitted files from a computer-mode draft. */
+    fun stageShareForCloud(share: IncomingShare): Int {
+        if (share.text.isNotBlank()) {
+            val draft = _state.value.draftText
+            setDraftText(if (draft.isBlank()) share.text else "$draft\n${share.text}")
+        }
+        return share.skipped + addDraftAttachments(share.attachments)
     }
 
-    fun consumePendingShare(): Pair<String, List<CloudAttachment>>? {
-        val current = _pendingShare.value
-        _pendingShare.value = null
-        return current
+    fun addDraftAttachments(files: List<PromptAttachment>): Int {
+        val accepted = files.filter { it.data.isNotEmpty() }
+            .take((MAX_CLOUD_ATTACHMENTS - _state.value.draftAttachments.size).coerceAtLeast(0))
+        _state.update { it.copy(draftAttachments = it.draftAttachments + accepted) }
+        return files.size - accepted.size
+    }
+
+    fun removeDraftAttachment(id: String) {
+        _state.update { draft -> draft.copy(draftAttachments = draft.draftAttachments.filterNot { it.id == id }) }
+        draftAssets.remove(id)
+    }
+
+    /** Upload only on submission. Keep original files and completed uploads until the turn is accepted. */
+    suspend fun sendDraft(): CloudDraftResult {
+        val draft = _state.value
+        if (!draft.authenticated || draft.streaming || draft.preparingDraft || draft.loadingMessages) return CloudDraftResult.Cancelled
+        val generation = draftTarget
+        fun stillCurrent(): Boolean {
+            val current = _state.value
+            return generation == draftTarget && current.authenticated && !current.streaming && current.user?.id == draft.user?.id &&
+                current.serverUrl == draft.serverUrl && current.activeConversationId == draft.activeConversationId &&
+                current.draftText == draft.draftText && current.draftAttachments == draft.draftAttachments
+        }
+        _state.update { it.copy(preparingDraft = true, error = null, lastErrorIsQuota = false) }
+        try {
+            val originalBytes = draft.draftAttachments.sumOf { it.historyBytes() }
+            if (originalBytes > 2_000_000) return CloudDraftResult.TooLarge
+            if (_state.value.activeModel == null) refreshModels().join()
+            if (!stillCurrent()) return CloudDraftResult.Cancelled
+            if (_state.value.activeModel == null) return CloudDraftResult.NoModel
+            val prepared = mutableListOf<CloudAttachment>()
+            for (file in draft.draftAttachments) {
+                val ready = draftAssets[file.id] ?: inlineAttachment(file)
+                if (ready != null) {
+                    prepared.add(ready)
+                } else {
+                    val kind = if (file.mimeType.startsWith("video/")) "video" else "file"
+                    val uploaded = try {
+                        withAuth { token ->
+                            api.uploadCloudAsset(
+                                draft.serverUrl, token, draft.activeConversationId, kind,
+                                file.name, file.mimeType.ifBlank { "application/octet-stream" }, file.data,
+                            )
+                        }
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (_: Exception) {
+                        return if (stillCurrent()) CloudDraftResult.UploadFailed else CloudDraftResult.Cancelled
+                    }
+                    currentCoroutineContext().ensureActive()
+                    if (!stillCurrent()) return CloudDraftResult.Cancelled
+                    draftAssets[file.id] = uploaded
+                    prepared.add(uploaded)
+                }
+            }
+            val extractedBytes = prepared.sumOf { if (it.assetId.isBlank()) 0 else it.textContent.historyBytes() }
+            if (originalBytes + extractedBytes > 2_000_000) return CloudDraftResult.TooLarge
+            if (!sendMessage(draft.draftText, prepared)) return CloudDraftResult.Cancelled
+            setDraftText("")
+            _state.update { it.copy(draftAttachments = emptyList()) }
+            draftAssets.clear()
+            return CloudDraftResult.Accepted
+        } finally {
+            if (generation == draftTarget) _state.update { it.copy(preparingDraft = false) }
+        }
+    }
+
+    @OptIn(ExperimentalEncodingApi::class)
+    private fun inlineAttachment(file: PromptAttachment): CloudAttachment? {
+        if (file.kind == AttachmentKind.Image) {
+            val mime = file.mimeType.ifBlank { "image/jpeg" }
+            return CloudAttachment("image", file.name, mime, dataUrl = "data:$mime;base64,${Base64.encode(file.data)}")
+        }
+        val text = file.cloudInlineText() ?: return null
+        return CloudAttachment("file", file.name, file.mimeType.ifBlank { "text/plain" }, textContent = text)
     }
 
     fun refreshOnlineDesktops() {
@@ -396,22 +584,98 @@ class CloudChatStore(
         }
     }
 
+    fun setDefaultTextModel(modelId: String) {
+        val clean = modelId.trim()
+        saveDefaultTextModelId(clean)
+        _state.update { current ->
+            val nextSelected =
+                if (current.activeConversationId == null || current.selectedModelId.isBlank()) {
+                    saveModelId(clean)
+                    clean
+                } else {
+                    current.selectedModelId
+                }
+            current.copy(defaultTextModelId = clean, selectedModelId = nextSelected)
+        }
+    }
+
+    fun setDefaultImageModel(modelId: String) {
+        val clean = modelId.trim()
+        if (clean.isEmpty()) settings.remove(KEY_DEFAULT_IMAGE_MODEL) else settings[KEY_DEFAULT_IMAGE_MODEL] = clean
+        _state.update { current ->
+            current.copy(mediaOptions = current.mediaOptions.copy(imageModel = clean))
+        }
+    }
+
+    fun setDefaultVideoModel(modelId: String) {
+        val clean = modelId.trim()
+        if (clean.isEmpty()) settings.remove(KEY_DEFAULT_VIDEO_MODEL) else settings[KEY_DEFAULT_VIDEO_MODEL] = clean
+        _state.update { current ->
+            current.copy(mediaOptions = current.mediaOptions.copy(videoModel = clean))
+        }
+    }
+
+    private fun invalidateDraftTarget() {
+        draftTarget++
+        draftAssets.clear()
+        _state.update { it.copy(preparingDraft = false) }
+    }
+
     fun newConversation() {
-        stopStreaming()
-        _state.update { it.copy(activeConversationId = null, messages = emptyList(), error = null) }
+        invalidateDraftTarget()
+        _state.update { current ->
+            val restoredModel = current.defaultTextModelId.ifBlank { current.selectedModelId }
+            current.copy(
+                activeConversationId = null,
+                messages = emptyList(),
+                streaming = false,
+                loadingMessages = false,
+                selectedModelId = restoredModel,
+                error = null,
+            )
+        }
     }
 
     fun selectConversation(conversationId: String) {
         if (conversationId == _state.value.activeConversationId && _state.value.messages.isNotEmpty()) return
-        stopStreaming()
-        _state.update { it.copy(activeConversationId = conversationId, loadingMessages = true, messages = emptyList(), error = null) }
+        invalidateDraftTarget()
+        val running = activeRuns[conversationId]
+        if (running != null) {
+            val convModel = _state.value.conversations.firstOrNull { it.id == conversationId }?.model.orEmpty()
+            _state.update { current ->
+                current.copy(
+                    activeConversationId = conversationId,
+                    loadingMessages = false,
+                    messages = running.messages,
+                    streaming = true,
+                    selectedModelId = convModel.ifBlank { current.selectedModelId },
+                    error = null,
+                )
+            }
+            return
+        }
+        _state.update {
+            it.copy(
+                activeConversationId = conversationId,
+                loadingMessages = true,
+                messages = emptyList(),
+                streaming = false,
+                error = null,
+            )
+        }
         scope.launch {
             try {
                 val (conv, msgs) = withAuth { token -> api.getConversation(_state.value.serverUrl, token, conversationId) }
                 _state.update { current ->
                     if (current.activeConversationId != conversationId) return@update current
+                    val activeRun = activeRuns[conversationId]
                     val nextModel = conv.model.ifBlank { current.selectedModelId }
-                    current.copy(messages = msgs, selectedModelId = nextModel, loadingMessages = false)
+                    current.copy(
+                        messages = activeRun?.messages ?: msgs,
+                        streaming = activeRun != null,
+                        selectedModelId = nextModel,
+                        loadingMessages = false,
+                    )
                 }
                 resumePendingMediaTasks(conversationId)
             } catch (error: Throwable) {
@@ -434,6 +698,8 @@ class CloudChatStore(
     }
 
     fun setMediaOptions(next: CloudMediaOptions) {
+        if (next.imageModel.isNotBlank()) settings[KEY_DEFAULT_IMAGE_MODEL] = next.imageModel
+        if (next.videoModel.isNotBlank()) settings[KEY_DEFAULT_VIDEO_MODEL] = next.videoModel
         _state.update { it.copy(mediaOptions = next) }
     }
 
@@ -441,7 +707,92 @@ class CloudChatStore(
         _state.update { it.copy(webSearchEnabled = enabled) }
     }
 
-    suspend fun downloadAssetBytes(url: String): ByteArray = api.downloadBytes(url)
+    suspend fun downloadAssetBytes(url: String): ByteArray = downloadAssetBytes(url, forceRefresh = false)
+
+    suspend fun downloadAssetBytes(url: String, forceRefresh: Boolean): ByteArray {
+        val cleanUrl = url.trim()
+        if (cleanUrl.isEmpty()) return ByteArray(0)
+        val cacheKey = CloudAssetCacheKey.fromUrl(cleanUrl)
+        if (!forceRefresh && cacheKey.isNotEmpty()) {
+            synchronized(assetCacheLock) {
+                assetMemoryCache[cacheKey]?.let { return it }
+            }
+            if (assetCacheDir != null) {
+                val diskBytes =
+                    withContext(Dispatchers.IO) {
+                        val f = File(assetCacheDir, "$cacheKey.bin")
+                        if (f.isFile && f.length() > 0L) runCatching { f.readBytes() }.getOrNull() else null
+                    }
+                if (diskBytes != null && diskBytes.isNotEmpty()) {
+                    putAssetInMemory(cacheKey, diskBytes)
+                    return diskBytes
+                }
+            }
+        }
+        val deferred =
+            synchronized(assetCacheLock) {
+                if (!forceRefresh) {
+                    inFlightAssets[cacheKey]?.let { existing ->
+                        if (existing.isActive) return@synchronized existing
+                    }
+                }
+                val created =
+                    scope.async(Dispatchers.IO) {
+                        try {
+                            val bytes =
+                                try {
+                                    api.downloadBytes(cleanUrl)
+                                } catch (e: CloudApiException) {
+                                    val sameOrigin = cleanUrl.startsWith(_state.value.serverUrl.trimEnd('/'))
+                                    val token = accessToken
+                                    if (e.statusCode == 401 && sameOrigin && !token.isNullOrBlank()) {
+                                        api.downloadBytes(cleanUrl, bearerToken = token)
+                                    } else {
+                                        throw e
+                                    }
+                                }
+                            if (bytes.isNotEmpty() && cacheKey.isNotEmpty()) {
+                                putAssetInMemory(cacheKey, bytes)
+                                if (assetCacheDir != null) {
+                                    runCatching {
+                                        assetCacheDir.mkdirs()
+                                        val tmp = File(assetCacheDir, "$cacheKey.tmp")
+                                        val target = File(assetCacheDir, "$cacheKey.bin")
+                                        tmp.writeBytes(bytes)
+                                        if (!tmp.renameTo(target)) {
+                                            target.writeBytes(bytes)
+                                            tmp.delete()
+                                        }
+                                    }
+                                }
+                            }
+                            bytes
+                        } finally {
+                            synchronized(assetCacheLock) {
+                                inFlightAssets.remove(cacheKey)
+                            }
+                        }
+                    }
+                inFlightAssets[cacheKey] = created
+                created
+            }
+        return deferred.await()
+    }
+
+    private fun putAssetInMemory(key: String, bytes: ByteArray) {
+        if (bytes.size.toLong() > MAX_ASSET_MEMORY_BYTES) return
+        synchronized(assetCacheLock) {
+            assetMemoryCache.remove(key)?.let { assetMemoryBytes -= it.size.toLong() }
+            assetMemoryCache[key] = bytes
+            assetMemoryBytes += bytes.size.toLong()
+            val iter = assetMemoryCache.entries.iterator()
+            while (assetMemoryBytes > MAX_ASSET_MEMORY_BYTES && iter.hasNext()) {
+                val eldest = iter.next()
+                assetMemoryBytes -= eldest.value.size.toLong()
+                iter.remove()
+            }
+        }
+    }
 
     fun resumePendingMediaTasks(conversationId: String) {
         val pending =
@@ -528,16 +879,13 @@ class CloudChatStore(
         return list + next
     }
 
-    fun sendMessage(rawText: String, attachments: List<CloudAttachment> = emptyList()) {
+    fun sendMessage(rawText: String, attachments: List<CloudAttachment> = emptyList()): Boolean {
         val text = rawText.trim()
-        if ((text.isEmpty() && attachments.isEmpty()) || _state.value.streaming) return
-        if (!_state.value.authenticated) return
+        if ((text.isEmpty() && attachments.isEmpty()) || _state.value.streaming) return false
+        if (!_state.value.authenticated) return false
         val activeModel = _state.value.activeModel
         val modelId = activeModel?.modelId?.ifBlank { _state.value.selectedModelId }.orEmpty()
-        if (modelId.isBlank()) {
-            _state.update { it.copy(error = "No model available", lastErrorIsQuota = false) }
-            return
-        }
+        if (modelId.isBlank()) return false
         val isImageModel = activeModel?.category == "image"
         val isVideoModel = activeModel?.category == "video"
         val effectiveMode =
@@ -574,22 +922,34 @@ class CloudChatStore(
             }
         val effort = _state.value.reasoningEffort
 
+        val initialConvId = _state.value.activeConversationId
+        val initialMessages = _state.value.messages + userMsg + assistantPlaceholder
+        val run = ActiveCloudRun(convId = initialConvId, assistantId = assistantId, messages = initialMessages)
+        var runKey = initialConvId ?: "pending_$assistantId"
+        activeRuns[runKey] = run
+
         _state.update {
             it.copy(
-                messages = it.messages + userMsg + assistantPlaceholder,
+                messages = initialMessages,
                 streaming = true,
                 error = null,
                 lastErrorIsQuota = false,
             )
         }
 
-        streamJob =
+        val job =
             scope.launch {
-                var convId = _state.value.activeConversationId
+                var convId = initialConvId
                 var contentAcc = ""
                 var reasoningAcc = ""
                 var generatedAttachments: List<CloudAttachment> = emptyList()
                 var toolCallsAcc: List<CloudToolCallRecord> = emptyList()
+                fun isViewingThisRun(): Boolean =
+                    if (convId != null) {
+                        _state.value.activeConversationId == convId
+                    } else {
+                        _state.value.activeConversationId == null
+                    }
                 try {
                     if (convId == null) {
                         val created =
@@ -601,22 +961,28 @@ class CloudChatStore(
                                     systemPrompt = _state.value.defaultSystemPrompt,
                                 )
                             }
+                        val wasViewingPending = _state.value.activeConversationId == null
                         convId = created.id
+                        activeRuns.remove(runKey)
+                        runKey = created.id
+                        run.convId = created.id
+                        activeRuns[runKey] = run
                         _state.update { current ->
                             val nextList = listOf(created) + current.conversations.filterNot { it.id == created.id }
                             saveCachedConversations(nextList)
                             current.copy(
-                                activeConversationId = created.id,
+                                activeConversationId = if (wasViewingPending) created.id else current.activeConversationId,
                                 conversations = nextList,
                             )
                         }
                     }
+                    val resolvedConvId = convId
                     try {
                         withAuth { token ->
                             api.streamCloudAgentRun(
                                 serverUrl = _state.value.serverUrl,
                                 accessToken = token,
-                                conversationId = convId,
+                                conversationId = resolvedConvId,
                                 model = modelId,
                                 mode = effectiveMode,
                                 messages = historySnapshot,
@@ -624,15 +990,17 @@ class CloudChatStore(
                                 reasoningEffort = effort,
                                 webSearchEnabled = activeWebSearch,
                                 mediaOptions = activeMedia,
+                                userMessageId = userMsg.id,
+                                assistantMessageId = assistantId,
                                 onEvent = { ev ->
                                     when (ev) {
                                         is CloudAgentEvent.Thinking -> {
                                             reasoningAcc += ev.delta
-                                            updateStreamingMessage(assistantId, contentAcc, reasoningAcc, generatedAttachments, toolCallsAcc, streaming = true)
+                                            updateRunMessage(run, contentAcc, reasoningAcc, generatedAttachments, toolCallsAcc, streaming = true)
                                         }
                                         is CloudAgentEvent.Text -> {
                                             contentAcc += ev.delta
-                                            updateStreamingMessage(assistantId, contentAcc, reasoningAcc, generatedAttachments, toolCallsAcc, streaming = true)
+                                            updateRunMessage(run, contentAcc, reasoningAcc, generatedAttachments, toolCallsAcc, streaming = true)
                                         }
                                         is CloudAgentEvent.ToolCall -> {
                                             val idx = toolCallsAcc.indexOfFirst { it.id == ev.id }
@@ -642,7 +1010,7 @@ class CloudChatStore(
                                                 } else {
                                                     toolCallsAcc + CloudToolCallRecord(id = ev.id, name = ev.name, status = "running")
                                                 }
-                                            updateStreamingMessage(assistantId, contentAcc, reasoningAcc, generatedAttachments, toolCallsAcc, streaming = true)
+                                            updateRunMessage(run, contentAcc, reasoningAcc, generatedAttachments, toolCallsAcc, streaming = true)
                                         }
                                         is CloudAgentEvent.ToolProgress -> {
                                             val idx = toolCallsAcc.indexOfFirst { it.id == ev.id }
@@ -662,7 +1030,7 @@ class CloudChatStore(
                                                 } else {
                                                     toolCallsAcc + CloudToolCallRecord(id = ev.id, name = ev.name, status = ev.status, summary = ev.detail, progress = ev.progress, taskId = ev.taskId)
                                                 }
-                                            updateStreamingMessage(assistantId, contentAcc, reasoningAcc, generatedAttachments, toolCallsAcc, streaming = true)
+                                            updateRunMessage(run, contentAcc, reasoningAcc, generatedAttachments, toolCallsAcc, streaming = true)
                                         }
                                         is CloudAgentEvent.ToolResult -> {
                                             val idx = toolCallsAcc.indexOfFirst { it.id == ev.id }
@@ -683,23 +1051,25 @@ class CloudChatStore(
                                                 } else {
                                                     toolCallsAcc + CloudToolCallRecord(id = ev.id, name = ev.name, status = status, summary = ev.summary, progress = if (ev.ok) 1.0 else 0.0, error = ev.error)
                                                 }
-                                            updateStreamingMessage(assistantId, contentAcc, reasoningAcc, generatedAttachments, toolCallsAcc, streaming = true)
+                                            updateRunMessage(run, contentAcc, reasoningAcc, generatedAttachments, toolCallsAcc, streaming = true)
                                         }
                                         is CloudAgentEvent.Artifact -> {
                                             generatedAttachments = upsertAttachment(generatedAttachments, ev.attachment)
-                                            updateStreamingMessage(assistantId, contentAcc, reasoningAcc, generatedAttachments, toolCallsAcc, streaming = true)
+                                            updateRunMessage(run, contentAcc, reasoningAcc, generatedAttachments, toolCallsAcc, streaming = true)
                                         }
                                         is CloudAgentEvent.Error -> {
-                                            _state.update { it.copy(error = ev.message) }
+                                            if (isViewingThisRun()) {
+                                                _state.update { it.copy(error = ev.message) }
+                                            }
                                         }
                                         is CloudAgentEvent.Done -> Unit
                                     }
                                 },
                             )
                         }
-                        updateStreamingMessage(assistantId, contentAcc, reasoningAcc, generatedAttachments, toolCallsAcc, streaming = false)
+                        updateRunMessage(run, contentAcc, reasoningAcc, generatedAttachments, toolCallsAcc, streaming = false)
                     } catch (apiErr: CloudApiException) {
-                        if (apiErr.statusCode != 404) throw apiErr
+                        if (apiErr.statusCode != 404 || userMsg.attachments.any { it.assetId.isNotBlank() }) throw apiErr
                         if (isImageModel || effectiveMode == CloudAgentMode.Image) {
                             val imgModel =
                                 activeMedia.imageModel
@@ -716,7 +1086,7 @@ class CloudChatStore(
                                     )
                                 }
                             generatedAttachments = listOf(imageAtt)
-                            updateStreamingMessage(assistantId, contentAcc, reasoningAcc, generatedAttachments, toolCallsAcc, streaming = false)
+                            updateRunMessage(run, contentAcc, reasoningAcc, generatedAttachments, toolCallsAcc, streaming = false)
                         } else {
                             withAuth { token ->
                                 api.streamChatCompletion(
@@ -728,56 +1098,66 @@ class CloudChatStore(
                                     reasoningEffort = effort,
                                     onDelta = { delta ->
                                         contentAcc += delta
-                                        updateStreamingMessage(assistantId, contentAcc, reasoningAcc, generatedAttachments, toolCallsAcc, streaming = true)
+                                        updateRunMessage(run, contentAcc, reasoningAcc, generatedAttachments, toolCallsAcc, streaming = true)
                                     },
                                     onReasoningDelta = { delta ->
                                         reasoningAcc += delta
-                                        updateStreamingMessage(assistantId, contentAcc, reasoningAcc, generatedAttachments, toolCallsAcc, streaming = true)
+                                        updateRunMessage(run, contentAcc, reasoningAcc, generatedAttachments, toolCallsAcc, streaming = true)
                                     },
                                 )
                             }
-                            updateStreamingMessage(assistantId, contentAcc, reasoningAcc, generatedAttachments, toolCallsAcc, streaming = false)
+                            updateRunMessage(run, contentAcc, reasoningAcc, generatedAttachments, toolCallsAcc, streaming = false)
                         }
                     }
-                    persistTurn(convId, userMsg, assistantId, contentAcc, reasoningAcc, modelId, generatedAttachments, toolCallsAcc)
+                    persistTurn(resolvedConvId, userMsg, assistantId, contentAcc, reasoningAcc, modelId, generatedAttachments, toolCallsAcc)
                     if (generatedAttachments.any { it.kind == "video" && it.status == "running" && it.taskId.isNotBlank() }) {
-                        resumePendingMediaTasks(convId)
+                        resumePendingMediaTasks(resolvedConvId)
                     }
                 } catch (_: CancellationException) {
-                    updateStreamingMessage(assistantId, contentAcc, reasoningAcc, generatedAttachments, toolCallsAcc, streaming = false)
-                    if (convId != null && (contentAcc.isNotBlank() || generatedAttachments.isNotEmpty())) {
-                        runCatching { persistTurn(convId, userMsg, assistantId, contentAcc, reasoningAcc, modelId, generatedAttachments, toolCallsAcc) }
+                    updateRunMessage(run, contentAcc, reasoningAcc, generatedAttachments, toolCallsAcc, streaming = false)
+                    val targetConvId = convId
+                    if (targetConvId != null && (contentAcc.isNotBlank() || generatedAttachments.isNotEmpty() || toolCallsAcc.isNotEmpty())) {
+                        withContext(NonCancellable) {
+                            runCatching { persistTurn(targetConvId, userMsg, assistantId, contentAcc, reasoningAcc, modelId, generatedAttachments, toolCallsAcc) }
+                        }
                     }
                 } catch (error: Throwable) {
                     val errMsg = error.message ?: "Request failed"
                     val isQuota = isQuotaError(error)
-                    _state.update { current ->
-                        current.copy(
-                            streaming = false,
-                            error = errMsg,
-                            lastErrorIsQuota = isQuota,
-                            messages =
-                                current.messages.map { msg ->
-                                    if (msg.id == assistantId) {
-                                        msg.copy(
-                                            streaming = false,
-                                            content = contentAcc,
-                                            reasoning = reasoningAcc,
-                                            attachments = generatedAttachments,
-                                            toolCalls = toolCallsAcc,
-                                            error = errMsg,
-                                        )
-                                    } else {
-                                        msg
-                                    }
-                                },
-                        )
+                    run.messages =
+                        run.messages.map { msg ->
+                            if (msg.id == assistantId) {
+                                msg.copy(
+                                    streaming = false,
+                                    content = contentAcc,
+                                    reasoning = reasoningAcc,
+                                    attachments = generatedAttachments,
+                                    toolCalls = toolCallsAcc,
+                                    error = errMsg,
+                                )
+                            } else {
+                                msg
+                            }
+                        }
+                    if (isViewingThisRun()) {
+                        _state.update { current ->
+                            current.copy(
+                                streaming = false,
+                                error = errMsg,
+                                lastErrorIsQuota = isQuota,
+                                messages = run.messages,
+                            )
+                        }
                     }
                 } finally {
-                    _state.update { it.copy(streaming = false) }
-                    streamJob = null
+                    activeRuns.remove(runKey)
+                    if (isViewingThisRun()) {
+                        _state.update { it.copy(streaming = false) }
+                    }
                 }
             }
+        run.job = job
+        return true
     }
 
     fun regenerateFrom(assistantMessageId: String) {
@@ -848,37 +1228,57 @@ class CloudChatStore(
         }
     }
 
-    private fun updateStreamingMessage(
-        id: String,
+    private fun updateRunMessage(
+        run: ActiveCloudRun,
         content: String,
         reasoning: String,
         attachments: List<CloudAttachment> = emptyList(),
         toolCalls: List<CloudToolCallRecord> = emptyList(),
         streaming: Boolean,
     ) {
-        _state.update { current ->
-            current.copy(
-                messages =
-                    current.messages.map { msg ->
-                        if (msg.id == id) {
-                            msg.copy(
-                                content = content,
-                                reasoning = reasoning,
-                                attachments = if (attachments.isNotEmpty()) attachments else msg.attachments,
-                                toolCalls = if (toolCalls.isNotEmpty()) toolCalls else msg.toolCalls,
-                                streaming = streaming,
-                            )
-                        } else {
-                            msg
-                        }
-                    },
-            )
+        val updatedMessages =
+            run.messages.map { msg ->
+                if (msg.id == run.assistantId) {
+                    msg.copy(
+                        content = content,
+                        reasoning = reasoning,
+                        attachments = if (attachments.isNotEmpty()) attachments else msg.attachments,
+                        toolCalls = if (toolCalls.isNotEmpty()) toolCalls else msg.toolCalls,
+                        streaming = streaming,
+                    )
+                } else {
+                    msg
+                }
+            }
+        run.messages = updatedMessages
+        val isViewing =
+            if (run.convId != null) {
+                _state.value.activeConversationId == run.convId
+            } else {
+                _state.value.activeConversationId == null
+            }
+        if (isViewing) {
+            _state.update { current ->
+                current.copy(messages = updatedMessages)
+            }
         }
     }
 
     fun stopStreaming() {
-        streamJob?.cancel()
-        streamJob = null
+        val activeId = _state.value.activeConversationId
+        val target =
+            if (activeId != null) {
+                activeRuns[activeId]
+            } else {
+                activeRuns.values.firstOrNull { it.convId == null }
+            }
+        target?.job?.cancel()
+    }
+
+    fun stopAllStreaming() {
+        val jobs = activeRuns.values.mapNotNull { it.job }
+        activeRuns.clear()
+        jobs.forEach { it.cancel() }
     }
 
     fun renameConversation(conversationId: String, title: String) {
@@ -963,18 +1363,164 @@ class CloudChatStore(
         _state.update { it.copy(error = null, lastErrorIsQuota = false) }
     }
 
+    suspend fun enablePush(route: String, token: String, confirm: suspend () -> Unit) {
+        val snapshot = state.value
+        val user = checkNotNull(snapshot.user)
+        require(snapshot.authenticated && RemotePush.validRoute(route) && token.isNotBlank())
+        if (snapshot.pushRoute != null && snapshot.pushRoute != route) removePush()
+        val enabled = withAuth { access -> api.registerPush(snapshot.serverUrl, access, route, token) }
+        check(state.value.user?.id == user.id && state.value.serverUrl == snapshot.serverUrl)
+        settings[KEY_PUSH_ROUTE] = route
+        _state.update { it.copy(pushRoute = route) }
+        try {
+            if (!enabled) throw UnsupportedOperationException()
+            confirm()
+        } catch (error: Exception) {
+            // Undo only a new activation. Reconnecting may race a temporary desktop disconnect.
+            if (snapshot.pushRoute != route && state.value.user?.id == user.id && state.value.pushRoute == route) removePush()
+            throw error
+        }
+    }
+
+    suspend fun removePush() {
+        val route = state.value.pushRoute ?: return
+        withAuth { access -> api.removePush(state.value.serverUrl, access, route) }
+        if (state.value.pushRoute == route) {
+            settings.remove(KEY_PUSH_ROUTE)
+            _state.update { it.copy(pushRoute = null) }
+        }
+    }
+
+    fun acknowledgePushRemovalFailure() {
+        _state.update { it.copy(pushRemovalFailed = false) }
+    }
+
     fun signOut() {
-        stopStreaming()
+        stopAllStreaming()
         val token = accessToken
         val refresh = refreshToken
         val url = _state.value.serverUrl
+        val registration = state.value.pushRoute
         clearSession()
         if (token != null) {
-            scope.launch { api.logout(url, token, refresh) }
+            scope.launch {
+                try {
+                    if (registration != null) api.removePush(url, token, registration)
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    _state.update { it.copy(pushRemovalFailed = true) }
+                } finally {
+                    api.logout(url, token, refresh)
+                }
+            }
+        }
+    }
+
+    suspend fun deleteAccount(password: String) {
+        withAuth { token ->
+            api.deleteAccount(_state.value.serverUrl, token, password)
+        }
+        stopAllStreaming()
+        clearSession()
+    }
+
+    suspend fun fetchCloudMemory(): CloudMemoryState? {
+        if (!_state.value.authenticated) return null
+        return runCatching {
+            withAuth { token ->
+                api.fetchCloudMemory(_state.value.serverUrl, token)
+            }
+        }.getOrNull()
+    }
+
+    fun syncCloudMemory(enabled: Boolean, content: String) {
+        if (!_state.value.authenticated) return
+        scope.launch {
+            runCatching {
+                withAuth { token ->
+                    api.updateCloudMemory(_state.value.serverUrl, token, enabled, content)
+                }
+            }
+        }
+    }
+
+    suspend fun submitReport(
+        category: String,
+        conversationId: String? = null,
+        messageId: String? = null,
+        reason: String,
+        detail: String = "",
+    ) {
+        withAuth { token ->
+            api.submitReport(
+                serverUrl = _state.value.serverUrl,
+                accessToken = token,
+                category = category,
+                conversationId = conversationId,
+                messageId = messageId,
+                reason = reason,
+                detail = detail,
+                platform = "android",
+            )
+        }
+    }
+
+    fun refreshCloudResources() {
+        if (!_state.value.authenticated) {
+            _state.update { it.copy(cloudResources = emptyList(), loadingResources = false, resourcesError = null) }
+            return
+        }
+        _state.update { it.copy(loadingResources = true, resourcesError = null) }
+        scope.launch {
+            try {
+                val result =
+                    withAuth { token ->
+                        api.listCloudResources(
+                            serverUrl = _state.value.serverUrl,
+                            accessToken = token,
+                            category = "all",
+                            query = "",
+                            limit = 200,
+                            offset = 0,
+                        )
+                    }
+                _state.update { it.copy(cloudResources = result.assets, loadingResources = false, resourcesError = null) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                _state.update { it.copy(loadingResources = false, resourcesError = e.message) }
+            }
+        }
+    }
+
+    suspend fun deleteCloudResource(assetId: String): Boolean {
+        if (!_state.value.authenticated || assetId.isBlank()) return false
+        return try {
+            withAuth { token ->
+                api.deleteCloudResource(
+                    serverUrl = _state.value.serverUrl,
+                    accessToken = token,
+                    assetId = assetId,
+                )
+            }
+            _state.update { state ->
+                state.copy(cloudResources = state.cloudResources.filterNot { it.id == assetId })
+            }
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            _state.update { it.copy(resourcesError = e.message) }
+            false
         }
     }
 
     private fun clearSession() {
+        settings.remove(KEY_PUSH_ROUTE)
+        modelRefresh?.cancel()
+        modelRefresh = null
+        invalidateDraftTarget()
         lastCompletedOAuthCode = null
         accessToken = null
         refreshToken = null
@@ -986,9 +1532,15 @@ class CloudChatStore(
                 serverUrl = it.serverUrl,
                 authenticated = false,
                 selectedModelId = it.selectedModelId,
+                defaultTextModelId = it.defaultTextModelId,
                 defaultSystemPrompt = it.defaultSystemPrompt,
                 reasoningEffort = it.reasoningEffort,
                 autoExpandThinking = it.autoExpandThinking,
+                mediaOptions =
+                    CloudMediaOptions(
+                        imageModel = it.mediaOptions.imageModel,
+                        videoModel = it.mediaOptions.videoModel,
+                    ),
             )
         }
     }
@@ -1032,6 +1584,13 @@ class CloudChatStore(
 
     private fun saveModelId(modelId: String) {
         settings[KEY_MODEL_ID] = modelId
+    }
+
+    private fun loadDefaultTextModelId(): String =
+        settings.getStringOrNull(KEY_DEFAULT_TEXT_MODEL)?.takeIf { it.isNotBlank() } ?: loadModelId()
+
+    private fun saveDefaultTextModelId(modelId: String) {
+        if (modelId.isBlank()) settings.remove(KEY_DEFAULT_TEXT_MODEL) else settings[KEY_DEFAULT_TEXT_MODEL] = modelId
     }
 
     private fun loadOrCreateDeviceId(): String {
@@ -1085,6 +1644,10 @@ class CloudChatStore(
         private const val KEY_REFRESH_TOKEN = "moulimouli.cloud.refresh_token"
         private const val KEY_SERVER_URL = "moulimouli.cloud.server_url"
         private const val KEY_MODEL_ID = "moulimouli.cloud.model_id"
+        private const val KEY_DEFAULT_TEXT_MODEL = "moulimouli.cloud.default_text_model"
+        private const val KEY_DEFAULT_IMAGE_MODEL = "moulimouli.cloud.default_image_model"
+        private const val KEY_DEFAULT_VIDEO_MODEL = "moulimouli.cloud.default_video_model"
+        const val KEY_PUSH_ROUTE = "moulimouli.cloud.push_route"
         private const val KEY_DEVICE_ID = "moulimouli.cloud.device_id"
         private const val KEY_PENDING_OAUTH = "moulimouli.cloud.pending_oauth"
         private const val KEY_DEFAULT_SYSTEM_PROMPT = "moulimouli.cloud.default_system_prompt"

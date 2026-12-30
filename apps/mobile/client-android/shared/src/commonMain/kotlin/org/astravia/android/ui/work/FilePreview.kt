@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -19,6 +21,9 @@ import kotlinx.coroutines.withContext
 import org.astravia.android.domain.work.documents.DocumentLabels
 import org.astravia.android.domain.work.documents.DocumentPreview
 import org.astravia.android.resources.files_no_app
+import org.astravia.android.resources.files_edit
+import org.astravia.android.resources.files_edit_lock
+import org.astravia.android.resources.files_edit_permission
 import org.astravia.android.resources.files_open_with
 import org.astravia.android.resources.files_rows_shown
 import org.astravia.android.resources.files_share
@@ -67,6 +72,7 @@ import androidx.compose.ui.window.DialogProperties
 import org.jetbrains.compose.resources.stringResource
 import org.astravia.android.domain.remote.RemoteFileInfo
 import org.astravia.android.domain.work.FileContent
+import org.astravia.android.domain.work.FileChanges
 import org.astravia.android.domain.work.FileNames
 import org.astravia.android.domain.work.FilePreviewKind
 import org.astravia.android.domain.work.FileText
@@ -81,7 +87,8 @@ import org.astravia.android.ui.theme.astraviaExtra
 
 /** Hands a fetched file to other apps: the share sheet, or whichever app opens its type. */
 interface FileExport {
-    suspend fun share(name: String, mimeType: String, data: ByteArray)
+    /** True when the system share chooser opened. */
+    suspend fun share(name: String, mimeType: String, data: ByteArray): Boolean
 
     /** False when no app on the phone opens this type. */
     suspend fun open(name: String, mimeType: String, data: ByteArray): Boolean
@@ -102,8 +109,11 @@ fun FilePreviewScreen(
     onDismiss: () -> Unit,
     active: Boolean = false,
     export: FileExport = rememberFileExport(),
+    canEdit: Boolean? = null,
 ) {
     var reload by remember { mutableIntStateOf(0) }
+    var editing by remember(href) { mutableStateOf<String?>(null) }
+    var showPermission by remember(href, canEdit) { mutableStateOf(false) }
     var info by remember { mutableStateOf<RemoteFileInfo?>(null) }
     var content by remember { mutableStateOf<FileContent?>(null) }
     var error by remember { mutableStateOf<FileViewError?>(null) }
@@ -126,8 +136,19 @@ fun FilePreviewScreen(
         val shown = info ?: return@OnTurnEnd
         scope.launch {
             val latest = runCatching { source.stat(shown.path) }.getOrNull() ?: return@launch
-            changed = latest.modifiedAt != shown.modifiedAt || latest.size != shown.size
+            if (info === shown) changed = latest.modifiedAt != shown.modifiedAt || latest.size != shown.size
         }
+    }
+    val editable = remember(info, content, canEdit, href) {
+        val file = info
+        val data = content?.data
+        if (canEdit != null && file != null && !file.isDirectory && data != null &&
+            FileChanges.editablePath(href) && FileChanges.editablePath(file.path) &&
+            FileChanges.fitsEditor(data) && FileText.decode(data) != null &&
+            (FilePreviewKind.of(file.name, content?.mimeType ?: file.mimeType, data) in
+                setOf(FilePreviewKind.Markdown, FilePreviewKind.Html, FilePreviewKind.Text) ||
+                FileNames.extensionOf(file.name) in setOf("csv", "tsv", "svg"))
+        ) file.path else null
     }
     val notices = remember { SnackbarHostState() }
     val noApp = stringResource(Res.string.files_no_app)
@@ -152,6 +173,15 @@ fun FilePreviewScreen(
                 Column(Modifier.weight(1f)) {
                     Text(info?.name ?: href.substringAfterLast('/'), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     info?.let { Text(it.displayPath, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.astraviaExtra.secondaryText, maxLines = 1, overflow = TextOverflow.StartEllipsis) }
+                }
+                if (editable != null && canEdit == false) {
+                    IconButton(onClick = { showPermission = true }, modifier = Modifier.testTag("files.preview.lock")) {
+                        Icon(Icons.Outlined.Lock, contentDescription = stringResource(Res.string.files_edit_lock))
+                    }
+                } else if (editable != null && canEdit == true) {
+                    TextButton(onClick = { editing = editable }, modifier = Modifier.testTag("files.preview.edit")) {
+                        Text(stringResource(Res.string.files_edit))
+                    }
                 }
                 if (content != null) {
                     IconButton(onClick = open, modifier = Modifier.testTag("files.preview.open")) {
@@ -183,6 +213,28 @@ fun FilePreviewScreen(
                 SnackbarHost(notices, Modifier.align(Alignment.BottomCenter))
             }
         }
+    }
+    if (showPermission) {
+        AlertDialog(
+            onDismissRequest = { showPermission = false },
+            title = { Text(stringResource(Res.string.files_edit_lock)) },
+            text = { Text(stringResource(Res.string.files_edit_permission)) },
+            confirmButton = {
+                TextButton(onClick = { showPermission = false }, modifier = Modifier.testTag("files.permission.close")) {
+                    Text(stringResource(Res.string.close))
+                }
+            },
+        )
+    }
+    editing?.let { path ->
+        FileEditorDialog(source, path, canEdit == true, onClose = { refresh ->
+            editing = null
+            if (refresh) {
+                content = null
+                info = null
+                reload++
+            }
+        })
     }
 }
 

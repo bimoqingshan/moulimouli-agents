@@ -8,13 +8,17 @@ struct SkillSheet: View {
 	/// The project the prompt goes to; nil for a conversation.
 	var cwd: String?
 	var selected: [SkillReference]
+	var forAutomation = false
 	var onPick: (SkillReference) -> Void
 
 	@Environment(AppModel.self) private var model
 	@Environment(\.dismiss) private var dismiss
 	@State private var query = ""
 
-	private var catalog: SkillCatalog { model.skillCatalog(cwd: cwd) }
+	private var catalog: SkillCatalog {
+		let list = model.skillCatalog(cwd: cwd)
+		return forAutomation ? list.forAutomation : list
+	}
 	private var hasScene: Bool { selected.contains { $0.kind == .scene } }
 
 	var body: some View {

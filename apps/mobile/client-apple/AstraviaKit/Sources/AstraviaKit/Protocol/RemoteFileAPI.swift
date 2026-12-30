@@ -101,3 +101,68 @@ public extension RemoteAPI {
 		)
 	}
 }
+
+struct RemoteTextSnapshot {
+	let version: String
+	let text: String
+}
+
+public struct RemoteGitDiff: Equatable, Sendable {
+	public let path: String
+	public let staged: String
+	public let unstaged: String
+	public let binary: Bool
+	public let truncated: Bool
+}
+
+extension RemoteAPI {
+	static func readFileVersion(_ value: JSONValue?, key: String = "version") -> String? {
+		guard let version = value?[key]?.stringValue, version.utf8.count == 64,
+		      version.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { return nil }
+		return version
+	}
+
+	public static func readGitDiff(_ value: JSONValue?, path: String) -> RemoteGitDiff? {
+		guard let returnedPath = value?["path"]?.stringValue, path.utf8.elementsEqual(returnedPath.utf8),
+		      let staged = value?["staged"]?.stringValue, let unstaged = value?["unstaged"]?.stringValue,
+		      staged.utf8.count <= 64 * 1024, unstaged.utf8.count <= 64 * 1024,
+		      let binary = value?["binary"]?.boolValue, let truncated = value?["truncated"]?.boolValue else { return nil }
+		return RemoteGitDiff(path: path, staged: staged, unstaged: unstaged, binary: binary, truncated: truncated)
+	}
+}
+
+public enum ProjectReferenceScope: Equatable, Sendable {
+	case session(String)
+	case project(String)
+}
+
+public struct ProjectReference: Identifiable, Equatable, Sendable {
+	public let id: String
+	public let path: String
+	public let isDirectory: Bool
+
+	var payload: JSONValue {
+		["id": .string(id), "path": .string(path), "isDirectory": .bool(isDirectory)]
+	}
+
+	var attachment: TranscriptAttachment { TranscriptAttachment(kind: .file, name: path) }
+}
+
+public struct ProjectReferencePage: Equatable, Sendable {
+	public let entries: [ProjectReference]
+	public let hasMore: Bool
+
+	init?(_ value: JSONValue?) {
+		guard let more = value?["hasMore"]?.boolValue, let rows = value?["entries"]?.arrayValue, rows.count <= 50 else { return nil }
+		var seen = Set<String>()
+		var result: [ProjectReference] = []
+		for row in rows {
+			guard let id = row["id"]?.stringValue, !id.isEmpty, seen.insert(id).inserted,
+			      let path = row["path"]?.stringValue, DesktopTextFile.permitsEditing(path),
+			      let directory = row["isDirectory"]?.boolValue else { return nil }
+			result.append(ProjectReference(id: id, path: path, isDirectory: directory))
+		}
+		entries = result
+		hasMore = more
+	}
+}

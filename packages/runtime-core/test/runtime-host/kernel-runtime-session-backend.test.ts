@@ -499,6 +499,65 @@ describe("KernelRuntimeSessionBackend", () => {
 		});
 	});
 
+	it("identifies drafts restorable from just their displayed text without consuming the queue", async () => {
+		const { backend } = createBackend(new CompletingTurnEngine());
+		const session = await backend.create({ id: "drafts" });
+		const controller = session.createCoreAssembly().queueController;
+		const prompts: PromptRequest[] = [
+			{ text: "hello", messageId: "m-1", streamingBehavior: "followUp" },
+			{ text: "file", attachments: [{ kind: "file", path: "/file" }] },
+			{ text: "skill", promptRefs: [{ kind: "skill", name: "summarize" }] },
+			{ text: "photo", images: [{ type: "image", data: "AQ==", mimeType: "image/png" }] },
+		];
+		const adapter = new RecordingPromptAdapter();
+		controller.restoreQueue({
+			paused: true,
+			entries: prompts.map((prompt, index) => ({
+				id: String(index),
+				behavior: "followUp",
+				input: { request: adapter.createRequest(prompt) },
+			})),
+		});
+		const view = controller.readQueueState();
+		expect(view.entries.map((entry) => entry.canRecallAsText === true)).toEqual([true, false, false, false]);
+		expect(view.paused).toBe(true);
+		expect(controller.recallQueued?.("1")?.attachments).toEqual(prompts[1].attachments);
+		expect(controller.readQueueState().entries).toHaveLength(3);
+	});
+
+	it("previews the complete user draft without removing it or revealing hidden inputs in the queue view", async () => {
+		const { backend } = createBackend(new CompletingTurnEngine());
+		const session = await backend.create({ id: "rich-drafts" });
+		const controller = session.createCoreAssembly().queueController;
+		const prompt: PromptRequest = {
+			text: "review",
+			attachments: [{ kind: "directory", path: "/private/docs" }],
+			images: [{ type: "image", data: "AQ==", mimeType: "image/png" }],
+			promptRefs: [
+				{ kind: "skill", name: "review" },
+				{ kind: "skill", name: "outline" },
+			],
+			context: [{ type: "capture", content: "not on phone", modelVisible: true, metadata: { source: 1 } }],
+		};
+		const adapter = new RecordingPromptAdapter();
+		controller.restoreQueue({
+			paused: false,
+			entries: [
+				{ id: "draft", behavior: "followUp", input: { request: adapter.createRequest(prompt) } },
+				{ id: "hidden", internal: true, behavior: "followUp", input: { request: adapter.createRequest(prompt) } },
+				{ id: "barrier", behavior: "followUp", input: { operation: { type: "context.compact" } } },
+			],
+		});
+		const before = controller.readQueueState();
+		expect(JSON.stringify(before)).not.toContain("/private");
+		expect(controller.peekQueued?.("draft")).toMatchObject({ ...prompt, id: "draft" });
+		expect(controller.peekQueued?.("hidden")).toBeNull();
+		expect(controller.peekQueued?.("barrier")).toBeNull();
+		expect(controller.readQueueState()).toEqual(before);
+		expect(controller.recallQueued?.("draft")).toMatchObject({ ...prompt, id: "draft" });
+		expect(controller.peekQueued?.("draft")).toBeNull();
+	});
+
 	it("adapts prompts, publishes mapped events and reports repository-backed state", async () => {
 		const promptAdapter = new RecordingPromptAdapter();
 		const { backend } = createBackend(new CompletingTurnEngine(), promptAdapter);
@@ -560,6 +619,30 @@ describe("KernelRuntimeSessionBackend", () => {
 			modelKey: "test/alternate-model",
 			reasoning: "medium",
 		});
+	});
+
+	it("edits from a user turn and can still switch back to its original continuation", async () => {
+		const { backend } = createBackend(new CompletingTurnEngine());
+		const session = await backend.create({ id: "versions" });
+		await session.prompt({ text: "original" });
+		await session.prompt({ text: "later" });
+		const users = () =>
+			session
+				.readHistory()
+				.flatMap((entry) => (entry.type === "message" && entry.message.role === "user" ? [entry] : []));
+		const original = users()[0]!.entryId!;
+		const edit = session.createCoreAssembly().historyController;
+		await edit.navigateForEdit(original);
+		await session.prompt({ text: "edited" });
+		const edited = users()[0]!.entryId!;
+		expect(users()).toMatchObject([{ entryId: edited, branch: { index: 1, siblings: [original, edited] } }]);
+		await edit.switchBranch(original);
+		expect(users()).toHaveLength(2);
+		expect(users()[0]).toMatchObject({ entryId: original, branch: { index: 0 } });
+		expect(await session.getMessages()).toHaveLength(4);
+		await edit.switchBranch(edited);
+		expect(users().map((entry) => entry.entryId)).toEqual([edited]);
+		expect(await session.getMessages()).toHaveLength(2);
 	});
 
 	it("continues from persisted context without adding a user message", async () => {

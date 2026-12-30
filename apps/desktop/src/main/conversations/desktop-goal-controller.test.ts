@@ -2,6 +2,28 @@ import { describe, expect, it, vi } from "vitest";
 import { DesktopGoalController } from "./desktop-goal-controller.js";
 
 describe("DesktopGoalController", () => {
+	it("acknowledges an admitted goal before the running turn settles and exposes a later failure", async () => {
+		let fail!: (error: Error) => void;
+		const turn = new Promise<void>((_, reject) => {
+			fail = reject;
+		});
+		const statuses: string[] = [];
+		const controller = new DesktopGoalController({
+			invokeSessionExtension: vi.fn(async (_sessionId, _token, input: { status?: string }) => {
+				statuses.push(input.status ?? "active");
+				return goal(input.status ?? "active");
+			}),
+			getState: () => ({ isStreaming: false }),
+			continue: () => turn,
+		} as never);
+		const started = await controller.begin("s1", { action: "start", objective: "Ship" });
+		expect(started.goal.status).toBe("active");
+		expect(statuses).toEqual(["active"]);
+		fail(new Error("later"));
+		await expect(started.completion).rejects.toThrow("later");
+		expect(statuses).toEqual(["active", "paused"]);
+	});
+
 	it("creates the goal before continuing the idle session", async () => {
 		const order: string[] = [];
 		const invokeSessionExtension = vi.fn(async (_sessionId, token) => {

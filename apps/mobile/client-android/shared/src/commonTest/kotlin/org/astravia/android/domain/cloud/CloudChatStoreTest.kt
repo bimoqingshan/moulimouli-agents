@@ -3,13 +3,19 @@ package org.astravia.android.domain.cloud
 import com.russhwolf.settings.MapSettings
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import org.astravia.android.domain.remote.AttachmentKind
 import org.astravia.android.domain.remote.pairing.SettingsSecretStore
+import org.astravia.android.domain.work.IncomingShare
+import org.astravia.android.domain.work.PromptAttachment
 
 internal class FakeCloudApi : CloudApi {
     var failFirstFetchMeWith401 = false
@@ -37,7 +43,23 @@ internal class FakeCloudApi : CloudApi {
     override suspend fun createWebHandoffUrl(serverUrl: String, accessToken: String, next: String): String =
         "$serverUrl/auth/handoff?next=$next#token=test"
 
-    override suspend fun logout(serverUrl: String, accessToken: String, refreshToken: String?) = Unit
+    val registrations = mutableListOf<String>()
+    var delivery = true
+    var removalFails = false
+
+    override suspend fun registerPush(serverUrl: String, accessToken: String, route: String, token: String): Boolean {
+        registrations.add("add $route")
+        return delivery
+    }
+
+    override suspend fun removePush(serverUrl: String, accessToken: String, route: String) {
+        registrations.add("remove $route")
+        if (removalFails) error("Registration service unavailable")
+    }
+
+    override suspend fun logout(serverUrl: String, accessToken: String, refreshToken: String?) {
+        registrations.add("logout")
+    }
 
     override suspend fun fetchMe(serverUrl: String, accessToken: String): CloudUser {
         if (failFirstFetchMeWith401 && accessToken == "access-1") {
@@ -70,8 +92,33 @@ internal class FakeCloudApi : CloudApi {
     override suspend fun fetchSubscription(serverUrl: String, accessToken: String): CloudSubscription =
         CloudSubscription(active = true, goEnabled = true, tierName = "Pro")
 
+    var available = true
+    var uploadFails = false
+    val uploaded = mutableListOf<ByteArray>()
+    var extractedText = ""
+    var sentFiles: List<CloudAttachment> = emptyList()
+    var beforeUpload: (suspend () -> Unit)? = null
+
+    override suspend fun uploadCloudAsset(
+        serverUrl: String,
+        accessToken: String,
+        conversationId: String?,
+        kind: String,
+        name: String,
+        mimeType: String,
+        bytes: ByteArray,
+    ): CloudAttachment {
+        beforeUpload?.invoke()
+        if (uploadFails) throw CloudApiException(503, 503, "Offline")
+        uploaded.add(bytes)
+        return CloudAttachment(
+            kind, name, mimeType, assetId = "asset-${uploaded.size}", sizeBytes = bytes.size.toLong(),
+            textContent = extractedText, textStatus = if (extractedText.isEmpty()) "" else "partial",
+        )
+    }
+
     override suspend fun fetchModels(serverUrl: String, accessToken: String): List<CloudModelOption> =
-        listOf(
+        if (!available) emptyList() else listOf(
             CloudModelOption(id = "gpt-4o-mini", modelId = "gpt-4o-mini", name = "GPT-4o mini"),
             CloudModelOption(id = "flux-1", modelId = "flux-1", name = "Flux", category = "image", mediaModes = listOf("text-to-image", "image-to-image")),
             CloudModelOption(id = "sora-2", modelId = "sora-2", name = "Sora 2", category = "video", mediaModes = listOf("text-to-video", "image-to-video")),
@@ -79,6 +126,28 @@ internal class FakeCloudApi : CloudApi {
 
     override suspend fun fetchMarketSkills(serverUrl: String, accessToken: String): List<CloudMarketSkill> =
         listOf(CloudMarketSkill(slug = "reviewer", name = "Reviewer", description = "Review code", prompt = "Review concisely."))
+
+    val storedResources = mutableListOf<CloudResourceAsset>()
+    val deletedResourceIds = mutableListOf<String>()
+
+    override suspend fun listCloudResources(
+        serverUrl: String,
+        accessToken: String,
+        category: String,
+        query: String,
+        limit: Int,
+        offset: Int,
+    ): CloudResourceListResult =
+        CloudResourceListResult(assets = storedResources.toList(), total = storedResources.size)
+
+    override suspend fun deleteCloudResource(
+        serverUrl: String,
+        accessToken: String,
+        assetId: String,
+    ) {
+        deletedResourceIds += assetId
+        storedResources.removeAll { it.id == assetId }
+    }
 
     var lastGeneratedImageModel: String = ""
     var lastGeneratedImageRatio: String = ""
@@ -110,7 +179,7 @@ internal class FakeCloudApi : CloudApi {
         }
 
     override suspend fun createConversation(serverUrl: String, accessToken: String, model: String, title: String, systemPrompt: String): CloudConversationSummary =
-        CloudConversationSummary(id = "conv-1", title = title, model = model).also { createdConversations += it }
+        CloudConversationSummary(id = "conv-${createdConversations.size + 1}", title = title, model = model).also { createdConversations += it }
 
     override suspend fun getConversation(serverUrl: String, accessToken: String, conversationId: String): Pair<CloudConversationSummary, List<CloudMessage>> =
         createdConversations.first { it.id == conversationId } to appendedMessages.toList()
@@ -173,6 +242,10 @@ internal class FakeCloudApi : CloudApi {
         onDelta("world")
     }
 
+    var agentStreamHandler: (suspend (conversationId: String?, userMessageId: String, assistantMessageId: String, onEvent: (CloudAgentEvent) -> Unit) -> Unit)? = null
+    var lastUserMessageId: String = ""
+    var lastAssistantMessageId: String = ""
+
     override suspend fun streamCloudAgentRun(
         serverUrl: String,
         accessToken: String,
@@ -184,11 +257,20 @@ internal class FakeCloudApi : CloudApi {
         reasoningEffort: CloudReasoningEffort,
         webSearchEnabled: Boolean,
         mediaOptions: CloudMediaOptions,
+        userMessageId: String,
+        assistantMessageId: String,
         onEvent: (CloudAgentEvent) -> Unit,
     ) {
         lastSystemPrompt = systemPrompt
         lastReasoningEffort = reasoningEffort
+        sentFiles = messages.last().attachments
         lastAgentMode = mode
+        lastUserMessageId = userMessageId
+        lastAssistantMessageId = assistantMessageId
+        agentStreamHandler?.let { handler ->
+            handler(conversationId, userMessageId, assistantMessageId, onEvent)
+            return
+        }
         if (simulateAgent404) throw CloudApiException(404, 40400, "not found")
         if (agentEventsToEmit.isNotEmpty()) {
             agentEventsToEmit.forEach(onEvent)
@@ -220,11 +302,199 @@ internal class FakeCloudApi : CloudApi {
             attachment = CloudAttachment(kind = "video", name = "out.mp4", mimeType = "video/mp4", assetId = "v1", assetUrl = "https://api.example.com/api/v1/cloud-assets/v1/content?ticket=t", taskId = taskId, protocol = protocol, status = "succeeded"),
         )
 
-    override suspend fun downloadBytes(url: String): ByteArray = ByteArray(0)
+    var downloadCalls = 0
+    var downloadPayload: ByteArray = ByteArray(0)
+
+    override suspend fun downloadBytes(url: String, bearerToken: String?): ByteArray {
+        downloadCalls += 1
+        return downloadPayload
+    }
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class CloudChatStoreTest {
+    @Test
+    fun firstSendImmediatelyAfterLoginStartsTheTurn() = runTest {
+        val api = FakeCloudApi()
+        val store = CloudChatStore(secrets = SettingsSecretStore(MapSettings()), settings = MapSettings(), api = api, scope = this)
+        store.login("alice", "Pass123456!")
+        store.sendMessage("First")
+        advanceUntilIdle()
+        assertEquals("First", api.appendedMessages.first().content)
+    }
+
+    @Test
+    fun pickerAndShareKeepBinaryAndLongFilesIntactAcrossRetries() = runTest {
+        val api = FakeCloudApi()
+        api.available = false
+        val store = CloudChatStore(secrets = SettingsSecretStore(MapSettings()), settings = MapSettings(), api = api, scope = this)
+        store.login("alice", "Pass123456!")
+        val bytes = "%PDF-1.5".encodeToByteArray() + ByteArray(800_000) { 0xff.toByte() }
+        val longText = "文".repeat(40_001).encodeToByteArray()
+        val memoText = "文".repeat(16_001)
+        val pdf = PromptAttachment(AttachmentKind.File, "report.pdf", "application/pdf", bytes)
+        val notes = PromptAttachment(AttachmentKind.File, "notes.txt", "text/plain", longText)
+        val memo = PromptAttachment(AttachmentKind.File, "memo.txt", "text/plain", memoText.encodeToByteArray())
+        assertEquals(listOf(true, true, false), listOf(pdf, notes, memo).map { it.requiresCloudUpload })
+        store.setDraftText("Review")
+        assertEquals(0, store.addDraftAttachments(listOf(pdf)))
+        assertEquals(0, store.stageShareForCloud(IncomingShare("also", listOf(notes, memo))))
+        assertEquals(CloudDraftResult.NoModel, store.sendDraft())
+        assertTrue(api.uploaded.isEmpty())
+        api.available = true
+        api.uploadFails = true
+        assertEquals(CloudDraftResult.UploadFailed, store.sendDraft())
+        assertEquals("Review\nalso", store.state.value.draftText)
+        assertEquals(listOf(pdf, notes, memo), store.state.value.draftAttachments)
+        assertTrue(store.state.value.messages.isEmpty())
+        api.uploadFails = false
+        assertEquals(CloudDraftResult.Accepted, store.sendDraft())
+        advanceUntilIdle()
+        assertTrue(store.state.value.draftText.isEmpty() && store.state.value.draftAttachments.isEmpty())
+        assertTrue(bytes.contentEquals(api.uploaded[0]) && longText.contentEquals(api.uploaded[1]))
+        val sent = api.appendedMessages.first().attachments
+        assertEquals(listOf("asset-1", "asset-2", ""), sent.map { it.assetId })
+        assertEquals(listOf("", "", memoText), sent.map { it.textContent })
+    }
+
+    @Test
+    fun changingTheConversationDuringUploadKeepsTheDraftUnsent() = runTest {
+        val api = FakeCloudApi()
+        val store = CloudChatStore(secrets = SettingsSecretStore(MapSettings()), settings = MapSettings(), api = api, scope = this)
+        store.login("alice", "Pass123456!")
+        val file = PromptAttachment(AttachmentKind.File, "report.docx", "application/octet-stream", "PK".encodeToByteArray())
+        store.setDraftText("Review")
+        store.addDraftAttachments(listOf(file))
+        val started = CompletableDeferred<Unit>()
+        val resume = CompletableDeferred<Unit>()
+        api.beforeUpload = {
+            started.complete(Unit)
+            resume.await()
+        }
+        val sending = async { store.sendDraft() }
+        started.await()
+        assertTrue(store.state.value.preparingDraft)
+        store.newConversation()
+        resume.complete(Unit)
+        assertEquals(CloudDraftResult.Cancelled, sending.await())
+        assertTrue(!store.state.value.preparingDraft && store.state.value.messages.isEmpty() && api.appendedMessages.isEmpty())
+        assertEquals("Review", store.state.value.draftText)
+        assertEquals(listOf(file), store.state.value.draftAttachments)
+    }
+
+    @Test
+    fun uploadPreservesBytesAndRequiresAnAssetReference() {
+        val upload = CloudAssetUpload("file", "sample.pdf", "application/pdf", byteArrayOf(0, -1, 1))
+        val json = kotlinx.serialization.json.Json
+        val request = json.parseToJsonElement(
+            """{"kind":"file","name":"sample.pdf","mime_type":"application/pdf","data_base64":"AP8B","conversation_id":"c1","extract_text":true}""",
+        )
+        assertEquals(request, upload.request("c1"))
+        assertTrue("conversation_id" !in upload.request(null))
+        val data = json.parseToJsonElement("""{"id":"f1","asset_url":"/file","size_bytes":3}""") as kotlinx.serialization.json.JsonObject
+        val ref = upload.attachment(data)
+        assertEquals("f1", ref.assetId)
+        assertEquals("/file", ref.assetUrl)
+        assertEquals("application/pdf", ref.mimeType)
+        assertEquals(3L, ref.sizeBytes)
+        assertTrue(ref.textContent.isEmpty() && ref.textStatus.isEmpty())
+        val read = json.parseToJsonElement("""{"id":"f1","text_status":"read","text_content":"文📝"}""")
+        val doc = upload.attachment(read as kotlinx.serialization.json.JsonObject)
+        assertEquals("文📝", doc.textContent)
+        assertEquals("read", doc.textStatus)
+        val scan = json.parseToJsonElement("""{"id":"f2","text_status":"no_text"}""")
+        assertEquals("no_text", upload.attachment(scan as kotlinx.serialization.json.JsonObject).textStatus)
+        val failed = runCatching { upload.attachment(kotlinx.serialization.json.JsonObject(emptyMap())) }
+        assertTrue(failed.exceptionOrNull() is CloudApiException)
+    }
+
+    @Test
+    fun extractedDocumentKeepsItsRangeAndReferenceAcrossBudgetRetry() = runTest {
+        val api = FakeCloudApi()
+        api.extractedText = "&".repeat(32_768)
+        val store = CloudChatStore(secrets = SettingsSecretStore(MapSettings()), settings = MapSettings(), api = api, scope = this)
+        store.login("alice", "Pass123456!")
+        val pictures = (1..2).map { PromptAttachment(AttachmentKind.Image, "photo-$it.jpg", "image/jpeg", ByteArray(700_000)) }
+        val file = PromptAttachment(AttachmentKind.File, "sales.xlsx", "application/octet-stream", "file".encodeToByteArray())
+        store.addDraftAttachments(pictures + file)
+        assertEquals(CloudDraftResult.TooLarge, store.sendDraft())
+        assertTrue(store.state.value.messages.isEmpty() && store.state.value.draftAttachments.size == 3)
+        store.removeDraftAttachment(pictures.first().id)
+        assertEquals(CloudDraftResult.Accepted, store.sendDraft())
+        advanceUntilIdle()
+        assertEquals(1, api.uploaded.size)
+        val doc = api.sentFiles.last()
+        assertEquals(api.extractedText, doc.textContent)
+        assertEquals("partial", doc.textStatus)
+        assertEquals("asset-1", doc.assetId)
+        assertEquals(doc, api.appendedMessages.first().attachments.last())
+    }
+
+    @Test
+    fun oversizedInlinePicturesCanBeRemovedBeforeRetrying() = runTest {
+        val api = FakeCloudApi()
+        val store = CloudChatStore(secrets = SettingsSecretStore(MapSettings()), settings = MapSettings(), api = api, scope = this)
+        store.login("alice", "Pass123456!")
+        val files = (1..3).map { PromptAttachment(AttachmentKind.Image, "photo-$it.jpg", "image/jpeg", ByteArray(700_000)) }
+        store.addDraftAttachments(files)
+        assertEquals(CloudDraftResult.TooLarge, store.sendDraft())
+        assertTrue(store.state.value.messages.isEmpty() && store.state.value.draftAttachments.size == 3)
+        store.removeDraftAttachment(files.first().id)
+        assertEquals(CloudDraftResult.Accepted, store.sendDraft())
+        advanceUntilIdle()
+        assertEquals(2, api.appendedMessages.first().attachments.size)
+        assertTrue(store.state.value.draftAttachments.isEmpty())
+    }
+
+    @Test
+    fun failedRefreshKeepsTheConfirmedOptInAndLogoutRevokesLocalDeliveryEvenWhenCleanupFails() = runTest {
+        val settings = MapSettings()
+        val api = FakeCloudApi()
+        val store = CloudChatStore(secrets = SettingsSecretStore(MapSettings()), settings = settings, api = api, scope = this)
+        val route = "pr_" + "a".repeat(32)
+        store.login("alice", "test")
+        store.enablePush(route, "first") {}
+        assertFailsWith<IllegalStateException> { store.enablePush(route, "new") { error("Disconnected") } }
+        assertEquals(route, store.state.value.pushRoute)
+        assertEquals(route, settings.getStringOrNull(CloudChatStore.KEY_PUSH_ROUTE))
+        assertEquals(listOf("add $route", "add $route"), api.registrations)
+        api.removalFails = true
+        store.signOut()
+        advanceUntilIdle()
+        assertFalse(store.state.value.authenticated)
+        assertEquals(null, settings.getStringOrNull(CloudChatStore.KEY_PUSH_ROUTE))
+        assertEquals(listOf("remove $route", "logout"), api.registrations.takeLast(2))
+        assertTrue(store.state.value.pushRemovalFailed)
+        store.acknowledgePushRemovalFailure()
+        assertFalse(store.state.value.pushRemovalFailed)
+    }
+
+    @Test
+    fun registrationIsScopedToTheConfirmedPairingAndRevokedOnLogout() = runTest {
+        val settings = MapSettings()
+        val api = FakeCloudApi()
+        val store = CloudChatStore(secrets = SettingsSecretStore(MapSettings()), settings = settings, api = api, scope = this)
+        val route = "pr_" + "d".repeat(32)
+        val second = "pr_" + "e".repeat(32)
+        store.login("alice", "test")
+        api.delivery = false
+        assertFailsWith<UnsupportedOperationException> { store.enablePush(route, "first") { error("No delivery") } }
+        assertEquals(null, store.state.value.pushRoute)
+        assertEquals(listOf("add $route", "remove $route"), api.registrations)
+        api.delivery = true
+        assertFailsWith<IllegalStateException> { store.enablePush(route, "first") { error("Wrong computer") } }
+        assertEquals(null, store.state.value.pushRoute)
+        api.registrations.clear()
+        store.enablePush(route, "first") {}
+        store.enablePush(route, "rotated") {}
+        store.enablePush(second, "rotated") {}
+        assertEquals(second, store.state.value.pushRoute)
+        store.signOut()
+        advanceUntilIdle()
+        assertEquals(null, settings.getStringOrNull(CloudChatStore.KEY_PUSH_ROUTE))
+        assertEquals(listOf("add $route", "add $route", "remove $route", "add $second", "remove $second", "logout"), api.registrations)
+    }
+
     @Test
     fun loginStreamsPersistsAndSignsOut() = runTest {
         val settings = MapSettings()
@@ -550,5 +820,202 @@ class CloudChatStoreTest {
         runCurrent()
         advanceUntilIdle()
         assertEquals(CloudAgentMode.Video, api.lastAgentMode)
+    }
+
+    @Test
+    fun defaultModelsPersistAndNewConversationRestoresDefaultText() = runTest {
+        val settings = MapSettings()
+        val api = FakeCloudApi()
+        val store = CloudChatStore(secrets = SettingsSecretStore(MapSettings()), settings = settings, api = api, scope = this)
+        store.login("alice", "Pass123456!")
+        runCurrent()
+        advanceUntilIdle()
+
+        store.setDefaultTextModel("gpt-4o-mini")
+        store.setDefaultImageModel("flux-1")
+        store.setDefaultVideoModel("sora-2")
+        assertEquals("gpt-4o-mini", store.state.value.defaultTextModelId)
+        assertEquals("flux-1", store.state.value.mediaOptions.imageModel)
+        assertEquals("sora-2", store.state.value.mediaOptions.videoModel)
+
+        // Switching chat text model temporarily should NOT overwrite defaultTextModelId.
+        store.selectModel("claude-3-5-sonnet")
+        assertEquals("claude-3-5-sonnet", store.state.value.selectedModelId)
+        assertEquals("gpt-4o-mini", store.state.value.defaultTextModelId)
+
+        // Starting a new conversation restores defaultTextModelId.
+        store.newConversation()
+        assertEquals("gpt-4o-mini", store.state.value.selectedModelId)
+
+        // Reloading store preserves all three defaults.
+        val reloaded = CloudChatStore(secrets = SettingsSecretStore(MapSettings()), settings = settings, api = api, scope = this)
+        assertEquals("gpt-4o-mini", reloaded.state.value.defaultTextModelId)
+        assertEquals("flux-1", reloaded.state.value.mediaOptions.imageModel)
+        assertEquals("sora-2", reloaded.state.value.mediaOptions.videoModel)
+    }
+
+    @Test
+    fun modelCatalogGrouperOrganizesByVendorAndFilters() {
+        val models =
+            listOf(
+                CloudModelOption(id = "1", modelId = "minimax-h3-fast", name = "MiniMax Fast", category = "video"),
+                CloudModelOption(id = "2", modelId = "minimax-h3-quality", name = "MiniMax Quality", category = "video"),
+                CloudModelOption(id = "3", modelId = "seedance2.5-yx-count", name = "Seedance 2.5", category = "video"),
+                CloudModelOption(id = "4", modelId = "custom-video-x", name = "Custom X", category = "video"),
+                CloudModelOption(id = "5", modelId = "kling4.5-w", name = "Kling 4.5", vendor = "kling", category = "video"),
+            )
+        val groups = CloudModelCatalogGrouper.groupByVendor(models, query = "", otherVendorLabel = "其他")
+        assertEquals(listOf("ByteDance", "Kling", "MiniMax", "其他"), groups.map { it.vendor })
+        assertEquals(2, groups.first { it.vendor == "MiniMax" }.models.size)
+
+        val filtered = CloudModelCatalogGrouper.groupByVendor(models, query = "minimax", otherVendorLabel = "其他")
+        assertEquals(listOf("MiniMax"), filtered.map { it.vendor })
+        assertEquals(2, filtered.first().models.size)
+    }
+
+    @Test
+    fun assetCacheKeyNormalizesRotatingTickets() {
+        val u1 = "https://api.moulimouli.com/api/v1/cloud-assets/casset_abc123/content?ticket=tok1.sig1"
+        val u2 = "https://api.moulimouli.com/api/v1/cloud-assets/casset_abc123/content?ticket=tok2.sig2"
+        assertEquals("casset_abc123", CloudAssetCacheKey.fromUrl(u1))
+        assertEquals(CloudAssetCacheKey.fromUrl(u1), CloudAssetCacheKey.fromUrl(u2))
+    }
+
+    @Test
+    fun downloadAssetBytesCachesInMemoryAndDisk() = runTest {
+        val tmpDir = kotlin.io.path.createTempDirectory("cloud-asset-cache-test").toFile()
+        try {
+            val api = FakeCloudApi().apply { downloadPayload = byteArrayOf(1, 2, 3, 4, 5) }
+            val u1 = "https://api.moulimouli.com/api/v1/cloud-assets/casset_img_1/content?ticket=t1"
+            val u2 = "https://api.moulimouli.com/api/v1/cloud-assets/casset_img_1/content?ticket=t2"
+
+            val store1 =
+                CloudChatStore(
+                    secrets = SettingsSecretStore(MapSettings()),
+                    settings = MapSettings(),
+                    api = api,
+                    scope = this,
+                    assetCacheDir = tmpDir,
+                )
+            val first = store1.downloadAssetBytes(u1)
+            val second = store1.downloadAssetBytes(u2)
+            assertEquals(listOf<Byte>(1, 2, 3, 4, 5), first.toList())
+            assertEquals(listOf<Byte>(1, 2, 3, 4, 5), second.toList())
+            assertEquals(1, api.downloadCalls)
+
+            // New store instance reads from disk cache without hitting the network.
+            val store2 =
+                CloudChatStore(
+                    secrets = SettingsSecretStore(MapSettings()),
+                    settings = MapSettings(),
+                    api = api,
+                    scope = this,
+                    assetCacheDir = tmpDir,
+                )
+            val fromDisk = store2.downloadAssetBytes(u2)
+            assertEquals(listOf<Byte>(1, 2, 3, 4, 5), fromDisk.toList())
+            assertEquals(1, api.downloadCalls)
+
+            // forceRefresh bypasses both memory and disk caches.
+            api.downloadPayload = byteArrayOf(9, 8, 7)
+            val refreshed = store2.downloadAssetBytes(u2, forceRefresh = true)
+            assertEquals(listOf<Byte>(9, 8, 7), refreshed.toList())
+            assertEquals(2, api.downloadCalls)
+        } finally {
+            tmpDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun switchingConversationKeepsBackgroundRunAliveAndPersists() = runTest {
+        val gateA = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val api = FakeCloudApi()
+        api.agentStreamHandler = { convId, _, _, onEvent ->
+            if (convId == "conv-1") {
+                onEvent(
+                    CloudAgentEvent.Artifact(
+                        CloudAttachment(kind = "video", name = "generated.mp4", mimeType = "video/mp4", taskId = "vt_bg_1", status = "running"),
+                    ),
+                )
+                gateA.await()
+                onEvent(
+                    CloudAgentEvent.Artifact(
+                        CloudAttachment(kind = "video", name = "generated.mp4", mimeType = "video/mp4", assetId = "v_bg_1", assetUrl = "https://api.example.com/v_bg_1", taskId = "vt_bg_1", status = "succeeded"),
+                    ),
+                )
+                onEvent(CloudAgentEvent.Text("视频已完成"))
+                onEvent(CloudAgentEvent.Done("stop"))
+            } else {
+                onEvent(CloudAgentEvent.Text("B 回复"))
+                onEvent(CloudAgentEvent.Done("stop"))
+            }
+        }
+        val store = CloudChatStore(secrets = SettingsSecretStore(MapSettings()), settings = MapSettings(), api = api, scope = this)
+        store.login("alice", "Pass123456!")
+        runCurrent()
+        advanceUntilIdle()
+
+        // Start long-running video generation in Conversation A (conv-1)
+        store.sendMessage("用 minimax 生成视频")
+        runCurrent()
+        assertEquals("conv-1", store.state.value.activeConversationId)
+        assertTrue(store.state.value.streaming)
+        assertTrue(api.lastUserMessageId.isNotBlank())
+        assertTrue(api.lastAssistantMessageId.isNotBlank())
+
+        // Start a new conversation (B) and send a message while A is still running!
+        store.newConversation()
+        assertTrue(!store.state.value.streaming)
+        store.sendMessage("你好 B")
+        runCurrent()
+        assertEquals("conv-2", store.state.value.activeConversationId)
+        assertEquals("B 回复", store.state.value.messages.last().content)
+
+        // Switch back to A before A finishes: live progress is still visible and streaming is true!
+        store.selectConversation("conv-1")
+        assertTrue(store.state.value.streaming)
+        assertEquals("vt_bg_1", store.state.value.messages.last().attachments.first().taskId)
+
+        // Let A complete and confirm succeeded video persists in A.
+        gateA.complete(Unit)
+        runCurrent()
+        advanceUntilIdle()
+        assertTrue(!store.state.value.streaming)
+        assertEquals("succeeded", store.state.value.messages.last().attachments.first().status)
+        assertEquals("视频已完成", store.state.value.messages.last().content)
+    }
+
+    @Test
+    fun refreshesAndDeletesCloudResources() = runTest {
+        val api = FakeCloudApi()
+        api.storedResources +=
+            CloudResourceAsset(
+                id = "casset_1",
+                conversationId = "conv-1",
+                conversationTitle = "Design",
+                kind = "image",
+                category = "image",
+                name = "hero.png",
+                mimeType = "image/png",
+                sizeBytes = 1024L,
+                assetUrl = "https://api.example.com/api/v1/cloud-assets/casset_1/content",
+                createdAt = 1000L,
+                deletable = true,
+            )
+        val store = CloudChatStore(secrets = SettingsSecretStore(MapSettings()), settings = MapSettings(), api = api, scope = this)
+        store.login("alice", "Pass123456!")
+        runCurrent()
+        advanceUntilIdle()
+
+        store.refreshCloudResources()
+        runCurrent()
+        advanceUntilIdle()
+        assertEquals(1, store.state.value.cloudResources.size)
+        assertEquals("hero.png", store.state.value.cloudResources.first().name)
+
+        val deleted = store.deleteCloudResource("casset_1")
+        assertTrue(deleted)
+        assertEquals(listOf("casset_1"), api.deletedResourceIds)
+        assertTrue(store.state.value.cloudResources.isEmpty())
     }
 }

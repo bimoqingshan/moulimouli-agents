@@ -62,7 +62,7 @@ import Testing
 		#expect(L10n.Home.title == "我的工作")
 		#expect(L10n.Home.group(.waiting) == "待确认")
 		#expect(L10n.Link.reconnecting(3) == "正在重新连接（第 3 次）")
-		#expect(L10n.Chat.attachTooLarge("周报.pdf") == "周报.pdf 太大了，单个附件不能超过 700 KB。")
+		#expect(L10n.Chat.attachTooLarge("周报.pdf") == "周报.pdf 太大了，单个附件不能超过 10 MiB。")
 		#expect(L10n.Chat.level("max") == "最高")
 		#expect(L10n.Chat.activity("retry 2/3") == "正在重试（2/3）")
 		#expect(L10n.Chat.activity("compacting") == "正在压缩上下文")
@@ -75,6 +75,20 @@ import Testing
 		#expect(L10n.Link.latency(42) == "42 ms")
 		#expect(L10n.Settings.loadValue(1) == "1 task running")
 		#expect(L10n.Settings.loadValue(3) == "3 tasks running")
+	}
+
+	@Test func localizesTheRemainingTimeForTheNextRun() {
+		defer { L10n.pin(language: nil) }
+		L10n.pin(language: "en")
+		#expect(AutomationCountdown.minutes(1).label == "In 1 minute")
+		#expect(AutomationCountdown.minutes(20).label == "In 20 minutes")
+		#expect(AutomationCountdown.hours(1).label == "In 1 hour")
+		#expect(AutomationCountdown.hours(2).label == "In 2 hours")
+		#expect(AutomationCountdown.days(3).label == "In 3 days")
+		L10n.pin(language: "zh-Hans")
+		#expect(AutomationCountdown.minutes(1).label == "1 分钟后")
+		#expect(AutomationCountdown.hours(2).label == "2 小时后")
+		#expect(AutomationCountdown.days(3).label == "3 天后")
 	}
 
 	@Test func relativeTimeMatchesTheDesign() {

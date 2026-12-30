@@ -341,6 +341,10 @@ export class RuntimeHost implements SessionFacade {
 		return this.sessionOperations.removeQueuedMessage(sessionId, itemId);
 	}
 
+	peekQueuedMessage(sessionId: string, itemId: string): RuntimeRecalledQueuedMessage | null {
+		return this.sessionOperations.peekQueuedMessage(sessionId, itemId);
+	}
+
 	recallQueuedMessage(sessionId: string, itemId: string): RuntimeRecalledQueuedMessage | null {
 		return this.sessionOperations.recallQueuedMessage(sessionId, itemId);
 	}

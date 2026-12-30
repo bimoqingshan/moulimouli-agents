@@ -7,6 +7,11 @@ import AstraviaKit
 final class ComposerController {
 	var draft = PromptDraft()
 
+	func accepted(_ sent: PromptDraft) {
+		if draft == sent { draft.clear() }
+		else if let materials = sent.materials, draft.materials == materials { draft.materials = nil }
+	}
+
 	func restoreIfEmpty(_ failed: PromptDraft) {
 		if draft.isEmpty { draft = failed }
 	}
@@ -23,14 +28,19 @@ struct ChatInputBar: View {
 	var placeholder: String
 	/// The project the prompt goes to, for the skills it may reference; nil for a conversation.
 	var skillScope: String?
+	var referenceScope: ProjectReferenceScope?
+	@Environment(AppModel.self) private var model
 	/// Only sending waits on the link; typing, attaching and dictating never do.
 	var sendDisabled = false
 	var busy = false
+	var allowsFollowUp = false
 	var onStop: (() -> Void)?
 	var onSend: (PromptDraft) -> Void
 
 	@State private var attaching = false
 	/// Skills was picked in the attach sheet; its own sheet opens once that one is gone.
+	@State private var referencesNext = false
+	@State private var pickingReferences = false
 	@State private var skillsNext = false
 	@State private var pickingSkills = false
 	@State private var dictation = SpeechDictation()
@@ -50,6 +60,15 @@ struct ChatInputBar: View {
 	var body: some View {
 		@Bindable var composer = composer
 		VStack(alignment: .leading, spacing: 8) {
+			if let group = composer.draft.materials {
+				RecalledGroup(group: group) {
+					if composer.draft.materials == group { composer.draft.materials = nil }
+				}
+				.padding(.horizontal, 16)
+			}
+			if !composer.draft.references.isEmpty {
+				ProjectReferenceStrip(draft: $composer.draft)
+			}
 			if !composer.draft.skills.isEmpty {
 				SkillStrip(skills: composer.draft.skills) { id in
 					withAnimation(.snappy) { composer.draft.removeSkill(id) }
@@ -101,12 +120,25 @@ struct ChatInputBar: View {
 		.onDisappear { dictation.cancel() }
 		.task { DictationHaptics.warmUp() }
 		.sheet(isPresented: $attaching, onDismiss: {
-			if skillsNext {
+			if referencesNext {
+				referencesNext = false
+				pickingReferences = true
+			} else if skillsNext {
 				skillsNext = false
 				pickingSkills = true
 			}
 		}) {
-			AttachmentSheet(draft: $composer.draft) { skillsNext = true }
+			AttachmentSheet(
+				draft: $composer.draft,
+				onSkills: { skillsNext = true },
+				onReferences: referenceScope != nil && model.online && model.link.desktop?.fileReferences == true
+					? { referencesNext = true } : nil
+			)
+		}
+		.sheet(isPresented: $pickingReferences) {
+			if let referenceScope {
+				ProjectReferencePicker(scope: referenceScope, draft: $composer.draft)
+			}
 		}
 		.sheet(isPresented: $pickingSkills) {
 			SkillSheet(cwd: skillScope, selected: composer.draft.skills) { skill in
@@ -121,7 +153,8 @@ struct ChatInputBar: View {
 				dictationClock
 					.transition(.scale(scale: 0.8, anchor: .leading).combined(with: .opacity))
 			}
-			TextField(dictation.listening ? L10n.Chat.dictationListening : placeholder, text: text, axis: .vertical)
+			let hint = composer.draft.materials == nil || !composer.draft.skills.isEmpty ? placeholder : L10n.Recalled.addPrompt
+			TextField(dictation.listening ? L10n.Chat.dictationListening : hint, text: text, axis: .vertical)
 				.font(.body)
 				.lineLimit(1 ... 6)
 				.focused($focused)
@@ -205,9 +238,10 @@ struct ChatInputBar: View {
 			.padding(.bottom, 5)
 			.accessibilityLabel(L10n.Chat.stop)
 			.accessibilityIdentifier("composer.stop")
-		} else if canSend && !dictation.listening {
+		}
+		if (!busy || allowsFollowUp) && canSend && !dictation.listening {
 			Button(action: submit) {
-				Image(systemName: "arrow.up")
+				Image(systemName: busy ? "text.append" : "arrow.up")
 					.font(.system(size: 16, weight: .bold))
 					.foregroundStyle(Theme.pillInk)
 					.frame(width: 34, height: 34)
@@ -217,8 +251,8 @@ struct ChatInputBar: View {
 			.keyboardShortcut(.return, modifiers: .command)
 			.padding(.bottom, 5)
 			.transition(.scale.combined(with: .opacity))
-			.accessibilityLabel(L10n.Chat.send)
-			.accessibilityIdentifier("composer.send")
+			.accessibilityLabel(busy ? L10n.MouliUI.queueFollowUp : L10n.Chat.send)
+			.accessibilityIdentifier(busy ? "composer.queue" : "composer.send")
 		}
 	}
 
@@ -242,11 +276,62 @@ struct ChatInputBar: View {
 	}
 
 	private func submit() {
-		guard canSend else { return }
+		guard canSend, !busy || allowsFollowUp else { return }
 		let sent = composer.draft
-		composer.draft.clear()
 		notice = nil
+		// A recovered group is single use. Keep it attached until acceptance.
+		if !busy && sent.materials == nil { composer.draft.clear() }
 		onSend(sent)
+	}
+}
+
+private struct RecalledGroup: View {
+	let group: RecalledMaterials
+	let onRemove: () -> Void
+	@State private var details = false
+
+	var body: some View {
+		Button {
+			details = true
+		} label: {
+			HStack(spacing: 8) {
+				Label(L10n.Recalled.title, systemImage: "paperclip")
+				if let file = group.files.first { Text(verbatim: file.name).foregroundStyle(.secondary) }
+				Image(systemName: "chevron.right")
+			}
+			.lineLimit(1)
+			.font(.subheadline)
+			.padding(.horizontal, 12).padding(.vertical, 9)
+			.background(Theme.card2, in: .capsule)
+		}
+		.buttonStyle(.plain)
+		.accessibilityIdentifier("composer.materials")
+		.sheet(isPresented: $details) {
+			NavigationStack {
+				List {
+					Section {
+						ForEach(group.files.indices, id: \.self) { index in
+							let file = group.files[index]
+							Label(file.name, systemImage: file.kind == .image ? "photo" : file.name.hasSuffix("/") ? "folder" : "doc")
+						}
+						if group.imageCount > 0 { LabeledContent(L10n.Recalled.images, value: group.imageCount.formatted()) }
+						if group.contextCount > 0 { LabeledContent(L10n.Recalled.context, value: group.contextCount.formatted()) }
+						if group.resourceCount > 0 { LabeledContent(L10n.Recalled.resources, value: group.resourceCount.formatted()) }
+					} footer: { Text(L10n.Recalled.details) }
+					Button(L10n.Recalled.remove, role: .destructive) {
+						details = false
+						onRemove()
+					}
+					.accessibilityIdentifier("materials.remove")
+				}
+				.navigationTitle(L10n.Recalled.title)
+				.navigationBarTitleDisplayMode(.inline)
+				.toolbar {
+					ToolbarItem(placement: .cancellationAction) { Button(L10n.Common.close) { details = false } }
+				}
+			}
+			.presentationDetents([.medium, .large])
+		}
 	}
 }
 

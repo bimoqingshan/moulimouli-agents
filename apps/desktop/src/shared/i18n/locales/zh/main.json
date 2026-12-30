@@ -67,6 +67,16 @@
 		"remoteScreenPermissionBoth": "{{device}} 打开了远程桌面，但 MouliMouli 还没有「屏幕录制」和「辅助功能」权限。点击前往授权，授权后重启 MouliMouli。"
 	},
 	"remote": {
+		"openFolder": "为已配对的手机选择要打开的项目目录",
+		"importProject": "选择可信的项目压缩包，按手机请求导入",
+		"exportProject": "手机请求导出 {{source}} 中的全部项目文件，请选择安全的保存位置。",
+		"prTitle": "允许已配对的手机检出 {{repo}} #{{number}}？",
+		"prDetail": "将使用这台电脑上的 GitHub 和 Git 配置获取代码，在 {{cwd}} 下新建工作树。请确认信任这些代码及本地钩子。",
+		"allowPullRequest": "创建工作树",
+		"cloneTitle": "允许已配对的手机克隆此仓库？",
+		"cloneDetail": "只允许你信任的仓库。Git 将使用这台电脑上的配置和凭据。\n\n{{url}}\n→ {{target}}",
+		"declineClone": "拒绝",
+		"confirmClone": "克隆并打开",
 		"conversationProject": "对话",
 		"lanPortUnavailable": "局域网端口无法监听：{{detail}}"
 	},
@@ -206,6 +216,13 @@
 		"extractFailed": "解压失败：{{message}}"
 	},
 	"gitClone": {
+		"invalidParameters": "参数不合法",
+		"invalidUrl": "仓库地址不合法",
+		"invalidName": "无法从仓库地址推断目录名",
+		"invalidTarget": "存放目录不存在",
+		"exists": "目录已存在：{{target}}",
+		"unavailable": "未检测到 Git",
+		"cancelled": "已取消",
 		"exitCode": "git 退出码 {{code}}"
 	},
 	"knowledgeBase": {

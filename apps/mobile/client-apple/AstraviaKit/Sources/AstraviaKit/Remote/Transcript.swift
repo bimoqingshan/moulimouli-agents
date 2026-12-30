@@ -115,6 +115,7 @@ public enum TranscriptAction: Equatable, Sendable {
 	case message(RemoteMessageEvent)
 	case tool(RemoteToolEvent)
 	case state(RemoteSessionState)
+	case queue(RemoteSessionQueue)
 	case question(RemoteQuestionRequest)
 	case questionResolved(requestId: String)
 	case localUser(text: String, at: Double, attachments: [TranscriptAttachment] = [])
@@ -134,7 +135,9 @@ public enum TranscriptReducer {
 	public static func reduce(_ state: TranscriptState, _ action: TranscriptAction) -> TranscriptState {
 		var next = state
 		switch action {
-		case let .history(entries, sessionState, hasOlder):
+		case let .history(entries, snapshot, hasOlder):
+			var sessionState = snapshot
+			sessionState.queue = snapshot.queue ?? state.sessionState.queue
 			var items = keepingAttachments(entries.map(fromHistoryEntry), from: state.items)
 			// A snapshot taken mid-turn ends in the partial reply; later deltas must
 			// continue that bubble instead of opening a second one below it.
@@ -163,9 +166,13 @@ public enum TranscriptReducer {
 			return applyMessage(state, event)
 		case let .tool(event):
 			return applyTool(state, event)
+		case let .queue(queue):
+			next.sessionState.queue = queue
+			return next
 		case let .state(sessionState):
 			let finished = !sessionState.status.isActive
 			next.sessionState = sessionState
+			next.sessionState.queue = sessionState.queue ?? state.sessionState.queue
 			// Most state events (completed, error, usage) leave the model out; keep what is known.
 			next.sessionState.model = sessionState.model ?? state.sessionState.model
 			next.sessionState.modelKey = sessionState.modelKey ?? state.sessionState.modelKey

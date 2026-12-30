@@ -72,6 +72,8 @@ import org.astravia.android.domain.work.ProjectDigest
 import org.astravia.android.domain.work.ProjectScope
 import org.astravia.android.domain.work.SessionFilter
 import org.astravia.android.domain.work.SessionStatusGroup
+import org.astravia.android.ui.settings.ScheduleChatItem
+import org.astravia.android.resources.session_task_create
 import org.astravia.android.resources.Res
 import org.astravia.android.resources.chat_more
 import org.astravia.android.resources.home_filter_status
@@ -202,6 +204,7 @@ fun SessionCard(
     onDelete: () -> Unit,
     onRename: () -> Unit,
     modifier: Modifier = Modifier,
+    onSchedule: (() -> Unit)? = null,
     showsProject: Boolean = true,
     /** The session open beside the list. */
     selected: Boolean = false,
@@ -216,6 +219,7 @@ fun SessionCard(
     val pinnedLabel = stringResource(Res.string.session_pinned)
     val pinLabel = stringResource(if (session.pinned) Res.string.session_unpin else Res.string.session_pin)
     val renameLabel = stringResource(Res.string.session_rename)
+    val scheduleLabel = stringResource(Res.string.session_task_create)
     val deleteLabel = stringResource(Res.string.session_delete)
     val moreLabel = stringResource(Res.string.chat_more)
     // Waiting on the user warms the whole row, not just its glyph.
@@ -237,7 +241,7 @@ fun SessionCard(
                 .semantics(mergeDescendants = true) {
                     contentDescription = listOfNotNull(title, status, pinnedLabel.takeIf { session.pinned }, project, worktree, time).joinToString(", ")
                     customActions =
-                        listOf(
+                        listOfNotNull(
                             CustomAccessibilityAction(pinLabel) {
                                 actions.setPinned(session.id, !session.pinned)
                                 true
@@ -245,6 +249,9 @@ fun SessionCard(
                             CustomAccessibilityAction(renameLabel) {
                                 onRename()
                                 true
+                            },
+                            onSchedule?.let { start ->
+                                CustomAccessibilityAction(scheduleLabel) { start(); true }
                             },
                             CustomAccessibilityAction(deleteLabel) {
                                 onDelete()
@@ -303,6 +310,9 @@ fun SessionCard(
                         onRename()
                     },
                 )
+                if (onSchedule != null) {
+                    ScheduleChatItem(session.id) { menu = false; onSchedule() }
+                }
                 DropdownMenuItem(
                     text = { Text(deleteLabel, color = colors.red) },
                     leadingIcon = { Icon(Icons.Filled.Delete, contentDescription = null, tint = colors.red) },

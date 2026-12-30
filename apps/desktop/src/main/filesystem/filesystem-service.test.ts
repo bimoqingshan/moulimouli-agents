@@ -237,6 +237,18 @@ describe("editable text files", () => {
 		if (projectRoot) await rm(projectRoot, { recursive: true, force: true });
 	});
 
+	it("allows only one concurrent editor to replace a revision", async () => {
+		const filePath = join(projectRoot, "same.txt");
+		await writeFile(filePath, "original");
+		const { revision: expectedRevision } = await readEditableTextFile(filePath);
+		const choices = ["desktop", "other editor"];
+		const results = await Promise.all(
+			choices.map((text) => saveEditableTextFile(filePath, text, { expectedRevision })),
+		);
+		expect(results.map((result) => result.status).sort()).toEqual(["conflict", "saved"]);
+		expect(await readFile(filePath, "utf8")).toBe(choices[results.findIndex((result) => result.status === "saved")]);
+	});
+
 	it("preserves BOM and CRLF while saving", async () => {
 		const filePath = join(projectRoot, "notes.txt");
 		await writeFile(filePath, Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from("one\r\ntwo\r\n")]));

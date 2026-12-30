@@ -1,3 +1,4 @@
+import { refreshChangedHistory } from "@domains/conversation/services/refresh-changed-history";
 import {
 	DEFAULT_CONVERSATION_PROJECT_NAME,
 	defaultConversationCwdAtom,
@@ -219,7 +220,12 @@ export function useProjectActions() {
 		}
 		if (!sessionListSubscribed) {
 			sessionListSubscribed = true;
-			window.astravia.session.onSessionsChanged(({ cwd, sessionPath, session }) => {
+			window.astravia.session.onSessionsChanged(({ cwd, sessionPath, session, historyChanged }) => {
+				if (historyChanged) {
+					void refreshChangedHistory(sessionPath).catch((error) =>
+						console.warn("[useProjects] history reload failed", error),
+					);
+				}
 				if (session && isUsableFirstMessage(session.firstMessage)) {
 					setSessionsMap((prev) => {
 						const sessions = prev.get(cwd) ?? [];

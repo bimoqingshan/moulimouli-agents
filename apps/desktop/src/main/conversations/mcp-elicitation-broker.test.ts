@@ -5,9 +5,15 @@ describe("DesktopMcpElicitationBroker", () => {
 	it("normalizes form fields and accepts only schema-valid content", async () => {
 		const broker = new DesktopMcpElicitationBroker();
 		const observed = vi.fn();
-		broker.setInteractiveHandler(async (request) => {
-			observed(request);
-			return { action: "accept", content: { name: "Astravia", retries: 2, scopes: ["read"] } };
+		broker.setPresenter({
+			resolved: vi.fn(),
+			present(request) {
+				observed(request);
+				broker.respondFromWindow(request.requestId, {
+					action: "accept",
+					content: { name: "Astravia", retries: 2, scopes: ["read"] },
+				});
+			},
 		});
 
 		const result = await broker.handle(
@@ -46,8 +52,10 @@ describe("DesktopMcpElicitationBroker", () => {
 
 	it("cancels invalid renderer responses and disallowed URLs", async () => {
 		const broker = new DesktopMcpElicitationBroker();
-		const handler = vi.fn(async () => ({ action: "accept" as const, content: { count: 1.5 } }));
-		broker.setInteractiveHandler(handler);
+		const handler = vi.fn(({ requestId }: { requestId: string }) => {
+			broker.respondFromWindow(requestId, { action: "accept", content: { count: 1.5 } });
+		});
+		broker.setPresenter({ present: handler, resolved: vi.fn() });
 
 		await expect(
 			broker.handle(
@@ -74,22 +82,15 @@ describe("DesktopMcpElicitationBroker", () => {
 
 	it("exposes pending requests and emits a resolved event", async () => {
 		const broker = new DesktopMcpElicitationBroker();
-		let finish: ((value: { action: "decline" }) => void) | undefined;
-		broker.setInteractiveHandler(
-			() =>
-				new Promise((resolve) => {
-					finish = resolve;
-				}),
-		);
 		const resolved = vi.fn();
-		broker.onResolved(resolved);
+		broker.setPresenter({ present: vi.fn(), resolved });
 
 		const pendingResult = broker.handle(
 			{ mode: "url", message: "Authenticate", url: "https://example.com/authorize" },
 			{ serverName: "demo", method: "elicitation/create", round: 1, sessionId: "session-1" },
 		);
 		expect(broker.listPending()).toHaveLength(1);
-		finish?.({ action: "decline" });
+		broker.respond(broker.listPending()[0].requestId, { action: "decline" });
 
 		await expect(pendingResult).resolves.toEqual({ action: "decline" });
 		expect(resolved).toHaveBeenCalledWith(

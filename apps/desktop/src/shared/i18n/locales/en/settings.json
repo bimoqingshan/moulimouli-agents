@@ -148,6 +148,15 @@
 			"lastSeen": "Last connected {{time}}",
 			"neverSeen": "Never connected",
 			"revoke": "Remove",
+			"approvals": "Allow one-time decisions for sandbox access, MCP forms and app actions on this phone",
+			"projectManagement": "Manage local projects and Git",
+			"projectScope": "This phone can manage local projects and archives, switch branches, stage and commit files, and apply worktree changes. Git can run local hooks. You choose folders and archives here and confirm clones and pull requests on this computer. Only allow a trusted device.",
+			"allowProjects": "Allow management",
+			"fileManagement": "Manage session files and folders",
+			"fileScope": "This phone can create, rename, move and copy files and folders in local sessions. It can also send them to the computer’s trash. Changes affect your computer directly. Editing file contents requires separate permission. Only allow a trusted device.",
+			"allowFiles": "Allow file management",
+			"cancelGrant": "Cancel",
+			"fileWrite": "Allow editing local text files in the conversation folder",
 			"desktop": "Control the desktop"
 		},
 		"pairing": {

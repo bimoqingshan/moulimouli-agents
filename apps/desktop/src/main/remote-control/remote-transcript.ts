@@ -12,11 +12,13 @@ import type {
 	RemoteToolResult,
 	RemoteTranscriptEntry,
 } from "@astravia/remote-control";
-import { REMOTE_MAX_TOOL_RESULT_CHARS, sha256Hex } from "@astravia/remote-control";
+import { MAX_SEALED_CIPHERTEXT_CHARS, REMOTE_MAX_TOOL_RESULT_CHARS, sha256Hex } from "@astravia/remote-control";
 import type { HistoryEntry } from "@astravia/runtime-core";
 import { RemoteOperationError } from "./remote-error-mapping.js";
 
 const PREVIEW_CHARS = 1_200;
+// Base64 expands three bytes to four characters. Reserve space for the request ID, envelope and tag.
+const TOOL_PAYLOAD_BYTES = Math.floor((MAX_SEALED_CIPHERTEXT_CHARS * 3) / 4) - 4096;
 /** A phone that asks for no page size, as phones did before paging, gets this many of the newest entries. */
 const LEGACY_PAGE_ENTRIES = 240;
 const MAX_PAGE_ENTRIES = 120;
@@ -42,7 +44,10 @@ export function keyForPath(path: string): string {
 	return sha256Hex(path).slice(0, 24);
 }
 
-export function toTranscript(history: readonly HistoryEntry[]): RemoteTranscriptEntry[] {
+export function toTranscript(
+	history: readonly HistoryEntry[],
+	detail: "full" | "text" = "full",
+): RemoteTranscriptEntry[] {
 	const entries: RemoteTranscriptEntry[] = [];
 	let counter = 0;
 	const nextId = (prefix: string): string => `${prefix}-${++counter}`;
@@ -86,6 +91,7 @@ export function toTranscript(history: readonly HistoryEntry[]): RemoteTranscript
 			let thinking = "";
 			for (const part of message.content) {
 				if (part.type === "text") text += part.text;
+				else if (detail === "text") continue;
 				else if (part.type === "thinking") thinking += part.thinking;
 				else if (part.type === "toolCall")
 					toolCalls.push({ toolCallId: part.id, toolName: part.name, args: preview(part.arguments) });
@@ -101,7 +107,7 @@ export function toTranscript(history: readonly HistoryEntry[]): RemoteTranscript
 			});
 			continue;
 		}
-		if (message.role === "toolResult") {
+		if (detail === "full" && message.role === "toolResult") {
 			for (let index = entries.length - 1; index >= 0; index -= 1) {
 				const candidate = entries[index];
 				if (candidate?.kind !== "assistant") continue;
@@ -218,10 +224,14 @@ export function findToolResult(history: readonly HistoryEntry[], toolCallId: str
 		const message = entry.message;
 		if (message.toolCallId !== toolCallId) continue;
 		const result = textOf(message.content);
-		if (result.length > REMOTE_MAX_TOOL_RESULT_CHARS) {
+		const payload = { toolCallId, toolName: message.toolName, result, isError: message.isError };
+		if (
+			result.length > REMOTE_MAX_TOOL_RESULT_CHARS ||
+			Buffer.byteLength(JSON.stringify(payload)) > TOOL_PAYLOAD_BYTES
+		) {
 			throw new RemoteOperationError("too_large", "Tool result is too large to send");
 		}
-		return { toolCallId, toolName: message.toolName, result, isError: message.isError };
+		return payload;
 	}
 	throw new RemoteOperationError("not_found", "Tool result was not found");
 }
@@ -483,6 +493,15 @@ function normalizeMediaRecord(
 	};
 }
 
+/** Bounded snippets must not split a UTF-16 surrogate pair on the wire. */
+export function sessionSnippet(text: string, limit = 512): string {
+	if (text.length <= limit) return text;
+	return text
+		.slice(0, limit)
+		.replace(/[\uD800-\uDBFF]$/, "")
+		.concat("…");
+}
+
 export function preview(value: unknown): string {
 	let text: string;
 	try {
@@ -491,7 +510,7 @@ export function preview(value: unknown): string {
 		text = String(value);
 	}
 	if (typeof text !== "string") return "";
-	return text.length > PREVIEW_CHARS ? `${text.slice(0, PREVIEW_CHARS)}…` : text;
+	return sessionSnippet(text, PREVIEW_CHARS);
 }
 
 export function safeErrorMessage(error: unknown): string {

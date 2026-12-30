@@ -38,6 +38,8 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) pendingLaunch = LaunchTarget.fromAction(intent.action)
 
         val container = AndroidAppContainer.get(this)
+        installPush(container)
+        SessionNotifier.takePush(intent)?.let(container.push::request)
         setContent {
             App(
                 container = container,
@@ -61,6 +63,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        SessionNotifier.takePush(intent)?.let(AndroidAppContainer.get(this).push::request)
         pendingPairingInvite = pairingInviteFrom(intent)
         oauthCallbackFrom(intent)?.let { pendingOAuthCallback = it }
         takeShare(intent)

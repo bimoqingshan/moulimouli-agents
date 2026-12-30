@@ -135,6 +135,15 @@ describe("remote transcript conversion", () => {
 			expect(() => findToolResult(history, "t9")).toThrow(expect.objectContaining({ code: "not_found" }));
 		});
 
+		it("checks wire bytes for CJK text and escaped output even below the character limit", () => {
+			for (const long of ["错".repeat(380_000), "\u0000".repeat(200_000)]) {
+				const history = [result("t1", long)] as unknown as HistoryEntry[];
+				expect(() => findToolResult(history, "t1")).toThrow(expect.objectContaining({ code: "too_large" }));
+			}
+			const max = "x".repeat(REMOTE_MAX_TOOL_RESULT_CHARS);
+			expect(findToolResult([result("t1", max)] as unknown as HistoryEntry[], "t1").result).toBe(max);
+		});
+
 		it("refuses a result that would not fit a sealed frame", () => {
 			const history = [result("t1", "x".repeat(REMOTE_MAX_TOOL_RESULT_CHARS + 1))] as unknown as HistoryEntry[];
 			expect(() => findToolResult(history, "t1")).toThrow(expect.objectContaining({ code: "too_large" }));

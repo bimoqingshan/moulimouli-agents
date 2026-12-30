@@ -71,8 +71,8 @@ export class KnowledgeService {
 		return listKnowledgeBases();
 	}
 
-	listDirectory(kbId: string, relPath: string): ReturnType<typeof listKnowledgeDir> {
-		return listKnowledgeDir(kbId, relPath);
+	listDirectory(...args: Parameters<typeof listKnowledgeDir>): ReturnType<typeof listKnowledgeDir> {
+		return listKnowledgeDir(...args);
 	}
 
 	listFileStatuses(): ReturnType<typeof getKnowledgeFileStatuses> {

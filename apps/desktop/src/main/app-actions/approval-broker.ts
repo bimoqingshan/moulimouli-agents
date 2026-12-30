@@ -22,8 +22,7 @@ export interface DesktopActionApprovalRequest extends ActionApprovalRequest {
 }
 
 interface PendingApproval {
-	actionId: string;
-	approvalPresentation: string;
+	request: DesktopActionApprovalRequest;
 	startedAt: number;
 	finish: (decision: ActionApprovalDecision) => void;
 	cancel: (error: ActionError) => void;
@@ -31,6 +30,17 @@ interface PendingApproval {
 
 export class ActionApprovalBroker implements ActionApprovalRequester {
 	private readonly pending = new Map<string, PendingApproval>();
+	private readonly listeners = new Set<(opened: boolean) => void>();
+
+	listPending(): DesktopActionApprovalRequest[] {
+		return Array.from(this.pending.values(), (entry) => entry.request);
+	}
+
+	onChanged(listener: (opened: boolean) => void): () => void {
+		this.listeners.add(listener);
+		return () => this.listeners.delete(listener);
+	}
+
 	private readonly onRenderProcessGone = (): void => {
 		this.cancelAll();
 	};
@@ -58,6 +68,10 @@ export class ActionApprovalBroker implements ActionApprovalRequester {
 			const cleanup = (): void => {
 				this.pending.delete(approvalId);
 				clearTimeout(timeout);
+				for (const listener of this.listeners) listener(false);
+				if (!this.webContents.isDestroyed()) {
+					this.webContents.send("astravia:action-approval:resolved", { approvalId });
+				}
 				signal?.removeEventListener("abort", onAbort);
 			};
 			const finish = (decision: ActionApprovalDecision): void => {
@@ -106,9 +120,9 @@ export class ActionApprovalBroker implements ActionApprovalRequester {
 				return;
 			}
 			signal?.addEventListener("abort", onAbort, { once: true });
+			const prompt = { ...request, approvalId, expiresAt };
 			this.pending.set(approvalId, {
-				actionId: request.actionId,
-				approvalPresentation: request.approvalPresentation,
+				request: prompt,
 				startedAt,
 				finish,
 				cancel,
@@ -121,7 +135,8 @@ export class ActionApprovalBroker implements ActionApprovalRequester {
 				timeoutMs: this.timeoutMs,
 			});
 			showMainWindow();
-			this.webContents.send(ACTION_APPROVAL_REQUEST_CHANNEL, { approvalId, expiresAt, ...request });
+			this.webContents.send(ACTION_APPROVAL_REQUEST_CHANNEL, prompt);
+			for (const listener of this.listeners) listener(true);
 		});
 	}
 
@@ -129,14 +144,14 @@ export class ActionApprovalBroker implements ActionApprovalRequester {
 		const pending = this.pending.get(approvalId);
 		log.info("respond: received", {
 			approvalId,
-			actionId: pending?.actionId,
-			approvalPresentation: pending?.approvalPresentation,
+			actionId: pending?.request.actionId,
+			approvalPresentation: pending?.request.approvalPresentation,
 			approved,
 			inputChanged: input !== undefined,
 			pending: Boolean(pending),
 			durationMs: pending ? Date.now() - pending.startedAt : undefined,
 		});
-		if (!pending) return false;
+		if (!pending || pending.request.expiresAt <= Date.now()) return false;
 		pending.finish(input === undefined ? { approved } : { approved, input });
 		return true;
 	}

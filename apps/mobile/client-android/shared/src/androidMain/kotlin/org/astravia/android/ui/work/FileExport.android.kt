@@ -12,6 +12,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.FileProvider
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.astravia.android.domain.work.FileNames
@@ -25,8 +26,8 @@ actual fun rememberFileExport(): FileExport {
 }
 
 private class AndroidFileExport(private val context: Context) : FileExport {
-    override suspend fun share(name: String, mimeType: String, data: ByteArray) {
-        runCatching {
+    override suspend fun share(name: String, mimeType: String, data: ByteArray): Boolean =
+        try {
             val (uri, type) = PreviewFiles.shared(context, name, mimeType, data)
             val send =
                 Intent(Intent.ACTION_SEND)
@@ -42,8 +43,12 @@ private class AndroidFileExport(private val context: Context) : FileExport {
             val chooser = Intent.createChooser(send, null).putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, own.toTypedArray())
             if (context !is Activity) chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             context.startActivity(chooser)
+            true
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            false
         }
-    }
 
     override suspend fun open(name: String, mimeType: String, data: ByteArray): Boolean =
         runCatching {

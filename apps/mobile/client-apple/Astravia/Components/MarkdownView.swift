@@ -12,21 +12,23 @@ struct FadeTail {
 
 /// Renders one settled Markdown block directly as a lazy row in the chat list.
 struct MarkdownBlockView: View {
+	@Environment(\.chatFontScale) private var chatFontScale
 	var block: MarkdownBlock
 
 	var body: some View {
+		let scale = max(0.75, min(1.6, chatFontScale))
 		switch block {
 		case let .heading(level, content):
-			let size: CGFloat = level == 1 ? 22 : level == 2 ? 19.5 : 17.5
-			SelectableText(text: MarkdownView.cachedHeadingText(content, level: level, size: size))
+			let size: CGFloat = (level == 1 ? 22 : level == 2 ? 19.5 : 17.5) * scale
+			SelectableText(text: MarkdownView.cachedHeadingText(content, level: level, size: size, scale: scale))
 		case let .paragraph(content):
-			settledBody(content)
+			settledBody(content, scale: scale)
 		case let .bullets(items):
 			VStack(alignment: .leading, spacing: 8) {
 				ForEach(Array(items.enumerated()), id: \.offset) { _, item in
 					HStack(alignment: .firstTextBaseline, spacing: 8) {
-						Text("•").font(.system(size: MarkdownView.bodySize)).foregroundStyle(Theme.dim)
-						settledBody(item)
+						Text("•").font(.system(size: MarkdownView.bodySize * scale)).foregroundStyle(Theme.dim)
+						settledBody(item, scale: scale)
 					}
 				}
 			}
@@ -34,14 +36,14 @@ struct MarkdownBlockView: View {
 			VStack(alignment: .leading, spacing: 8) {
 				ForEach(Array(items.enumerated()), id: \.offset) { _, item in
 					HStack(alignment: .firstTextBaseline, spacing: 8) {
-						Text("\(item.number).").font(.system(size: MarkdownView.bodySize)).foregroundStyle(Theme.dim).monospacedDigit()
-						settledBody(item.text)
+						Text("\(item.number).").font(.system(size: MarkdownView.bodySize * scale)).foregroundStyle(Theme.dim).monospacedDigit()
+						settledBody(item.text, scale: scale)
 					}
 				}
 			}
 		case let .code(content):
 			ScrollView(.horizontal, showsIndicators: false) {
-				SelectableText(text: MarkdownView.cachedCodeText(content))
+				SelectableText(text: MarkdownView.cachedCodeText(content, scale: scale))
 					.fixedSize(horizontal: true, vertical: false)
 					.padding(12)
 			}
@@ -50,7 +52,7 @@ struct MarkdownBlockView: View {
 		case let .quote(content):
 			HStack(spacing: 10) {
 				Rectangle().fill(Theme.faint).frame(width: 2)
-				settledBody(content)
+				settledBody(content, scale: scale)
 			}
 			.padding(.horizontal, 12)
 			.padding(.vertical, 6)
@@ -63,10 +65,10 @@ struct MarkdownBlockView: View {
 		}
 	}
 
-	private func settledBody(_ content: String) -> some View {
-		let ascender = MarkdownView.bodyFont.ascender
-		return SelectableText(text: MarkdownView.cachedBodyText(content))
-			.alignmentGuide(.firstTextBaseline) { _ in ascender }
+	private func settledBody(_ content: String, scale: CGFloat) -> some View {
+		let font = UIFont.systemFont(ofSize: MarkdownView.bodySize * scale)
+		return SelectableText(text: MarkdownView.cachedBodyText(content, scale: scale))
+			.alignmentGuide(.firstTextBaseline) { _ in font.ascender }
 			.fixedSize(horizontal: false, vertical: true)
 	}
 }
@@ -74,11 +76,13 @@ struct MarkdownBlockView: View {
 /// Block-level Markdown for assistant replies: headings, lists, fenced code,
 /// quotes, rules and tables, with inline styling from Foundation's parser.
 struct MarkdownView: View {
+	@Environment(\.chatFontScale) private var chatFontScale
 	var text: String
 	/// The newest characters of a streaming reply, fading in.
 	var fade: FadeTail?
 
 	var body: some View {
+		let scale = max(0.75, min(1.6, chatFontScale))
 		VStack(alignment: .leading, spacing: 16) {
 			if fade == nil {
 				ForEach(Array(MarkdownBlock.parse(text).enumerated()), id: \.offset) { _, block in
@@ -88,7 +92,7 @@ struct MarkdownView: View {
 				ForEach(Array(RenderedBlock.render(MarkdownBlock.parse(text), fade: fade).enumerated()), id: \.offset) { _, block in
 					// While a reply fades in, only its last blocks change from frame to frame;
 					// the ones above are left alone instead of being laid out again every frame.
-					MarkdownBlockBox(block: block, selectable: false) { view(for: block) }
+					MarkdownBlockBox(block: block, selectable: false) { view(for: block, scale: scale) }
 						.equatable()
 				}
 			}
@@ -97,26 +101,26 @@ struct MarkdownView: View {
 	}
 
 	@ViewBuilder
-	private func view(for block: RenderedBlock) -> some View {
+	private func view(for block: RenderedBlock, scale: CGFloat) -> some View {
 		switch block {
 		case let .heading(level, content):
-			let size: CGFloat = level == 1 ? 22 : level == 2 ? 19.5 : 17.5
+			let size: CGFloat = (level == 1 ? 22 : level == 2 ? 19.5 : 17.5) * scale
 			if fade == nil {
 				SelectableText(text: Self.uiText(content, font: .systemFont(ofSize: size, weight: level <= 2 ? .bold : .semibold)))
 			} else {
-				Self.text(content)
+				Self.text(content, scale: scale)
 					.font(.system(size: size, weight: level <= 2 ? .bold : .semibold))
 					.foregroundStyle(Theme.ink)
 					.textRenderer(InlineChipRenderer.theme)
 			}
 		case let .paragraph(content):
-			body(content)
+			body(content, scale: scale)
 		case let .bullets(items):
 			VStack(alignment: .leading, spacing: 8) {
 				ForEach(Array(items.enumerated()), id: \.offset) { _, item in
 					HStack(alignment: .firstTextBaseline, spacing: 8) {
-						Text("•").font(.system(size: Self.bodySize)).foregroundStyle(Theme.dim).opacity(item.markerOpacity)
-						body(item.text)
+						Text("•").font(.system(size: Self.bodySize * scale)).foregroundStyle(Theme.dim).opacity(item.markerOpacity)
+						body(item.text, scale: scale)
 					}
 				}
 			}
@@ -124,8 +128,8 @@ struct MarkdownView: View {
 			VStack(alignment: .leading, spacing: 8) {
 				ForEach(Array(items.enumerated()), id: \.offset) { _, item in
 					HStack(alignment: .firstTextBaseline, spacing: 8) {
-						Text("\(item.number).").font(.system(size: Self.bodySize)).foregroundStyle(Theme.dim).monospacedDigit().opacity(item.markerOpacity)
-						body(item.text)
+						Text("\(item.number).").font(.system(size: Self.bodySize * scale)).foregroundStyle(Theme.dim).monospacedDigit().opacity(item.markerOpacity)
+						body(item.text, scale: scale)
 					}
 				}
 			}
@@ -135,11 +139,11 @@ struct MarkdownView: View {
 					if fade == nil {
 						SelectableText(text: NSAttributedString(
 							string: String(content.characters),
-							attributes: [.font: UIFont.monospacedSystemFont(ofSize: 13.5, weight: .regular), .foregroundColor: UIColor(Theme.ink)]
+							attributes: [.font: UIFont.monospacedSystemFont(ofSize: 13.5 * scale, weight: .regular), .foregroundColor: UIColor(Theme.ink)]
 						))
 					} else {
 						Text(content)
-							.font(.mono(13.5))
+							.font(.mono(13.5 * scale))
 							.foregroundStyle(Theme.ink)
 					}
 				}
@@ -151,7 +155,7 @@ struct MarkdownView: View {
 		case let .quote(content):
 			HStack(spacing: 10) {
 				Rectangle().fill(Theme.faint).frame(width: 2)
-				body(content)
+				body(content, scale: scale)
 			}
 			.padding(.horizontal, 12)
 			.padding(.vertical, 6)
@@ -186,28 +190,31 @@ struct MarkdownView: View {
 		return cache
 	}()
 
-	static func cachedBodyText(_ content: String) -> NSAttributedString {
-		let key = "b|\(content)" as NSString
+	static func cachedBodyText(_ content: String, scale: CGFloat = 1.0) -> NSAttributedString {
+		let bucket = Int((scale * 100).rounded())
+		let key = "b\(bucket)|\(content)" as NSString
 		if let cached = uiTextCache.object(forKey: key) { return cached }
-		let built = uiText(inline(content), font: bodyFont, lineSpacing: bodyLineSpacing)
+		let built = uiText(inline(content, scale: scale), font: .systemFont(ofSize: bodySize * scale), lineSpacing: bodyLineSpacing * scale)
 		uiTextCache.setObject(built, forKey: key)
 		return built
 	}
 
-	static func cachedHeadingText(_ content: String, level: Int, size: CGFloat) -> NSAttributedString {
-		let key = "h\(level)|\(content)" as NSString
+	static func cachedHeadingText(_ content: String, level: Int, size: CGFloat, scale: CGFloat = 1.0) -> NSAttributedString {
+		let bucket = Int((scale * 100).rounded())
+		let key = "h\(level)_\(bucket)|\(content)" as NSString
 		if let cached = uiTextCache.object(forKey: key) { return cached }
-		let built = uiText(inline(content), font: .systemFont(ofSize: size, weight: level <= 2 ? .bold : .semibold))
+		let built = uiText(inline(content, scale: scale), font: .systemFont(ofSize: size, weight: level <= 2 ? .bold : .semibold))
 		uiTextCache.setObject(built, forKey: key)
 		return built
 	}
 
-	static func cachedCodeText(_ content: String) -> NSAttributedString {
-		let key = "c|\(content)" as NSString
+	static func cachedCodeText(_ content: String, scale: CGFloat = 1.0) -> NSAttributedString {
+		let bucket = Int((scale * 100).rounded())
+		let key = "c\(bucket)|\(content)" as NSString
 		if let cached = uiTextCache.object(forKey: key) { return cached }
 		let built = NSAttributedString(
 			string: content,
-			attributes: [.font: codeFont, .foregroundColor: UIColor(Theme.ink)]
+			attributes: [.font: UIFont.monospacedSystemFont(ofSize: 13.5 * scale, weight: .regular), .foregroundColor: UIColor(Theme.ink)]
 		)
 		uiTextCache.setObject(built, forKey: key)
 		return built
@@ -216,18 +223,18 @@ struct MarkdownView: View {
 	/// Body text, selectable once it has settled. While a reply fades in it is
 	/// SwiftUI text, which draws the fade; `textSelection` would turn the chip renderer off.
 	@ViewBuilder
-	private func body(_ content: AttributedString) -> some View {
+	private func body(_ content: AttributedString, scale: CGFloat) -> some View {
 		if fade == nil {
-			let font = UIFont.systemFont(ofSize: Self.bodySize)
-			SelectableText(text: Self.uiText(content, font: font, lineSpacing: Self.bodyLineSpacing))
+			let font = UIFont.systemFont(ofSize: Self.bodySize * scale)
+			SelectableText(text: Self.uiText(content, font: font, lineSpacing: Self.bodyLineSpacing * scale))
 				// A list's marker lines up with the first line, as it does with `Text`.
 				.alignmentGuide(.firstTextBaseline) { _ in font.ascender }
 				.fixedSize(horizontal: false, vertical: true)
 		} else {
-			Self.text(content)
-				.font(.system(size: Self.bodySize))
+			Self.text(content, scale: scale)
+				.font(.system(size: Self.bodySize * scale))
 				.foregroundStyle(Theme.ink)
-				.lineSpacing(Self.bodyLineSpacing)
+				.lineSpacing(Self.bodyLineSpacing * scale)
 				.textRenderer(InlineChipRenderer.theme)
 				.fixedSize(horizontal: false, vertical: true)
 		}
@@ -304,8 +311,9 @@ struct MarkdownView: View {
 	/// tagged for `InlineChipRenderer` and given a narrow space of padding on
 	/// either side (a link also gets a small arrow, a file link a document), since a text run cannot
 	/// carry padding of its own. The padding never wraps away from the span.
-	static func text(_ content: AttributedString) -> Text {
+	static func text(_ content: AttributedString, scale: CGFloat = 1.0) -> Text {
 		var result = Text(verbatim: "")
+		let scaledBody = bodySize * scale
 		for (chip, range) in content.runs[InlineChipKey.self] {
 			let part = Text(AttributedString(content[range]))
 			guard var chip else {
@@ -314,13 +322,13 @@ struct MarkdownView: View {
 			}
 			chip.opacity = content[range.lowerBound ..< content.index(afterCharacter: range.lowerBound)][InlineFadeKey.self] ?? 1
 			// A no-break narrow space before, a word joiner and a thin space after.
-			let lead = Text(verbatim: "\u{202F}").font(.system(size: bodySize)).customAttribute(chip)
-			let trail = Text(verbatim: "\u{2060}\u{2009}").font(.system(size: bodySize)).customAttribute(chip)
+			let lead = Text(verbatim: "\u{202F}").font(.system(size: scaledBody)).customAttribute(chip)
+			let trail = Text(verbatim: "\u{2060}\u{2009}").font(.system(size: scaledBody)).customAttribute(chip)
 			var span = lead + part.customAttribute(chip)
 			if chip.kind == .link {
 				span = span + Text(verbatim: "\u{2060}\u{2009}").customAttribute(chip)
 					+ Text(Image(systemName: chip.file ? "doc.text" : "arrow.up.right"))
-					.font(.system(size: bodySize * (chip.file ? 0.72 : 0.62), weight: .bold))
+					.font(.system(size: scaledBody * (chip.file ? 0.72 : 0.62), weight: .bold))
 					.foregroundStyle(Theme.blue.opacity(chip.opacity))
 					.customAttribute(chip)
 			}
@@ -331,8 +339,9 @@ struct MarkdownView: View {
 
 	/// Inline Markdown with the design's inline-code and link treatments; the
 	/// chips behind them are drawn by `InlineChipRenderer` (see `text(_:)`).
-	static func inline(_ content: String) -> AttributedString {
-		let key = content as NSString
+	static func inline(_ content: String, scale: CGFloat = 1.0) -> AttributedString {
+		let bucket = Int((scale * 100).rounded())
+		let key = "\(bucket)|\(content)" as NSString
 		if let cached = inlineCache.object(forKey: key) { return cached.value }
 		var attributed = (try? AttributedString(
 			markdown: content,
@@ -353,7 +362,7 @@ struct MarkdownView: View {
 				previous = nil
 			}
 			if code {
-				attributed[run.range].font = .mono(bodySize - 1.5)
+				attributed[run.range].font = .mono((bodySize - 1.5) * scale)
 				attributed[run.range].foregroundColor = Theme.ink
 			}
 			if run.link != nil {

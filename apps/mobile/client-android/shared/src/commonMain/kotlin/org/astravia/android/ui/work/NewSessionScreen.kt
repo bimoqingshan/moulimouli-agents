@@ -65,12 +65,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.jetbrains.compose.resources.stringResource
 import org.astravia.android.core.nowEpochMs
+import org.astravia.android.domain.remote.RemoteAgentProfileSummary
 import org.astravia.android.domain.remote.link.LinkIndicator
 import org.astravia.android.domain.work.MirrorState
 import org.astravia.android.domain.work.ModelChoice
 import org.astravia.android.domain.work.ProjectScope
 import org.astravia.android.domain.work.decodeTarget
 import org.astravia.android.domain.work.encode
+import org.astravia.android.domain.work.ProjectReferencePage
+import org.astravia.android.domain.work.ProjectReferenceScope
+import org.astravia.android.domain.remote.GoalResult
 import org.astravia.android.domain.work.PromptDraft
 import org.astravia.android.domain.work.TaskBoard
 import org.astravia.android.resources.Res
@@ -119,6 +123,8 @@ fun NewSessionScreen(
     onRefreshProjects: suspend () -> Unit = {},
     /** Refreshes the skills a prompt in the given project may reference. */
     onLoadSkills: (String?) -> Unit = {},
+    onReferences: (suspend (ProjectReferenceScope, String) -> ProjectReferencePage?)? = null,
+    onLoadAgents: (suspend () -> List<RemoteAgentProfileSummary>?)? = null,
 ) {
     var target by rememberSaveable(stateSaver = TargetSaver) { mutableStateOf(restored?.target ?: initialTarget) }
     // A workspace the desktop no longer has starts in the main one.
@@ -143,7 +149,29 @@ fun NewSessionScreen(
     val tallEnough = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() } >= SUMMARY_MIN_WINDOW_HEIGHT
     val focus = LocalFocusManager.current
 
-    LaunchedEffect(restored) { restored?.let { onDraftChange(it.draft) } }
+    var agent by rememberSaveable(state.desktop?.pairingId, stateSaver = AgentSaver) { mutableStateOf(restored?.agent) }
+    val goalsAvailable = state.online && state.link.desktop?.goalMode == true
+    var goalOpen by remember(goalsAvailable) { mutableStateOf(false) }
+    if (goalOpen) {
+        GoalModeDialog(
+            snapshot = null,
+            draft = draft,
+            onDraftChange = onDraftChange,
+            onDismiss = { goalOpen = false },
+            onAction = {
+                goalOpen = false
+                onStart(NewSessionStart(draft, place, choice, asGoal = true, agent = agent))
+                GoalResult.Ok
+            },
+            newSession = true,
+        )
+    }
+    LaunchedEffect(restored) {
+        restored?.let {
+            onDraftChange(it.draft)
+            goalOpen = it.asGoal && goalsAvailable
+        }
+    }
     LaunchedEffect(state.online) { if (state.online) onPrepare() }
 
     Box(Modifier.fillMaxSize().testTag("newSession")) {
@@ -170,7 +198,17 @@ fun NewSessionScreen(
                     Spacer(Modifier.height(18.dp))
                 }
                 Greeting()
-                LocationChip(state, place, onRefreshProjects, Modifier.padding(top = 18.dp)) { target = it }
+                Row(Modifier.fillMaxWidth().padding(top = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val offersAgents = onLoadAgents != null && (state.link.desktop?.sessionAgents == true || agent != null)
+                    val location = if (offersAgents) Modifier.weight(1f, fill = false) else Modifier
+                    LocationChip(state, place, onRefreshProjects, location) {
+                        if (it != place && draft.references.isNotEmpty()) onDraftChange(draft.copy(references = emptyList()))
+                        target = it
+                    }
+                    if (offersAgents) {
+                        SessionAgentChip(agent, state.online, onLoadAgents, Modifier.weight(1f, fill = false)) { agent = it }
+                    }
+                }
                 Spacer(Modifier.weight(1f))
                 // Typing is about the new session; the board steps aside for the keyboard.
                 AnimatedVisibility(
@@ -197,14 +235,24 @@ fun NewSessionScreen(
                 label = "composer or link",
             ) { online ->
                 if (online) {
-                    Composer(
-                        draft = draft,
-                        onDraftChange = onDraftChange,
-                        placeholder = stringResource(Res.string.chat_composer_placeholder),
-                        onSend = { sent -> onStart(NewSessionStart(sent, place, choice)) },
-                        containerColor = Color.Transparent,
-                        skills = ComposerSkills(state.skillCatalog(projectCwd), { onLoadSkills(projectCwd) }, state::skillName),
-                    )
+                    Column {
+                        if (goalsAvailable) {
+                            Box(Modifier.padding(horizontal = 14.dp, vertical = 4.dp)) {
+                                GoalModeButton(null) { goalOpen = true }
+                            }
+                        }
+                        Composer(
+                            draft = draft,
+                            onDraftChange = onDraftChange,
+                            placeholder = stringResource(Res.string.chat_composer_placeholder),
+                            onSend = { sent -> onStart(NewSessionStart(sent, place, choice, agent = agent)) },
+                            containerColor = Color.Transparent,
+                            references = if (projectCwd != null && state.link.desktop?.fileReferences == true && onReferences != null) {
+                                ComposerReferences(ProjectReferenceScope.Project(projectCwd), onReferences)
+                            } else null,
+                            skills = ComposerSkills(state.skillCatalog(projectCwd), { onLoadSkills(projectCwd) }, state::skillName),
+                        )
+                    }
                 } else {
                     Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 12.dp), contentAlignment = Alignment.Center) {
                         LinkPill(state.paired, state.link, onReconnect, onPair, unlinked = state.unlinked)
@@ -287,7 +335,7 @@ private fun LocationChip(
     ) {
         Row(Modifier.padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Icon(if (place is ProjectScope.Project) ProjectIcon else Icons.Outlined.ChatBubbleOutline, contentDescription = null, modifier = Modifier.size(16.dp))
-            Text(name, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 200.dp))
+            Text(name, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 200.dp).weight(1f, fill = false))
             Icon(Icons.Filled.UnfoldMore, contentDescription = null, modifier = Modifier.size(14.dp))
         }
     }
@@ -343,3 +391,8 @@ private fun WelcomeBackdrop() {
 private val SUMMARY_MIN_WINDOW_HEIGHT = 560.dp
 
 private val TargetSaver: Saver<ProjectScope.Target, String> = Saver(save = { it.encode() }, restore = { decodeTarget(it) })
+
+private val AgentSaver: Saver<RemoteAgentProfileSummary?, List<String>> = Saver(
+    save = { it?.let { agent -> listOf(agent.id, agent.name) } },
+    restore = { RemoteAgentProfileSummary(id = it[0], name = it[1]) },
+)

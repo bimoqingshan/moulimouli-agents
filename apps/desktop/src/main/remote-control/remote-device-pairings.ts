@@ -26,6 +26,14 @@ export function completeDevicePairing(
 		name: renamed?.name ?? target?.name ?? name?.trim() ?? pairingId,
 		...(renamed ? { renamed: true } : {}),
 		...(replaced.some((entry) => entry.desktopControl === false) ? { desktopControl: false } : {}),
+		...(replaced.length > 0 && replaced.every((entry) => entry.fileWrite === true) ? { fileWrite: true } : {}),
+		...(replaced.length > 0 && replaced.every((entry) => entry.fileManagement === true)
+			? { fileManagement: true }
+			: {}),
+		...(replaced.length > 0 && replaced.every((entry) => entry.projectManagement === true)
+			? { projectManagement: true }
+			: {}),
+		...(replaced.length > 0 && replaced.every((entry) => entry.approvals === true) ? { approvals: true } : {}),
 		...(target?.screenOnDemand ? { screenOnDemand: true } : {}),
 		mobileSecretHash: pending.mobileSecretHash,
 		mobileIdentityKey: identityKey,
@@ -75,6 +83,10 @@ export function restoreDevicePairings(current: RemoteControlConfig): {
 		retired.push(...group.filter((device) => pairingIdOf(device) !== pairingIdOf(newest)).map(pairingIdOf));
 		return {
 			...newest,
+			fileWrite: group.every((device) => device.fileWrite === true) ? true : undefined,
+			fileManagement: group.every((device) => device.fileManagement === true) ? true : undefined,
+			projectManagement: group.every((device) => device.projectManagement === true) ? true : undefined,
+			approvals: group.every((device) => device.approvals === true) ? true : undefined,
 			id: oldest.id,
 			pairingId: pairingIdOf(newest),
 			createdAt: oldest.createdAt,

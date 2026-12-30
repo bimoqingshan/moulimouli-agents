@@ -76,6 +76,40 @@ public enum FileText {
 	}
 }
 
+public extension RemoteGitDiff {
+	/// A missing patch may be a size limit, not a clean working tree.
+	@MainActor var emptyMessage: String? {
+		guard staged.isEmpty && unstaged.isEmpty else { return nil }
+		if truncated { return L10n.Files.tooLarge }
+		return binary ? L10n.Files.gitBinary : L10n.Files.gitEmpty
+	}
+
+	enum LineStyle: UInt16, Sendable {
+		case addition = 43 // +
+		case deletion = 45 // -
+		case hunk = 64 // @
+	}
+
+	/// TextKit uses UTF-16 ranges. Group adjacent changes so pasting an
+	/// entire new file needs a single foreground color attribute.
+	static func highlight(_ patch: String, apply: (LineStyle, NSRange) -> Void) {
+		let text = patch as NSString
+		var cursor = 0
+		var start = 0
+		var style: LineStyle?
+		while cursor < text.length {
+			let next = LineStyle(rawValue: text.character(at: cursor))
+			if next != style {
+				if let style { apply(style, NSRange(location: start, length: cursor - start)) }
+				style = next
+				start = cursor
+			}
+			cursor = NSMaxRange(text.lineRange(for: NSRange(location: cursor, length: 0)))
+		}
+		if let style { apply(style, NSRange(location: start, length: cursor - start)) }
+	}
+}
+
 /// Why a file cannot be shown, in terms the phone can explain.
 public enum FileViewError: Error, Equatable, Sendable {
 	/// The desktop predates file viewing.
@@ -239,18 +273,24 @@ public final class FileContentCache {
 /// activity panel tabs. New tabs are added here and given a view.
 public enum SessionPanel: String, CaseIterable, Identifiable, Sendable {
 	case files
+	case plan
+	case git
 
 	public var id: String { rawValue }
 
 	public var title: String {
 		switch self {
 		case .files: L10n.Files.title
+		case .plan: L10n.MouliUI.panelTabPlan
+		case .git: L10n.MouliUI.panelTabGit
 		}
 	}
 
 	public var systemImage: String {
 		switch self {
 		case .files: "folder"
+		case .plan: "list.clipboard"
+		case .git: "chevron.left.forwardslash.chevron.right"
 		}
 	}
 
@@ -258,6 +298,8 @@ public enum SessionPanel: String, CaseIterable, Identifiable, Sendable {
 	public func isAvailable(on desktop: RemoteDeviceStatus?) -> Bool {
 		switch self {
 		case .files: desktop?.fileRead == true
+		case .plan: desktop?.activity == true
+		case .git: desktop?.gitDiff == true
 		}
 	}
 }

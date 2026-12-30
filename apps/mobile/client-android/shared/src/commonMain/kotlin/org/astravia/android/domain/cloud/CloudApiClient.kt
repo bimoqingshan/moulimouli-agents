@@ -2,6 +2,7 @@ package org.astravia.android.domain.cloud
 
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.HttpTimeout
+import org.astravia.android.domain.remote.RemotePush
 import io.ktor.client.request.delete
 import io.ktor.client.request.get
 import io.ktor.client.request.header
@@ -21,7 +22,9 @@ import io.ktor.http.encodeURLQueryComponent
 import io.ktor.utils.io.readUTF8Line
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -193,6 +196,8 @@ interface CloudApi {
         reasoningEffort: CloudReasoningEffort = CloudReasoningEffort.Auto,
         webSearchEnabled: Boolean = true,
         mediaOptions: CloudMediaOptions = CloudMediaOptions(),
+        userMessageId: String = "",
+        assistantMessageId: String = "",
         onEvent: (CloudAgentEvent) -> Unit,
     )
 
@@ -204,7 +209,108 @@ interface CloudApi {
         conversationId: String? = null,
     ): CloudMediaTaskPollResult
 
-    suspend fun downloadBytes(url: String): ByteArray
+    suspend fun downloadBytes(url: String, bearerToken: String? = null): ByteArray
+
+    suspend fun uploadCloudAsset(
+        serverUrl: String,
+        accessToken: String,
+        conversationId: String?,
+        kind: String,
+        name: String,
+        mimeType: String,
+        bytes: ByteArray,
+    ): CloudAttachment
+
+    suspend fun listCloudResources(
+        serverUrl: String,
+        accessToken: String,
+        category: String = "all",
+        query: String = "",
+        limit: Int = 100,
+        offset: Int = 0,
+    ): CloudResourceListResult = CloudResourceListResult()
+
+    suspend fun deleteCloudResource(
+        serverUrl: String,
+        accessToken: String,
+        assetId: String,
+    ) = Unit
+
+    suspend fun deleteAccount(
+        serverUrl: String,
+        accessToken: String,
+        password: String,
+    ) {
+        throw CloudApiException(0, -1, "Account deletion unsupported")
+    }
+
+    suspend fun registerPush(serverUrl: String, accessToken: String, route: String, token: String): Boolean =
+        throw UnsupportedOperationException()
+
+    suspend fun removePush(serverUrl: String, accessToken: String, route: String): Unit =
+        throw UnsupportedOperationException()
+
+    suspend fun fetchCloudMemory(
+        serverUrl: String,
+        accessToken: String,
+    ): CloudMemoryState? = null
+
+    suspend fun updateCloudMemory(
+        serverUrl: String,
+        accessToken: String,
+        enabled: Boolean,
+        content: String,
+    ): CloudMemoryState = CloudMemoryState(enabled = enabled, content = content)
+
+    suspend fun submitReport(
+        serverUrl: String,
+        accessToken: String,
+        category: String,
+        conversationId: String? = null,
+        messageId: String? = null,
+        reason: String,
+        detail: String = "",
+        platform: String = "android",
+    ) = Unit
+}
+
+private fun JsonObject.str(key: String): String =
+    (this[key] as? JsonPrimitive)?.contentOrNull.orEmpty()
+
+private fun JsonObject.long(key: String): Long =
+    (this[key] as? JsonPrimitive)?.longOrNull ?: 0L
+
+internal class CloudAssetUpload(
+    private val kind: String,
+    private val name: String,
+    private val mimeType: String,
+    private val bytes: ByteArray,
+) {
+    @OptIn(ExperimentalEncodingApi::class)
+    fun request(conversationId: String?): JsonObject =
+        buildJsonObject {
+            if (!conversationId.isNullOrBlank()) put("conversation_id", conversationId)
+            put("kind", kind)
+            put("name", name)
+            put("mime_type", mimeType)
+            put("data_base64", Base64.encode(bytes))
+            if (kind == "file") put("extract_text", true)
+        }
+
+    fun attachment(data: JsonObject): CloudAttachment {
+        val id = (data["id"] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull.orEmpty()
+        if (id.isBlank()) throw CloudApiException(0, -1, "Upload returned empty asset id")
+        return CloudAttachment(
+            kind = data.str("kind").ifBlank { kind },
+            name = data.str("name").ifBlank { name },
+            mimeType = data.str("mime_type").ifBlank { mimeType },
+            textContent = data.str("text_content"),
+            textStatus = data.str("text_status"),
+            assetId = id,
+            assetUrl = data.str("asset_url"),
+            sizeBytes = data.long("size_bytes").takeIf { it > 0 } ?: bytes.size.toLong(),
+        )
+    }
 }
 
 internal sealed interface CloudImageResponseStep {
@@ -708,6 +814,218 @@ class CloudApiClient : CloudApi {
         }
     }
 
+    override suspend fun uploadCloudAsset(
+        serverUrl: String,
+        accessToken: String,
+        conversationId: String?,
+        kind: String,
+        name: String,
+        mimeType: String,
+        bytes: ByteArray,
+    ): CloudAttachment {
+        val upload = CloudAssetUpload(kind, name, mimeType, bytes)
+        val body = withContext(Dispatchers.Default) { upload.request(conversationId).toString() }
+        val response =
+            client.post("${normalize(serverUrl)}/api/v1/cloud-assets") {
+                header(HttpHeaders.Authorization, "Bearer $accessToken")
+                contentType(ContentType.Application.Json)
+                setBody(body)
+            }
+        return upload.attachment(readEnvelopeData(response))
+    }
+
+    override suspend fun listCloudResources(
+        serverUrl: String,
+        accessToken: String,
+        category: String,
+        query: String,
+        limit: Int,
+        offset: Int,
+    ): CloudResourceListResult {
+        val params = buildList {
+            add("limit=$limit")
+            add("offset=$offset")
+            if (category.isNotBlank() && category != "all") {
+                add("category=${category.encodeURLQueryComponent()}")
+            }
+            val trimmed = query.trim()
+            if (trimmed.isNotEmpty()) {
+                add("q=${trimmed.encodeURLQueryComponent()}")
+            }
+        }
+        val url = "${normalize(serverUrl)}/api/v1/cloud-assets?${params.joinToString("&")}"
+        val response =
+            client.get(url) {
+                header(HttpHeaders.Authorization, "Bearer $accessToken")
+            }
+        val data = readEnvelopeData(response)
+        val rows = data["assets"] as? JsonArray ?: JsonArray(emptyList())
+        val assets =
+            rows.mapNotNull { el ->
+                val obj = el as? JsonObject ?: return@mapNotNull null
+                val id = obj.str("id")
+                val name = obj.str("name")
+                if (id.isBlank() || name.isBlank()) return@mapNotNull null
+                CloudResourceAsset(
+                    id = id,
+                    conversationId = obj.str("conversation_id"),
+                    conversationTitle = obj.str("conversation_title"),
+                    kind = obj.str("kind").ifBlank { "file" },
+                    category = obj.str("category").ifBlank { "other" },
+                    name = name,
+                    title = obj.str("title"),
+                    mimeType = obj.str("mime_type").ifBlank { "application/octet-stream" },
+                    sizeBytes = obj.long("size_bytes"),
+                    assetUrl = obj.str("asset_url"),
+                    previewUrl = obj.str("preview_url"),
+                    dataUrl = obj.str("data_url"),
+                    textContent = obj.str("text_content"),
+                    pageCount = obj.int("page_count"),
+                    durationSeconds = obj.int("duration_seconds"),
+                    createdAt = obj.long("created_at"),
+                    deletable = obj.bool("deletable", false),
+                )
+            }
+        val countsObj = data["counts"] as? JsonObject
+        val counts =
+            buildMap {
+                countsObj?.forEach { (k, v) ->
+                    val n = (v as? JsonPrimitive)?.intOrNull
+                    if (n != null) put(k, n)
+                }
+            }
+        val total = data.int("total").takeIf { it > 0 } ?: assets.size
+        return CloudResourceListResult(assets = assets, total = total, counts = counts)
+    }
+
+    override suspend fun deleteCloudResource(
+        serverUrl: String,
+        accessToken: String,
+        assetId: String,
+    ) {
+        val response =
+            client.delete("${normalize(serverUrl)}/api/v1/cloud-assets/${assetId.encodeURLQueryComponent()}") {
+                header(HttpHeaders.Authorization, "Bearer $accessToken")
+            }
+        readEnvelopeData(response)
+    }
+
+    override suspend fun deleteAccount(
+        serverUrl: String,
+        accessToken: String,
+        password: String,
+    ) {
+        val response =
+            client.post("${normalize(serverUrl)}/api/v1/users/me/delete") {
+                header(HttpHeaders.Authorization, "Bearer $accessToken")
+                contentType(ContentType.Application.Json)
+                setBody(
+                    buildJsonObject {
+                        put("password", password)
+                        put("confirm", "DELETE")
+                    }.toString(),
+                )
+            }
+        readEnvelopeData(response)
+    }
+
+    override suspend fun registerPush(serverUrl: String, accessToken: String, route: String, token: String): Boolean {
+        require(RemotePush.validRoute(route) && token.isNotBlank())
+        val response =
+            client.post("${normalize(serverUrl)}/api/v1/push-tokens") {
+                header(HttpHeaders.Authorization, "Bearer $accessToken")
+                contentType(ContentType.Application.Json)
+                setBody(
+                    buildJsonObject {
+                        put("device_id", route)
+                        put("platform", "android")
+                        put("provider", "fcm")
+                        put("token", token)
+                    }.toString(),
+                )
+            }
+        val data = readEnvelopeData(response)
+        return data.bool("delivery_enabled", false) && data.str("device_id") == route
+    }
+
+    override suspend fun removePush(serverUrl: String, accessToken: String, route: String) {
+        require(RemotePush.validRoute(route))
+        val response =
+            client.delete("${normalize(serverUrl)}/api/v1/push-tokens?device_id=$route&platform=android") {
+                header(HttpHeaders.Authorization, "Bearer $accessToken")
+            }
+        readEnvelopeData(response)
+    }
+
+    override suspend fun fetchCloudMemory(
+        serverUrl: String,
+        accessToken: String,
+    ): CloudMemoryState? {
+        val response =
+            client.get("${normalize(serverUrl)}/api/v1/cloud-memory") {
+                header(HttpHeaders.Authorization, "Bearer $accessToken")
+            }
+        val data = readEnvelopeData(response)
+        return CloudMemoryState(
+            enabled = data.bool("enabled", false),
+            content = data.str("content"),
+            updatedAt = data.long("updated_at"),
+        )
+    }
+
+    override suspend fun updateCloudMemory(
+        serverUrl: String,
+        accessToken: String,
+        enabled: Boolean,
+        content: String,
+    ): CloudMemoryState {
+        val response =
+            client.put("${normalize(serverUrl)}/api/v1/cloud-memory") {
+                header(HttpHeaders.Authorization, "Bearer $accessToken")
+                contentType(ContentType.Application.Json)
+                setBody(
+                    buildJsonObject {
+                        put("enabled", enabled)
+                        put("content", content)
+                    }.toString(),
+                )
+            }
+        val data = readEnvelopeData(response)
+        return CloudMemoryState(
+            enabled = data.bool("enabled", enabled),
+            content = data.str("content").ifBlank { content },
+            updatedAt = data.long("updated_at"),
+        )
+    }
+
+    override suspend fun submitReport(
+        serverUrl: String,
+        accessToken: String,
+        category: String,
+        conversationId: String?,
+        messageId: String?,
+        reason: String,
+        detail: String,
+        platform: String,
+    ) {
+        val response =
+            client.post("${normalize(serverUrl)}/api/v1/reports") {
+                header(HttpHeaders.Authorization, "Bearer $accessToken")
+                contentType(ContentType.Application.Json)
+                setBody(
+                    buildJsonObject {
+                        put("category", category)
+                        put("reason", reason)
+                        put("detail", detail)
+                        put("platform", platform)
+                        if (!conversationId.isNullOrBlank()) put("conversation_id", conversationId)
+                        if (!messageId.isNullOrBlank()) put("message_id", messageId)
+                    }.toString(),
+                )
+            }
+        readEnvelopeData(response)
+    }
+
     @OptIn(ExperimentalEncodingApi::class)
     override suspend fun generateImage(
         serverUrl: String,
@@ -963,6 +1281,7 @@ class CloudApiClient : CloudApi {
                                                             put("mime_type", att.mimeType)
                                                             if (att.dataUrl.isNotBlank()) put("data_url", att.dataUrl)
                                                             if (att.textContent.isNotBlank()) put("text_content", att.textContent)
+                                                            if (att.textStatus.isNotBlank()) put("text_status", att.textStatus)
                                                             if (att.assetId.isNotBlank()) put("asset_id", att.assetId)
                                                             if (att.assetUrl.isNotBlank()) put("asset_url", att.assetUrl)
                                                             if (att.title.isNotBlank()) put("title", att.title)
@@ -1140,7 +1459,8 @@ class CloudApiClient : CloudApi {
                                         if (msg.content.isNotBlank()) appendLine(msg.content)
                                         for (att in textAttachments) {
                                             appendLine()
-                                            appendLine("[Attachment: ${att.name}]")
+                                            val label = if (att.textStatus == "partial") "Partial attachment text" else "Attachment"
+                                            appendLine("[$label: ${att.name}]")
                                             appendLine(att.textContent)
                                         }
                                     }.trim()
@@ -1215,6 +1535,8 @@ class CloudApiClient : CloudApi {
         reasoningEffort: CloudReasoningEffort,
         webSearchEnabled: Boolean,
         mediaOptions: CloudMediaOptions,
+        userMessageId: String,
+        assistantMessageId: String,
         onEvent: (CloudAgentEvent) -> Unit,
     ) {
         val body =
@@ -1223,6 +1545,8 @@ class CloudApiClient : CloudApi {
                 put("mode", mode.wire)
                 put("web_search", webSearchEnabled)
                 if (!conversationId.isNullOrBlank()) put("conversation_id", conversationId)
+                if (userMessageId.isNotBlank()) put("user_message_id", userMessageId)
+                if (assistantMessageId.isNotBlank()) put("assistant_message_id", assistantMessageId)
                 if (systemPrompt.isNotBlank()) put("system_prompt", systemPrompt.trim())
                 if (reasoningEffort != CloudReasoningEffort.Auto) put("reasoning_effort", reasoningEffort.wire)
                 put(
@@ -1254,6 +1578,7 @@ class CloudApiClient : CloudApi {
                                                             put("mime_type", att.mimeType)
                                                             if (att.dataUrl.isNotBlank()) put("data_url", att.dataUrl)
                                                             if (att.textContent.isNotBlank()) put("text_content", att.textContent)
+                                                            if (att.textStatus.isNotBlank()) put("text_status", att.textStatus)
                                                             if (att.assetId.isNotBlank()) put("asset_id", att.assetId)
                                                             if (att.title.isNotBlank()) put("title", att.title)
                                                         },
@@ -1355,8 +1680,13 @@ class CloudApiClient : CloudApi {
         )
     }
 
-    override suspend fun downloadBytes(url: String): ByteArray {
-        val response = client.get(url)
+    override suspend fun downloadBytes(url: String, bearerToken: String?): ByteArray {
+        val response =
+            client.get(url) {
+                if (!bearerToken.isNullOrBlank()) {
+                    header(HttpHeaders.Authorization, "Bearer $bearerToken")
+                }
+            }
         if (response.status.value !in 200..299) {
             throw CloudApiException(response.status.value, response.status.value, "Failed to download asset (${response.status.value})")
         }
@@ -1416,6 +1746,7 @@ class CloudApiClient : CloudApi {
                     mimeType = obj.str("mime_type").ifBlank { "application/octet-stream" },
                     dataUrl = obj.str("data_url"),
                     textContent = obj.str("text_content"),
+                    textStatus = obj.str("text_status"),
                     assetId = obj.str("asset_id"),
                     assetUrl = obj.str("asset_url"),
                     title = obj.str("title"),
@@ -1485,17 +1816,11 @@ class CloudApiClient : CloudApi {
         )
     }
 
-    private fun JsonObject.str(key: String): String =
-        (this[key] as? JsonPrimitive)?.contentOrNull.orEmpty()
-
     private fun JsonObject.strOrNull(key: String): String? =
         (this[key] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
 
     private fun JsonObject.int(key: String): Int =
         (this[key] as? JsonPrimitive)?.intOrNull ?: 0
-
-    private fun JsonObject.long(key: String): Long =
-        (this[key] as? JsonPrimitive)?.longOrNull ?: 0L
 
     private fun JsonObject.double(key: String): Double =
         (this[key] as? JsonPrimitive)?.doubleOrNull ?: 0.0

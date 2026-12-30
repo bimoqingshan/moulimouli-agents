@@ -6,6 +6,7 @@ struct CloudAgentSettingsView: View {
 	@State private var systemPrompt = ""
 	@State private var serverInput = ""
 	@State private var savedBanner = false
+	@State private var pickingCategory: String? = nil
 
 	var body: some View {
 		Form {
@@ -80,36 +81,31 @@ struct CloudAgentSettingsView: View {
 				Text(L10n.Cloud.agentSystemPromptHint)
 			}
 
-			Section(L10n.Cloud.agentDefaultModel) {
+			Section {
 				if cloud.models.isEmpty {
 					Text(L10n.Cloud.noModels)
 						.foregroundStyle(.secondary)
 				} else {
-					ForEach(cloud.models) { item in
-						Button {
-							cloud.selectModel(item.modelId)
-						} label: {
-							HStack {
-								VStack(alignment: .leading, spacing: 2) {
-									Text(item.displayName).foregroundStyle(Theme.ink)
-									let meta = [
-										item.vendor.isEmpty ? nil : item.vendor,
-										item.category == "image" ? L10n.Cloud.imageTag : nil,
-										item.reasoning ? L10n.Cloud.agentReasoningHeader : nil,
-										item.contextWindow > 0 ? "\(item.contextWindow / 1000)K" : nil,
-									].compactMap { $0 }.joined(separator: " · ")
-									if !meta.isEmpty {
-										Text(meta).font(.caption).foregroundStyle(.secondary)
-									}
-								}
-								Spacer()
-								if item.modelId == cloud.activeModel?.modelId {
-									Image(systemName: "checkmark").foregroundStyle(Theme.green)
-								}
-							}
-						}
-					}
+					defaultModelRow(
+						category: "text",
+						label: L10n.Cloud.agentDefaultChatModel,
+						value: cloud.activeDefaultTextModel?.displayName
+					)
+					defaultModelRow(
+						category: "image",
+						label: L10n.Cloud.agentDefaultImageModel,
+						value: cloud.activeDefaultImageModel?.displayName
+					)
+					defaultModelRow(
+						category: "video",
+						label: L10n.Cloud.agentDefaultVideoModel,
+						value: cloud.activeDefaultVideoModel?.displayName
+					)
 				}
+			} header: {
+				Text(L10n.Cloud.agentDefaultModelsHeader)
+			} footer: {
+				Text(L10n.Cloud.agentDefaultModelsHint)
 			}
 
 			Section(L10n.Cloud.agentServerHeader) {
@@ -137,6 +133,57 @@ struct CloudAgentSettingsView: View {
 		.onAppear {
 			systemPrompt = cloud.defaultSystemPrompt
 			serverInput = cloud.serverUrl
+		}
+		.sheet(isPresented: Binding(
+			get: { pickingCategory != nil },
+			set: { if !$0 { pickingCategory = nil } }
+		)) {
+			let cat = pickingCategory ?? "text"
+			let title: String = {
+				switch cat {
+				case "image": L10n.Cloud.agentDefaultImageModel
+				case "video": L10n.Cloud.agentDefaultVideoModel
+				default: L10n.Cloud.agentDefaultChatModel
+				}
+			}()
+			CloudModelPickerSheet(
+				models: cloud.models,
+				selectedTextModelId: cloud.activeModel?.modelId ?? "",
+				defaultTextModelId: cloud.activeDefaultTextModel?.modelId ?? "",
+				defaultImageModelId: cloud.activeDefaultImageModel?.modelId ?? "",
+				defaultVideoModelId: cloud.activeDefaultVideoModel?.modelId ?? "",
+				lockedCategory: cat,
+				title: title
+			) { category, modelId in
+				switch category {
+				case "image":
+					cloud.setDefaultImageModel(modelId)
+				case "video":
+					cloud.setDefaultVideoModel(modelId)
+				default:
+					cloud.setDefaultTextModel(modelId)
+				}
+				savedBanner = true
+				pickingCategory = nil
+			}
+		}
+	}
+
+	private func defaultModelRow(category: String, label: String, value: String?) -> some View {
+		Button {
+			pickingCategory = category
+		} label: {
+			HStack {
+				Text(label).foregroundStyle(Theme.ink)
+				Spacer()
+				Text(value ?? L10n.Cloud.modelAutoSelected)
+					.font(.subheadline)
+					.foregroundStyle(.secondary)
+					.lineLimit(1)
+				Image(systemName: "chevron.right")
+					.font(.caption.weight(.semibold))
+					.foregroundStyle(.tertiary)
+			}
 		}
 	}
 

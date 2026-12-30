@@ -5,7 +5,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -17,11 +21,27 @@ import org.junit.runner.RunWith
 import org.astravia.android.app.ThemeMode
 import org.astravia.android.domain.remote.RemoteFileEntry
 import org.astravia.android.domain.remote.RemoteFileInfo
+import org.astravia.android.domain.remote.RemoteGitStatusEntry
+import org.astravia.android.domain.remote.RemoteGitStatusResponse
+import org.astravia.android.domain.remote.RemoteSessionActivitySnapshot
+import org.astravia.android.domain.work.FileCommand
+import org.astravia.android.domain.work.FileManagementResult
 import org.astravia.android.domain.work.FileContent
+import org.astravia.android.domain.work.FileEditOwner
+import org.astravia.android.domain.work.FileEditSnapshot
+import org.astravia.android.domain.work.GitFileDiff
 import org.astravia.android.domain.work.FileViewError
 import org.astravia.android.domain.work.FileViewException
 import org.astravia.android.resources.Res
+import org.astravia.android.resources.files_edit_conflict
+import org.astravia.android.resources.files_edit_permission
 import org.astravia.android.resources.files_error_forbidden
+import org.astravia.android.resources.panel_git_diff_binary
+import org.astravia.android.resources.panel_git_diff_empty
+import org.astravia.android.resources.panel_git_diff_partial
+import org.astravia.android.resources.panel_git_diff_staged
+import org.astravia.android.resources.panel_git_diff_unstaged
+import org.astravia.android.resources.panel_git_status_partial
 import org.astravia.android.resources.files_no_app
 import org.astravia.android.ui.str
 import org.astravia.android.ui.theme.AstraviaTheme
@@ -51,6 +71,106 @@ class FileViewerTest {
         }
 
     @Test
+    fun createsRenamesCopiesMovesAndConfirmsTrashFromTheFileList() {
+        val owner = FileEditOwner()
+        val items = mutableListOf(RemoteFileEntry("docs", "docs", true, 0, 1.0))
+        val writable = object : FileSource by source {
+            override suspend fun list(path: String) = items.filter { it.path.substringBeforeLast("/", "") == path }
+            override suspend fun manage(command: FileCommand): FileManagementResult {
+                fun put(directory: String, name: String, folder: Boolean = false): FileManagementResult {
+                    val path = if (directory.isEmpty()) name else "$directory/$name"
+                    if (items.any { it.path == path }) return FileManagementResult.Problem.Exists
+                    items += RemoteFileEntry(name, path, folder, 0, 1.0)
+                    return FileManagementResult.Changed(path)
+                }
+                return when (command) {
+                    is FileCommand.Inspect -> FileManagementResult.Ready(owner, "s", command.entry, "a".repeat(64), 1, 0)
+                    is FileCommand.Create -> put(command.directory, command.name, command.folder)
+                    is FileCommand.Rename -> {
+                        items.remove(command.selection.entry)
+                        put("", command.name)
+                    }
+                    is FileCommand.Move -> {
+                        items.remove(command.selection.entry)
+                        put(command.directory, command.selection.entry.name)
+                    }
+                    is FileCommand.Copy -> put(command.directory, command.name)
+                    is FileCommand.Trash -> {
+                        check(command.confirmed)
+                        items.remove(command.selection.entry)
+                        FileManagementResult.Changed(command.selection.entry.path)
+                    }
+                }
+            }
+        }
+        composeRule.setContent {
+            AstraviaTheme(ThemeMode.Light) {
+                FilesPanelContent(source = writable, onOpenFile = { error("Action opened preview") }, management = true)
+            }
+        }
+        fun tap(tag: String) = composeRule.onNodeWithTag(tag).performClick()
+        fun text(name: String) = composeRule.onNodeWithTag("fileAction.name").performTextReplacement(name)
+        tap("files.create")
+        tap("files.createFile")
+        text("../x")
+        composeRule.onNodeWithTag("fileAction.submit").assertIsNotEnabled()
+        text("docs")
+        tap("fileAction.submit")
+        composeRule.onNodeWithTag("fileAction.error").assertExists()
+        text("a.md")
+        tap("fileAction.submit")
+        tap("files.actions.a.md")
+        tap("files.rename")
+        text("b.md")
+        tap("fileAction.submit")
+        composeRule.onNodeWithTag("files.entry.a.md").assertDoesNotExist()
+        tap("files.actions.b.md")
+        tap("files.copy")
+        composeRule.onNodeWithTag("fileAction.submit").assertIsNotEnabled()
+        text("copy.md")
+        tap("fileAction.submit")
+        composeRule.onNodeWithTag("files.entry.copy.md").assertExists()
+        tap("files.actions.b.md")
+        tap("files.move")
+        composeRule.onNodeWithTag("fileAction.folder.docs").performScrollTo().performClick()
+        tap("fileAction.submit")
+        composeRule.onNodeWithTag("files.receipt").assertExists()
+        composeRule.onNodeWithTag("files.entry.b.md").assertDoesNotExist()
+        tap("files.entry.docs")
+        tap("files.actions.docs/b.md")
+        tap("files.trash")
+        tap("fileAction.submit")
+        tap("fileAction.keep")
+        composeRule.runOnIdle { assertEquals(3, items.size) }
+        tap("fileAction.submit")
+        tap("fileAction.confirm")
+        composeRule.onNodeWithTag("files.entry.docs/b.md").assertDoesNotExist()
+        tap("files.up")
+        composeRule.onNodeWithTag("files.entry.copy.md").assertExists()
+        composeRule.runOnIdle { assertEquals(listOf("docs", "copy.md"), items.map { it.path }) }
+    }
+
+    @Test
+    fun revokingManagementClosesTheFormAndKeepsBrowsingAvailable() {
+        var allowed by mutableStateOf<Boolean?>(null)
+        composeRule.setContent {
+            AstraviaTheme(ThemeMode.Light) { FilesPanelContent(source, {}, management = allowed) }
+        }
+        composeRule.onNodeWithTag("files.create").assertDoesNotExist()
+        composeRule.onNodeWithTag("files.manage.lock").assertDoesNotExist()
+        composeRule.runOnIdle { allowed = true }
+        composeRule.onNodeWithTag("files.create").performClick()
+        composeRule.onNodeWithTag("files.createFolder").performClick()
+        composeRule.onNodeWithTag("fileAction.name").performTextReplacement("docs")
+        composeRule.runOnIdle { allowed = false }
+        composeRule.onNodeWithTag("fileAction.submit").assertDoesNotExist()
+        composeRule.onNodeWithTag("files.manage.lock").assertExists()
+        composeRule.onNodeWithTag("files.actions.src").assertDoesNotExist()
+        composeRule.onNodeWithTag("files.entry.src").performClick()
+        composeRule.onNodeWithText("main.kt").assertExists()
+    }
+
+    @Test
     fun browsesFoldersAndOpensAFile() {
         val opened = mutableListOf<String>()
         composeRule.setContent { AstraviaTheme(ThemeMode.Light) { FilesPanel(source, onOpenFile = { opened += it }, onDismiss = {}) } }
@@ -65,7 +185,118 @@ class FileViewerTest {
     fun previewsTextAndExplainsAFileItMayNotRead() {
         composeRule.setContent { AstraviaTheme(ThemeMode.Light) { FilePreviewScreen(source, "notes.txt", onDismiss = {}) } }
         composeRule.onNodeWithText("记得写周报").assertExists()
+        composeRule.onNodeWithTag("files.preview.edit").assertDoesNotExist()
+        composeRule.onNodeWithTag("files.preview.lock").assertDoesNotExist()
         composeRule.onNodeWithText("~/astravia/notes.txt").assertExists()
+    }
+
+    @Test
+    fun explainsTheDisabledPermissionWithoutRequestingAnEdit() {
+        var requests = 0
+        val disabled = object : FileSource by source {
+            override suspend fun edit(path: String): FileEditSnapshot {
+                requests++
+                throw FileViewException(FileViewError.Forbidden)
+            }
+        }
+        composeRule.setContent { AstraviaTheme(ThemeMode.Light) { FilePreviewScreen(disabled, "notes.txt", onDismiss = {}, canEdit = false) } }
+        composeRule.onNodeWithTag("files.preview.edit").assertDoesNotExist()
+        composeRule.onNodeWithTag("files.preview.lock").performClick()
+        composeRule.onNodeWithText(str(Res.string.files_edit_permission)).assertExists()
+        composeRule.onNodeWithTag("files.permission.close").performClick()
+        composeRule.runOnIdle { assertEquals(0, requests) }
+    }
+
+    @Test
+    fun keepsTheDraftOnConflictThenReloadsExplicitlyAndRefreshesThePreviewAfterSaving() {
+        var text = "original"
+        var version = "a".repeat(64)
+        val editable =
+            object : FileSource by source {
+                override suspend fun read(info: RemoteFileInfo) = FileContent(text.encodeToByteArray(), "text/plain", 1.0)
+
+                override suspend fun edit(path: String) = FileEditSnapshot(FileEditOwner(), "s", path, version, text)
+
+                override suspend fun save(snapshot: FileEditSnapshot, text: String): String {
+                    if (snapshot.version != version) throw FileViewException(FileViewError.Changed)
+                    return write(text)
+                }
+
+                private fun write(next: String): String {
+                    text = next
+                    return "c".repeat(64)
+                }
+            }
+        var canEdit by mutableStateOf(true)
+        composeRule.setContent { AstraviaTheme(ThemeMode.Light) { FilePreviewScreen(editable, "notes.txt", onDismiss = {}, canEdit = canEdit) } }
+        composeRule.onNodeWithTag("files.preview.edit").performClick()
+        composeRule.onNodeWithTag("files.editor.text").performTextReplacement("my draft")
+        composeRule.runOnIdle { canEdit = false }
+        composeRule.onNodeWithTag("files.editor.save").assertIsNotEnabled()
+        composeRule.onNodeWithTag("files.editor.text").assertTextEquals("my draft")
+        composeRule.runOnIdle {
+            version = "b".repeat(64)
+            text = "desktop edit"
+            canEdit = true
+        }
+        composeRule.onNodeWithTag("files.editor.save").performClick()
+        composeRule.onNodeWithText(str(Res.string.files_edit_conflict)).assertExists()
+        composeRule.onNodeWithTag("files.editor.text").assertTextEquals("my draft")
+        composeRule.onNodeWithTag("files.editor.save").assertIsNotEnabled()
+        composeRule.onNodeWithTag("files.editor.reload").performClick()
+        composeRule.onNodeWithTag("files.editor.confirm").performClick()
+        composeRule.onNodeWithTag("files.editor.text").assertTextEquals("desktop edit").performTextReplacement("final")
+        composeRule.onNodeWithTag("files.editor.save").performClick()
+        composeRule.onNodeWithTag("files.editor.text").assertDoesNotExist()
+        composeRule.onNodeWithText("final").assertExists()
+        composeRule.runOnIdle { assertEquals("final", text) }
+    }
+
+    @Test
+    fun gitRowsKeepTheOriginalFileRouteAndShowBothSidesOrBinaryAndEmptyStates() {
+        val opened = mutableListOf<String>()
+        val entries = listOf(
+            RemoteGitStatusEntry("notes.txt", "MM"),
+            RemoteGitStatusEntry("old.png", " D"),
+            RemoteGitStatusEntry("empty.txt", "??"),
+        )
+        val git = object : FileSource by source {
+            override suspend fun diff(path: String) = when (path) {
+                "notes.txt" -> GitFileDiff(path, "+staged", "-unstaged", binary = false, truncated = true)
+                else -> GitFileDiff(path, "", "", binary = path == "old.png", truncated = false)
+            }
+        }
+        var supported by mutableStateOf(false)
+        composeRule.setContent {
+            AstraviaTheme(ThemeMode.Light) {
+                SessionActivitySheet(
+                    fileSource = git,
+                    onOpenFile = { opened += it },
+                    onLoadActivity = { RemoteSessionActivitySnapshot() },
+                    onLoadGitStatus = { RemoteGitStatusResponse(true, "main", entries, truncated = true) },
+                    onDismiss = {},
+                    gitDiff = supported,
+                )
+            }
+        }
+        composeRule.onNodeWithTag("panel.git").performClick()
+        composeRule.onNodeWithText(str(Res.string.panel_git_status_partial)).assertExists()
+        composeRule.onNodeWithText("notes.txt").performClick()
+        composeRule.runOnIdle { assertEquals(listOf("notes.txt"), opened); supported = true }
+        composeRule.onNodeWithText("notes.txt").performClick()
+        composeRule.onNodeWithText(str(Res.string.panel_git_diff_partial)).assertExists()
+        composeRule.onNodeWithText(str(Res.string.panel_git_diff_staged)).assertExists()
+        composeRule.onNodeWithText("+staged").assertExists()
+        composeRule.onNodeWithText(str(Res.string.panel_git_diff_unstaged)).assertExists()
+        composeRule.onNodeWithText("-unstaged").assertExists()
+        composeRule.onNodeWithTag("git.diff.open").performClick()
+        composeRule.runOnIdle { assertEquals(listOf("notes.txt", "notes.txt"), opened) }
+        composeRule.onNodeWithText("old.png").performClick()
+        composeRule.onNodeWithText(str(Res.string.panel_git_diff_binary)).assertExists()
+        composeRule.onNodeWithTag("git.diff.open").assertDoesNotExist()
+        composeRule.onNodeWithTag("git.diff.close").performClick()
+        composeRule.onNodeWithText("empty.txt").performClick()
+        composeRule.onNodeWithText(str(Res.string.panel_git_diff_empty)).assertExists()
     }
 
     @Test
@@ -102,8 +333,9 @@ class FileViewerTest {
         val handed = mutableListOf<String>()
         val export =
             object : FileExport {
-                override suspend fun share(name: String, mimeType: String, data: ByteArray) {
+                override suspend fun share(name: String, mimeType: String, data: ByteArray): Boolean {
                     handed += "share $name"
+                    return true
                 }
 
                 override suspend fun open(name: String, mimeType: String, data: ByteArray): Boolean {

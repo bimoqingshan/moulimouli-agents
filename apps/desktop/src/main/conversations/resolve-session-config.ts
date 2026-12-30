@@ -1,3 +1,4 @@
+import { codingAgentSessionShardPath } from "@astravia/coding-agent/bootstrap";
 import { ASTRAVIA_CLI_GUIDANCE } from "@astravia/coding-agent/cli-guidance";
 import { createCodingAgentRuntimeSessionSelection } from "@astravia/coding-agent/composition";
 import type { AgentConfigurationSelection, ConversationScenario } from "@astravia/coding-agent/profile";
@@ -8,6 +9,7 @@ import type {
 import type { SessionConfig } from "@astravia/runtime-core";
 import type { DesktopConfig } from "../config/desktop-config-store.js";
 import { allowProjectRoot, readDesktopConfig } from "../ipc/fs.js";
+import { resolveWorktreeSessionCwd } from "../worktrees/worktree-service.js";
 import { type DesktopAgentMode, LEGACY_SESSION_AGENT_MODE, readSessionAgentMode } from "./session-agent-mode-store.js";
 import {
 	ensureConversationSubCwd,
@@ -22,6 +24,8 @@ export type DesktopSessionKind = "conversation" | "other";
 
 /** Desktop 的 Coding Agent 产品输入；产品字段不会进入 Runtime Core 的 SessionConfig。 */
 export interface DesktopCodingAgentSessionConfig extends SessionConfig {
+	/** A linked checkout for a new session. Its history stays in the parent project. */
+	readonly worktreePath?: string;
 	readonly scenario?: ConversationScenario;
 	readonly agentMode?: DesktopAgentMode;
 	/**
@@ -79,9 +83,14 @@ export async function resolveDesktopSessionConfig(
 ): Promise<ResolvedDesktopSessionConfig> {
 	const requestedCwd = config?.cwd ?? process.cwd();
 	allowProjectRoot(requestedCwd);
-	const injectedSessionDir = config?.sessionDir ?? resolveSessionDirForCwd(requestedCwd);
+	const worktree = !config?.sessionPath && config?.worktreePath;
+	const injectedSessionDir =
+		config?.sessionDir ??
+		(worktree ? codingAgentSessionShardPath(requestedCwd) : resolveSessionDirForCwd(requestedCwd));
 	const cwdFromExistingHeader = config?.sessionPath ? await readSessionCwdFromHeader(config.sessionPath) : undefined;
-	const effectiveCwd = cwdFromExistingHeader ?? (await ensureConversationSubCwd(requestedCwd)) ?? requestedCwd;
+	const effectiveCwd = worktree
+		? await resolveWorktreeSessionCwd(requestedCwd, worktree)
+		: (cwdFromExistingHeader ?? (await ensureConversationSubCwd(requestedCwd)) ?? requestedCwd);
 	await ensureSessionWorkingCwd(effectiveCwd);
 	if (effectiveCwd !== requestedCwd) {
 		allowProjectRoot(effectiveCwd);
@@ -104,6 +113,7 @@ export async function resolveDesktopSessionConfig(
 		config?.agentMode ?? desktopConfig.defaultAgentMode ?? "work",
 	);
 	const {
+		worktreePath: _worktreePath,
 		scenario: _scenario,
 		agentMode: _agentMode,
 		agentProfileId: _agentProfileId,

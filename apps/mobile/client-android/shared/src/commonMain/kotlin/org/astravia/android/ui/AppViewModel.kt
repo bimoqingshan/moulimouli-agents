@@ -58,6 +58,7 @@ data class AppUiState(
     val showPairing: Boolean = false,
     /** The task board, a sheet over whatever is showing. */
     val showBoard: Boolean = false,
+    val showApprovals: Boolean = false,
     /** The computer's screen, full size over everything. */
     val showRemote: Boolean = false,
     val themeMode: ThemeMode = ThemeMode.Light,
@@ -236,9 +237,21 @@ class AppViewModel(
 
     fun setVoiceRate(rate: Float) = container.preferences.setVoiceRate(rate)
 
-    fun setCloudMemoryEnabled(enabled: Boolean) = container.preferences.setCloudMemoryEnabled(enabled)
+    fun setCloudMemoryEnabled(enabled: Boolean) {
+        container.preferences.setCloudMemoryEnabled(enabled)
+        container.cloud.syncCloudMemory(enabled, container.preferences.cloudMemoryText.value)
+    }
 
-    fun setCloudMemoryText(text: String) = container.preferences.setCloudMemoryText(text)
+    fun setCloudMemoryText(text: String) {
+        container.preferences.setCloudMemoryText(text)
+        container.cloud.syncCloudMemory(container.preferences.cloudMemoryEnabled.value, text)
+    }
+
+    suspend fun syncCloudMemoryFromServer() {
+        val remote = container.cloud.fetchCloudMemory() ?: return
+        container.preferences.setCloudMemoryEnabled(remote.enabled)
+        container.preferences.setCloudMemoryText(remote.content)
+    }
 
     fun setBackgroundLink(enabled: Boolean) = container.preferences.setBackgroundLink(enabled)
 
@@ -254,7 +267,23 @@ class AppViewModel(
     fun startNewSession(target: ProjectScope.Target = ProjectScope.Conversations()) = fill(Slot.NewSession(target))
 
     /** Puts `sessionId`'s chat in the slot. */
-    fun show(sessionId: String) = fill(Slot.Session(sessionId))
+    fun show(sessionId: String) {
+        // A notification or task board can open above Cloud Chat or its settings.
+        if (container.mirror.state.value.paired) container.preferences.setAppMode(AppMode.Computer)
+        _state.update {
+            it.copy(
+                mode = AppMode.Computer,
+                slot = Slot.Session(sessionId),
+                showCloudAuth = false,
+                showCloudSettings = false,
+                cloudSettingsPath = emptyList(),
+                showRemote = false,
+                drawerOpen = false,
+                showBoard = false,
+                showApprovals = false,
+            )
+        }
+    }
 
     /** Back to New Session with what was typed, unless the user already left `sessionId`'s chat. */
     fun returnToNewSession(sessionId: String, target: ProjectScope.Target) {
@@ -262,9 +291,13 @@ class AppViewModel(
     }
 
     /** The slot changes at once, under the drawer as it slides away; the board makes way too. */
-    private fun fill(next: Slot) = _state.update { it.copy(slot = next, drawerOpen = false, showBoard = false) }
+    private fun fill(next: Slot) = _state.update { it.copy(slot = next, drawerOpen = false, showBoard = false, showApprovals = false) }
 
-    fun openBoard() = _state.update { it.copy(showBoard = true) }
+    fun openBoard() = _state.update { it.copy(showBoard = true, showApprovals = false) }
+
+    fun openApprovals() = _state.update { it.copy(showBoard = false, showApprovals = true, drawerOpen = false) }
+
+    fun closeApprovals() = _state.update { it.copy(showApprovals = false) }
 
     fun openRemote() = _state.update { it.copy(showRemote = true) }
 
@@ -273,7 +306,10 @@ class AppViewModel(
     fun closeBoard() = _state.update { it.copy(showBoard = false) }
 
     /** From the board to Home's whole list. */
-    fun showAllSessions() = _state.update { it.copy(showBoard = false, homePath = emptyList(), drawerOpen = true) }
+    fun showAllSessions() {
+        setMode(AppMode.Computer)
+        _state.update { it.copy(showBoard = false, homePath = emptyList(), drawerOpen = true) }
+    }
 
     fun push(page: HomePage) = _state.update { it.copy(homePath = it.homePath + page, drawerOpen = true) }
 
@@ -314,7 +350,7 @@ class AppViewModel(
     }
 
     private fun reset() =
-        _state.update { it.copy(slot = Slot.NewSession(), homePath = emptyList(), drawerOpen = false, showBoard = false, showRemote = false) }
+        _state.update { it.copy(slot = Slot.NewSession(), homePath = emptyList(), drawerOpen = false, showBoard = false, showApprovals = false, showRemote = false) }
 
     // Pairing
 

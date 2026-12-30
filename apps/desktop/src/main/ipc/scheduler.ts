@@ -1,6 +1,7 @@
 import { ipcMain, type WebContents } from "electron";
 import type { AutomationTaskEvent, AutomationTaskInput, AutomationTaskPatch } from "../../shared/automation.js";
 import type { SchedulerService } from "../scheduler/scheduler-service.js";
+import { onTaskEvent } from "../scheduler/task-events.js";
 import { getRunningTaskIds } from "../scheduler/task-executor.js";
 
 const CHANNELS = {
@@ -20,22 +21,8 @@ const CHANNELS = {
 
 export type TaskEvent = AutomationTaskEvent;
 
-const eventHandlers = new Set<(event: TaskEvent) => void>();
-
-export function emitTaskEvent(event: TaskEvent): void {
-	for (const handler of eventHandlers) {
-		handler(event);
-	}
-}
-
 export function registerSchedulerIpc(webContents: WebContents, service: SchedulerService): () => void {
-	const eventHandler = (event: TaskEvent) => {
-		webContents.send(CHANNELS.EVENT, event);
-	};
-	eventHandlers.add(eventHandler);
-	const unsubscribeTasksChanged = service.onTasksChanged(() => {
-		emitTaskEvent({ type: "tasks.changed" });
-	});
+	const unsubscribe = onTaskEvent(service, (event) => webContents.send(CHANNELS.EVENT, event));
 
 	ipcMain.handle(CHANNELS.GET_TASKS, async () => await service.listTasks());
 	ipcMain.handle(CHANNELS.CREATE_TASK, async (_, task: AutomationTaskInput) => await service.createTask(task));
@@ -62,8 +49,7 @@ export function registerSchedulerIpc(webContents: WebContents, service: Schedule
 	});
 
 	return () => {
-		unsubscribeTasksChanged();
-		eventHandlers.delete(eventHandler);
+		unsubscribe();
 		for (const channel of Object.values(CHANNELS)) {
 			if (channel !== CHANNELS.EVENT) ipcMain.removeHandler(channel);
 		}

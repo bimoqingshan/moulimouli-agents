@@ -1,5 +1,6 @@
 package org.astravia.android.ui.navigation
 
+import org.astravia.android.domain.work.AutomationProjectScope
 import org.astravia.android.domain.work.ProjectScope
 
 /** What the root shows: one session at a time, New Session when there is none (the iPhone's `Slot`). */
@@ -27,13 +28,34 @@ sealed interface HomePage {
     data object Notifications : HomePage
 
     /** Desktop scheduled tasks (automations). */
-    data object Automations : HomePage
+    data class Automations(
+        val project: AutomationProjectScope? = null,
+        val pairingId: String? = null,
+        val taskId: String? = null,
+    ) : HomePage
 
     /** Marketplace abilities & desktop skills. */
     data object Abilities : HomePage
 
     /** Cloud user memory & desktop MEMORY.md editor. */
     data object Memory : HomePage
+
+    /** Unified resource library across cloud chats and paired desktop sessions. */
+    data object Resources : HomePage
+
+    /** Desktop knowledge bases. */
+    data object Knowledge : HomePage
+
+    /** Desktop agent teams and multi-agent chats. */
+    data object Teams : HomePage
+
+    /** Desktop batch task queue and execution status. */
+    data object BatchTasks : HomePage
+
+    data object ProjectManagement : HomePage
+
+    /** Archived desktop sessions. */
+    data object ArchivedSessions : HomePage
 
     /** Global search across cloud chats, desktop sessions, and projects. */
     data object GlobalSearch : HomePage

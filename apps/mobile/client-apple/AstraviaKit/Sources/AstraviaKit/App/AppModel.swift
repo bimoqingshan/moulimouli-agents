@@ -58,6 +58,17 @@ public final class TranscriptBox {
 	public internal(set) var state: TranscriptState
 	/// Incremented whenever a full history snapshot (cache or desktop) replaces items.
 	public internal(set) var historyGeneration = 0
+	/// Every remote invalidation must supersede pending reads, even when the previous refresh is still stale.
+	public fileprivate(set) var historyRevision = 0
+	/// A pushed snapshot wins over responses to commands started before it.
+	@ObservationIgnored fileprivate var queueRevision = 0
+	public fileprivate(set) var goalSnapshot: GoalSnapshot?
+	@ObservationIgnored fileprivate var goalRevision = 0
+
+	fileprivate func updateGoal(_ snapshot: GoalSnapshot?) {
+		goalRevision += 1
+		goalSnapshot = snapshot
+	}
 
 	init(_ state: TranscriptState = .empty) {
 		self.state = state
@@ -70,6 +81,7 @@ public final class AppModel {
 	static let preferencesKey = "astravia.preferences"
 	static let deviceIdKey = "astravia.device.id"
 	static let projectsKeyPrefix = "astravia.projects."
+	static let spacesKeyPrefix = "astravia.spaces."
 	static let modelsKeyPrefix = "astravia.models."
 	static let lastModelKeyPrefix = "astravia.lastModel."
 	static let favoriteModelsKey = "astravia.favoriteModels"
@@ -81,13 +93,21 @@ public final class AppModel {
 	/// A view must not reread Keychain to locate an already authenticated session.
 	public private(set) var remoteDesktopTarget: String?
 	public private(set) var link: LinkSnapshot = .offline
+	public let approvals = ApprovalInbox()
 	public private(set) var sessions: [RemoteSessionSummary] = [] {
 		didSet { sessionsChanged(from: oldValue) }
 	}
 	public private(set) var sessionsLoaded = false
+	public private(set) var hasMoreSessions = false
+	public private(set) var loadingMoreSessions = false
+	@ObservationIgnored private var firstPageRevision = 0
+	@ObservationIgnored private var receivedSessionPage = false
+	@ObservationIgnored private var respondingToPlans = Set<String>()
 	/// The desktop's project list, the conversation bucket first. Kept across
 	/// launches so filtering by kind works before the link comes up.
 	public private(set) var projects: [RemoteProjectSummary] = []
+	/// Custom workspaces returned alongside `projects`, excluding Main.
+	public private(set) var spaces: [RemoteSpace] = []
 	/// Models each opened session may switch to, fetched on demand.
 	public private(set) var models: [String: [RemoteModelOption]] = [:]
 	/// Models a new session may start with, kept across launches; see `loadNewSessionModels`.
@@ -120,10 +140,33 @@ public final class AppModel {
 	public private(set) var pluginViews: RemotePluginViews = .empty
 	/// Scheduled tasks loaded from the paired desktop when `automations` is declared.
 	public private(set) var automations: [RemoteAutomationTask] = []
-	public private(set) var loadingAutomations = false
+	public private(set) var automationLoad: AutomationListLoad = .idle
+	public private(set) var startingAutomations: Set<String> = []
+	public private(set) var automationChanges = 0
+	@ObservationIgnored private var automationRevision = 0
 	/// Desktop MEMORY.md snapshot loaded on demand.
 	public private(set) var memory: RemoteMemorySnapshot?
 	public private(set) var loadingMemory = false
+	public private(set) var memoryProjectCwd: String?
+	@ObservationIgnored private var memoryRevision = 0
+	/// Cross-session files aggregated from the paired desktop when `resources` is declared.
+	public private(set) var resources: [RemoteResourceItem] = []
+	public private(set) var loadingResources = false
+	/// Knowledge bases and processing state when `knowledge` is declared.
+	public private(set) var knowledgeProcessing = false
+	public private(set) var knowledgeBases: [RemoteKnowledgeBase] = []
+	public private(set) var loadingKnowledge = false
+	/// Agent profiles, teams, and team sessions when `teams` is declared.
+	public private(set) var agentProfiles: [RemoteAgentProfileSummary] = []
+	public private(set) var agentTeams: [RemoteTeamSummary] = []
+	public private(set) var teamSessions: [RemoteTeamSessionSummary] = []
+	public private(set) var loadingTeams = false
+	/// Batch task projects when `batchTasks` is declared.
+	public private(set) var batchProjects: [RemoteBatchProjectSummary] = []
+	public private(set) var loadingBatch = false
+	/// Archived desktop sessions when `workspaceAdmin` is declared.
+	public private(set) var archivedSessions: [RemoteArchivedSession] = []
+	public private(set) var loadingArchived = false
 	/// Disables plugin.views for desktops that reject the method (e.g. unpatched 0.6.58).
 	private var pluginViewsDisabledForKey: String?
 	/// What the plugin view web views are served from; replaced with each desktop.
@@ -146,6 +189,7 @@ public final class AppModel {
 	@ObservationIgnored private var freshSessions: Set<String> = []
 	@ObservationIgnored private var olderLoading: Set<String> = []
 	@ObservationIgnored private let fileCache = FileContentCache()
+	@ObservationIgnored private var fileRevision = 0
 	@ObservationIgnored private var watch = SessionWatch()
 	/// Sessions whose latest user message has no reply yet; the first output buzzes once.
 	@ObservationIgnored private var awaitingOutput: Set<String> = []
@@ -191,6 +235,7 @@ public final class AppModel {
 	}
 
 	private func removeTranscript(_ sessionId: String) {
+		if openedOutsidePage?.id == sessionId { openedOutsidePage = nil }
 		transcripts[sessionId] = nil
 		if let box = transcriptBoxes.removeValue(forKey: sessionId) {
 			box.state = .empty
@@ -198,6 +243,7 @@ public final class AppModel {
 	}
 
 	private func resetAllTranscripts() {
+		openedOutsidePage = nil
 		transcripts = [:]
 		for box in transcriptBoxes.values {
 			box.state = .empty
@@ -205,9 +251,46 @@ public final class AppModel {
 		transcriptBoxes.removeAll()
 	}
 
-	public func session(_ sessionId: String) -> RemoteSessionSummary? { sessions.first { $0.id == sessionId } }
+	/// Opening a search result or a scheduled chat must not change the pagination cursor.
+	private var openedOutsidePage: RemoteSessionSummary?
 
-	/// Whether the connected desktop serves `panel`; false until its status arrives.
+	public func session(_ sessionId: String) -> RemoteSessionSummary? {
+		sessions.first { $0.id == sessionId } ?? (openedOutsidePage?.id == sessionId ? openedOutsidePage : nil)
+	}
+
+	private func prepareOutsidePage(_ summary: RemoteSessionSummary) {
+		openedOutsidePage = sessions.contains { $0.id == summary.id } ? nil : summary
+	}
+
+	public func prepareSearchHit(_ hit: RemoteSessionSearchHit, from desktopIdentityKey: String?) -> Bool {
+		guard let desktopIdentityKey, desktopIdentityKey == desktop?.desktopIdentityKey else { return false }
+		prepareOutsidePage(hit.session)
+		return true
+	}
+
+	func searchSessionMessages(_ query: String) async throws -> RemoteSessionSearchResults {
+		guard let manager, online, link.desktop?.sessionSearch == true, (1...200).contains(query.utf16.count) else { throw LinkOfflineError() }
+		let payload: JSONValue = ["query": .string(query), "limit": 50]
+		let result = try await manager.request(.sessionSearch, payload: payload)
+		guard self.manager === manager, online, link.desktop?.sessionSearch == true else { throw LinkOfflineError() }
+		guard let hits = RemoteAPI.readSessionSearch(result) else { throw RemoteRequestError("Invalid session.search response") }
+		return hits
+	}
+
+	public var pushRoute: String? { online ? link.desktop?.pushRoute : nil }
+
+	public func configurePush(route: String, enabled: Bool) async throws {
+		guard let manager, pushRoute == route else { throw LinkOfflineError() }
+		let language = Bundle.main.preferredLocalizations.first?.hasPrefix("zh") == true ? "zh" : "en"
+		let payload: JSONValue = enabled
+			? ["enabled": true, "platform": "ios", "language": .string(language)]
+			: ["enabled": false]
+		let response = try await manager.request(.pushConfigure, payload: payload)
+		guard self.manager === manager, pushRoute == route, response?["enabled"]?.boolValue == enabled else {
+			throw PushProblem.invalid
+		}
+	}
+
 	public func isAvailable(_ panel: SessionPanel) -> Bool { panel.isAvailable(on: link.desktop) }
 
 	// MARK: Lifecycle
@@ -232,7 +315,11 @@ public final class AppModel {
 		let wasActive = active
 		active = value
 		manager?.setForeground(value)
-		if value, !wasActive { manager?.refresh() }
+		if value, !wasActive {
+			manager?.refresh()
+			if link.desktop?.automationEvents == true { automationChanges += 1 }
+			Task { await approvals.refresh() }
+		}
 		if screenOpen, value != wasActive { syncScreen() }
 		if value != wasActive { platform.signals?.show(liveDigest, active: value) }
 	}
@@ -324,10 +411,12 @@ public final class AppModel {
 		let key = desktopKey
 		pluginViewsDisabledForKey = nil
 		detachManager()
+		resetWorkspaceTasks()
 		if let key {
 			pairingStore.revoke(key)
 			platform.cache.clearDesktop(key)
 			platform.settings.remove(Self.projectsKeyPrefix + key)
+			platform.settings.remove(Self.spacesKeyPrefix + key)
 			platform.settings.remove(Self.modelsKeyPrefix + key)
 			platform.settings.remove(Self.lastModelKeyPrefix + key)
 		}
@@ -336,7 +425,9 @@ public final class AppModel {
 		desktop = nil
 		sessions = []
 		sessionsLoaded = false
+		hasMoreSessions = false
 		projects = []
+		spaces = []
 		models = [:]
 		newSessionModels = []
 		skillCatalogs = [:]
@@ -379,8 +470,17 @@ public final class AppModel {
 		manager?.networkChanged()
 	}
 
+	private func resetWorkspaceTasks() {
+		agentTeams = []
+		agentProfiles = []
+		teamSessions = []
+		batchProjects = []
+		automations = []
+	}
+
 	private func attachManager(_ record: DesktopRecord) {
 		detachManager()
+		resetWorkspaceTasks()
 		let key = record.desktopIdentityKey
 		desktopKey = key
 		let cached = platform.cache.loadSessions(key)
@@ -388,7 +488,10 @@ public final class AppModel {
 		desktop = record.stored
 		sessions = cached
 		sessionsLoaded = !cached.isEmpty
+		receivedSessionPage = false
+		hasMoreSessions = false
 		projects = loadProjects(key)
+		spaces = loadSpaces(key)
 		models = [:]
 		newSessionModels = cachedNewSessionModels(key)
 		skillCatalogs = [:]
@@ -419,11 +522,12 @@ public final class AppModel {
 		remoteDesktopTarget = options.p2pTarget
 		let manager = ChannelManager(options: options)
 		self.manager = manager
-		unsubscribe.append(manager.subscribe { [weak self] next in
-				guard let self else { return }
+		unsubscribe.append(manager.subscribe { [weak self, weak manager] next in
+			guard let self, let manager else { return }
 			let wasOnline = self.link.isUsable
 			let couldShowViews = self.canShowPluginViews
 			self.link = next
+			self.approvals.connect(next, manager: manager)
 			if !wasOnline, next.isUsable { Task { await self.refreshSessions() } }
 			// The desktop's capabilities arrive after the link is up, so this is also where a phone first learns it may ask.
 			if !couldShowViews, self.canShowPluginViews { Task { await self.refreshPluginViews() } }
@@ -446,6 +550,17 @@ public final class AppModel {
 	}
 
 	private func detachManager() {
+		approvals.reset()
+		startingAutomations.removeAll()
+		automationLoad = .idle
+		loadingTeams = false
+		loadingBatch = false
+		loadingMoreSessions = false
+		respondingToPlans.removeAll()
+		memoryRevision += 1
+		memory = nil
+		memoryProjectCwd = nil
+		loadingMemory = false
 		for off in unsubscribe { off() }
 		unsubscribe.removeAll()
 		manager?.stop()
@@ -492,7 +607,23 @@ public final class AppModel {
 
 	private func reportError(_ error: Error, _ action: String = #function) {
 		// Diagnostic metadata only: never prompts, payloads or credentials.
-		log.error("\(action, privacy: .public) failed: \(String(describing: type(of: error)), privacy: .public) \(error.localizedDescription, privacy: .public)")
+		log.error("\(action, privacy: .public) failed: \(String(describing: type(of: error)), privacy: .public)")
+		if error is SessionAgentUnavailable {
+			lastError = L10n.SessionAgent.unavailable
+			return
+		}
+		if error is RecalledDraftError {
+			lastError = L10n.Recalled.unavailable
+			return
+		}
+		if (error as? RemoteRequestError)?.code == .fileChanged {
+			lastError = L10n.ProjectRefs.changed
+			return
+		}
+		if let failure = error as? RemoteUploadFailure, case .desktopUpdateRequired = failure {
+			lastError = L10n.Common.largeFileUpdate
+			return
+		}
 		lastError = error is LinkOfflineError ? L10n.Common.notConnected : L10n.Common.unknownError
 	}
 
@@ -501,6 +632,12 @@ public final class AppModel {
 	private func dispatch(_ sessionId: String, _ action: TranscriptAction) {
 		let current = _transcripts[sessionId] ?? .empty
 		let next = TranscriptReducer.reduce(current, action)
+		switch action {
+		case .queue: transcriptBox(sessionId).queueRevision += 1
+		case let .state(snapshot), let .history(_, snapshot, _):
+			if snapshot.queue != nil { transcriptBox(sessionId).queueRevision += 1 }
+		default: break
+		}
 		let historyLoaded: Bool = if case .history = action { true } else { false }
 		setTranscript(sessionId, next, historyLoaded: historyLoaded)
 		scheduleTranscriptSave(sessionId, next)
@@ -522,8 +659,12 @@ public final class AppModel {
 	}
 
 	private func patchSession(_ sessionId: String, _ patch: (inout RemoteSessionSummary) -> Void) {
-		guard let index = sessions.firstIndex(where: { $0.id == sessionId }) else { return }
-		patch(&sessions[index])
+		if let index = sessions.firstIndex(where: { $0.id == sessionId }) {
+			patch(&sessions[index])
+		} else if var hit = openedOutsidePage, hit.id == sessionId {
+			patch(&hit)
+			openedOutsidePage = hit
+		}
 	}
 
 	private func sessionsChanged(from old: [RemoteSessionSummary]) {
@@ -548,17 +689,25 @@ public final class AppModel {
 		let sessionId = event.sessionId
 		switch event.name {
 		case .sessionList:
-			let list = RemoteAPI.readSessionSummaries(event.payload)
-			sessions = list
-			sessionsLoaded = true
-			if let key = desktopKey { platform.cache.saveSessions(key, list) }
+			firstPageRevision += 1
+			applySessionPage(SessionListPage(event.payload), preserveOlder: true)
 		case .sessionState:
 			guard let sessionId else { return }
+			if event.payload?["historyChanged"]?.boolValue == true {
+				transcriptBox(sessionId).historyRevision += 1
+				transcriptBox(sessionId).updateGoal(nil)
+				transcriptSave.removeValue(forKey: sessionId)?.cancel()
+				dispatch(sessionId, .resync)
+			}
+			if link.desktop?.goalMode == true, let snapshot = GoalSnapshot(event.payload?["goal"]) {
+				transcriptBox(sessionId).updateGoal(snapshot)
+			}
 			dispatch(sessionId, .state(RemoteAPI.readSessionState(event.payload)))
 			// The reducer keeps a pending question over a plain "running"; the list follows it.
-			let status = transcript(sessionId).sessionState.status
+			let state = transcript(sessionId).sessionState
 			patchSession(sessionId) {
-				$0.status = status
+				$0.status = state.status
+				$0.pendingPlanReview = state.pendingPlanReview
 				$0.updatedAt = WallClock.nowMs()
 			}
 		case .sessionMessage:
@@ -598,15 +747,22 @@ public final class AppModel {
 				return
 			}
 		case .sessionResync:
+			Task { await approvals.refresh() }
 			awaitingOutput.removeAll()
 			let resynced = _transcripts.mapValues { TranscriptReducer.reduce($0, .resync) }
 			transcripts = resynced
 			for (sid, state) in resynced {
+				transcriptBoxes[sid]?.historyRevision += 1
+				transcriptBoxes[sid]?.updateGoal(nil)
 				transcriptBoxes[sid]?.state = state
 			}
 			Task { await refreshSessions() }
+		case .automationChanged:
+			if active, link.desktop?.automationEvents == true { automationChanges += 1 }
 		case .deviceStatus:
-			followRelay(RemoteAPI.readDeviceStatus(event.payload)?.relayBaseUrl)
+			let status = RemoteAPI.readDeviceStatus(event.payload)
+			followRelay(status?.relayBaseUrl)
+			if active, status?.automationEvents == true { automationChanges += 1 }
 			// Sent on every connection: a desktop that lost the phone for a moment forgot it was watching.
 			if screenOpen, active { syncScreen() }
 		case .pluginViews:
@@ -623,33 +779,77 @@ public final class AppModel {
 
 	// MARK: Actions
 
-	public func refreshSessions() async {
+	private func applySessionPage(_ incoming: SessionListPage, preserveOlder: Bool = false) {
+		// The offline cache is ordered by recency, not by the desktop's cursor.
+		let page = preserveOlder && receivedSessionPage
+			? incoming.preservingTail(of: sessions, hadMore: hasMoreSessions) : incoming
+		receivedSessionPage = true
+		sessions = page.rows
+		hasMoreSessions = page.hasMore
+		sessionsLoaded = true
+		if let key = desktopKey { platform.cache.saveSessions(key, sessions) }
+	}
+
+	public func loadMoreSessions() async {
+		guard online, hasMoreSessions, !loadingMoreSessions, let manager, let cursor = sessions.last?.id else { return }
+		loadingMoreSessions = true
+		defer { if self.manager === manager { loadingMoreSessions = false } }
 		do {
-			let result = try await requireManager().request(.sessionList, payload: ["limit": 200])
-			let list = RemoteAPI.readSessionSummaries(result)
-			sessions = list
-			sessionsLoaded = true
-			if let key = desktopKey { platform.cache.saveSessions(key, list) }
+			let result = try await manager.request(.sessionList, payload: SessionListPage.request(before: cursor))
+			guard self.manager === manager, hasMoreSessions, sessions.last?.id == cursor else { return }
+			applySessionPage(SessionListPage(result, appendingTo: sessions))
+		} catch {
+			if self.manager === manager, !(error is LinkOfflineError) { reportError(error) }
+		}
+	}
+
+	public func refreshSessions(reloadOlder: Bool = false) async {
+		guard let manager else { return }
+		do {
+			firstPageRevision += 1
+			let revision = firstPageRevision
+			let result = try await manager.request(.sessionList, payload: SessionListPage.request())
+			guard self.manager === manager else { return }
+			// A pull-to-refresh must also reconcile deletions on older pages.
+			// Publish the snapshot once, so a chat in the tail never disappears mid-load.
+			var page = SessionListPage(result)
+			while reloadOlder, revision == firstPageRevision, page.hasMore, page.rows.count < sessions.count, let cursor = page.rows.last?.id {
+				let older = try await manager.request(.sessionList, payload: SessionListPage.request(before: cursor))
+				guard self.manager === manager else { return }
+				page = SessionListPage(older, appendingTo: page.rows)
+			}
+			if revision == firstPageRevision {
+				applySessionPage(page, preserveOlder: !reloadOlder)
+			}
 			// Ready before New Session opens. Only when it is cheap or there is nothing yet:
 			// borrowing a session that is not open makes the desktop load it.
-			if newSessionModels.isEmpty || list.contains(where: \.live) { Task { await loadNewSessionModels() } }
+			if newSessionModels.isEmpty || sessions.contains(where: \.live) { Task { await loadNewSessionModels() } }
 			await refreshProjects()
 		} catch {
-			if !(error is LinkOfflineError) { reportError(error) }
+			if self.manager === manager, !(error is LinkOfflineError) { reportError(error) }
 		}
 	}
 
 	public func refreshProjects() async {
+		guard let manager else { return }
 		do {
-			let result = try await requireManager().request(.projectList)
+			let result = try await manager.request(.projectList)
+			guard self.manager === manager else { return }
 			let list = RemoteAPI.readProjectSummaries(result)
 			guard !list.isEmpty else { return }
 			projects = list
-			if let key = desktopKey, let data = try? JSONEncoder().encode(list), let text = String(data: data, encoding: .utf8) {
-				platform.settings.set(Self.projectsKeyPrefix + key, text)
+			let nextSpaces = RemoteAPI.readSpaces(result)
+			spaces = nextSpaces
+			if let key = desktopKey {
+				if let data = try? JSONEncoder().encode(list), let text = String(data: data, encoding: .utf8) {
+					platform.settings.set(Self.projectsKeyPrefix + key, text)
+				}
+				if let data = try? JSONEncoder().encode(nextSpaces), let text = String(data: data, encoding: .utf8) {
+					platform.settings.set(Self.spacesKeyPrefix + key, text)
+				}
 			}
 		} catch {
-			if !(error is LinkOfflineError) { reportError(error) }
+			if self.manager === manager, !(error is LinkOfflineError) { reportError(error) }
 		}
 	}
 
@@ -658,15 +858,27 @@ public final class AppModel {
 		return (try? JSONDecoder().decode([RemoteProjectSummary].self, from: Data(text.utf8))) ?? []
 	}
 
+	private func loadSpaces(_ desktopKey: String) -> [RemoteSpace] {
+		guard let text = platform.settings.get(Self.spacesKeyPrefix + desktopKey) else { return [] }
+		return (try? JSONDecoder().decode([RemoteSpace].self, from: Data(text.utf8))) ?? []
+	}
+
 	/// Fetches the session's history, except right after `startSession`: the desktop
 	/// accepts a prompt before its agent records it, so history taken then lacks the
 	/// prompt and would wipe it off the chat. The chat already has everything then.
 	public func openSession(_ sessionId: String) async {
 		platform.signals?.withdraw(sessionId)
+		guard session(sessionId)?.worktree?.removed != true else { return }
+		let owner = manager
+		let box = transcriptBox(sessionId)
+		let historyRevision = box.historyRevision
+		func current() -> Bool {
+			owner === manager && transcriptBoxes[sessionId] === box && historyRevision == box.historyRevision
+		}
 		let fresh = freshSessions.remove(sessionId) != nil && _transcripts[sessionId]?.stale == false
 		if _transcripts[sessionId] == nil, let key = desktopKey,
 		   let cached = await platform.cache.loadTranscriptAsync(key, sessionId),
-		   _transcripts[sessionId] == nil
+		   current(), _transcripts[sessionId] == nil
 		{
 			var restored = TranscriptState.empty
 			restored.items = Array(cached.suffix(Self.cachedItems))
@@ -674,24 +886,37 @@ public final class AppModel {
 			restored.stale = true
 			setTranscript(sessionId, restored, historyLoaded: true)
 		}
+		guard let owner, current(), online else { return }
 		do {
-			let manager = try requireManager()
-			let opened = try await manager.request(.sessionOpen, sessionId: sessionId)
+			let revision = box.queueRevision
+			let opened = try await owner.request(.sessionOpen, sessionId: sessionId)
+			guard current() else { return }
+			let initialQueue = RemoteAPI.readSessionQueue(opened?["state"]?["queue"])
+			if link.desktop?.goalMode == true {
+				Task { [weak self] in
+					guard current() else { return }
+					_ = await self?.sessionGoal(sessionId, .read)
+				}
+			}
 			guard !fresh else {
+				if revision == box.queueRevision, let initialQueue { dispatch(sessionId, .queue(initialQueue)) }
 				patchSession(sessionId) { $0.live = true }
 				return
 			}
-			let history = try await manager.request(.sessionHistory, payload: ["limit": .number(Double(Self.historyPage))], sessionId: sessionId)
+			let history = try await owner.request(.sessionHistory, payload: ["limit": .number(Double(Self.historyPage))], sessionId: sessionId)
+			guard current() else { return }
 			let entries = RemoteAPI.readTranscriptEntries(history)
-			let state = RemoteAPI.readSessionState(history?["state"] ?? opened?["state"])
+			var state = RemoteAPI.readSessionState(history?["state"] ?? opened?["state"])
+			state.queue = revision == box.queueRevision ? (state.queue ?? initialQueue) : box.state.sessionState.queue
 			olderFailed.remove(sessionId)
 			dispatch(sessionId, .history(entries: entries, state: state, hasOlder: history?["hasMore"]?.boolValue == true))
 			patchSession(sessionId) {
 				$0.status = state.status
+				$0.pendingPlanReview = state.pendingPlanReview
 				$0.live = true
 			}
 		} catch {
-			if !(error is LinkOfflineError) { reportError(error) }
+			if current(), !(error is LinkOfflineError) { reportError(error) }
 		}
 	}
 
@@ -835,15 +1060,262 @@ public final class AppModel {
 		}
 	}
 
+	public func projectRequest(_ request: ProjectRequest) async -> ProjectResult {
+		guard let manager, online, link.desktop?.projectManagement == true else { return .problem(.unavailable) }
+		let (method, payload) = request.wire
+		do {
+			let reply = try await manager.request(method, payload: payload)
+			guard self.manager === manager, link.desktop?.projectManagement == true else { return .problem(.unavailable) }
+			let result = request.read(reply)
+			switch (request, result) {
+			case (_, let .session(chat)):
+				sessions = [chat] + sessions.filter { $0.id != chat.id }
+			case (.manage, .saved), (.change(_, _, .restore), .saved):
+				await refreshSessions(reloadOlder: true)
+			default: break
+			}
+			return result
+		} catch { return .problem(.failed) }
+	}
+
+	public func fileReferences(_ scope: ProjectReferenceScope, query: String) async -> ProjectReferencePage? {
+		guard let manager, online, link.desktop?.fileReferences == true, query.utf16.count <= 200 else { return nil }
+		var payload: [String: JSONValue] = ["query": .string(query)]
+		var target: String?
+		switch scope {
+		case let .session(id): target = resolve(id)
+		case let .project(cwd): payload["projectCwd"] = .string(cwd)
+		}
+		do {
+			let result = try await manager.request(.fileReferences, payload: .object(payload), sessionId: target)
+			guard self.manager === manager, link.desktop?.fileReferences == true else { return nil }
+			return ProjectReferencePage(result)
+		} catch { return nil }
+	}
+
+	private func referencePayload(_ selected: [ProjectReference]) throws -> JSONValue? {
+		guard !selected.isEmpty else { return nil }
+		guard link.desktop?.fileReferences == true else { throw RemoteRequestError("References unavailable", code: .fileChanged) }
+		return .array(selected.map(\.payload))
+	}
+
+	@discardableResult
+	public func sessionGoal(_ sessionId: String, _ action: GoalAction) async -> GoalResult {
+		guard let manager, online, link.desktop?.goalMode == true, let payload = action.payload else { return .failed }
+		let target = resolve(sessionId)
+		let box = transcriptBox(target)
+		if action != .read { box.goalRevision += 1 }
+		let revision = box.goalRevision
+		let history = box.historyRevision
+		do {
+			let result = try await manager.request(.sessionGoal, payload: payload, sessionId: target)
+			guard self.manager === manager, link.desktop?.goalMode == true, transcriptBoxes[target] === box,
+			      history == box.historyRevision else { return .failed }
+			if result?["status"] == "busy" { return .busy }
+			guard let status = result?["status"]?.stringValue, status == "ok" || status == "conflict",
+			      let snapshot = GoalSnapshot(result?["goal"]) else { return .failed }
+			if revision == box.goalRevision { box.goalSnapshot = snapshot }
+			return status == "ok" ? .ok : .conflict
+		} catch {
+			return .failed
+		}
+	}
+
+	public func timeline(_ sessionId: String, query: String, after page: TimelinePage? = nil) async -> TimelinePage? {
+		guard let manager, online, link.desktop?.sessionTimeline == true, query.utf16.count <= 200 else { return nil }
+		let target = resolve(sessionId)
+		let box = transcriptBox(target)
+		let revision = box.historyRevision
+		var payload: [String: JSONValue] = ["query": .string(query)]
+		if let page {
+			guard page.query == query, page.hasMore, let last = page.hits.last else { return nil }
+			payload["before"] = .string(last.id)
+		}
+		do {
+			let response = try await manager.request(.sessionTimeline, payload: .object(payload), sessionId: target)
+			guard !Task.isCancelled, self.manager === manager, online, box.historyRevision == revision else { return nil }
+			return TimelinePage(response, query: query, after: page)
+		} catch { return nil }
+	}
+
+	public func locateMessage(_ sessionId: String, hit: TimelineHit, query: String, viewTools: Set<String> = []) async -> String? {
+		guard let manager, online, link.desktop?.sessionTimeline == true else { return nil }
+		let target = resolve(sessionId)
+		let box = transcriptBox(target)
+		let revision = box.historyRevision
+		func current() -> Bool {
+			!Task.isCancelled && self.manager === manager && box.historyRevision == revision && online
+		}
+		// Live events use local IDs until the first durable history snapshot.
+		if box.state.stale || !box.state.items.contains(where: { $0.id == hit.id }) {
+			await openSession(target)
+		}
+		while current(), !box.state.stale {
+			let state = box.state
+			if state.items.contains(where: { $0.id == hit.id }) {
+				let rows = ChatDisplayRows.build(state.items, waiting: state.sessionState.status.isActive, viewTools: viewTools).rows
+				return hit.rowID(in: rows, matching: query)
+			}
+			guard let page = await fetchOlder(target), current(), !page.entries.isEmpty else { break }
+			insertOlder(target, page)
+			guard box.state.items.first?.id != page.before else { break }
+		}
+		return nil
+	}
+
+	public func messageVersions(_ sessionId: String, after page: MessageVersions? = nil) async -> MessageVersionResult {
+		guard let manager, online, link.desktop?.messageVersions == true, page == nil || page?.cursor != nil else { return .failed }
+		do {
+			let value = try await manager.request(.sessionVersions, payload: page?.cursor, sessionId: resolve(sessionId))
+			guard self.manager === manager else { return .failed }
+			return RemoteAPI.versionPage(value, after: page)
+		} catch { return .failed }
+	}
+
+	public func changeMessageVersion(_ sessionId: String, page: MessageVersions, item: MessageVersion, action: MessageVersionAction) async -> MessageVersionResult {
+		guard let manager, online, link.desktop?.messageVersions == true,
+		      action != .delete || link.desktop?.messageDeletion == true,
+		      let payload = action.payload(for: item, in: page) else { return .failed }
+		do {
+			let value = try await manager.request(.sessionVersionsChange, payload: payload, sessionId: resolve(sessionId))
+			guard self.manager === manager else { return .failed }
+			switch value?["status"]?.stringValue {
+			case "changed" where action != .fork: return .changed
+			case "conflict": return .conflict
+			case "busy": return .busy
+			case "forked" where action == .fork:
+				guard let fork = RemoteAPI.readSessionSummary(value?["session"]) else { return .failed }
+				sessions = [fork] + sessions.filter { $0.id != fork.id }
+				return .forked(fork)
+			default: return .failed
+			}
+		} catch { return .failed }
+	}
+
+	public func isSessionQueueAvailable(_ sessionId: String) -> Bool {
+		guard online, link.desktop?.sessionQueue == true else { return false }
+		let transcript = transcriptBox(sessionId).state
+		let summary = session(sessionId)
+		return !transcript.stale && transcript.sessionState.status != .waitingInput && transcript.pendingQuestion == nil &&
+			transcript.sessionState.pendingPlanReview != true && summary?.status != .waitingInput && summary?.pendingPlanReview != true
+	}
+
+	public func canQueueFollowUp(_ sessionId: String) -> Bool {
+		guard isSessionQueueAvailable(sessionId) else { return false }
+		let state = transcriptBox(sessionId).state.sessionState
+		return state.queue?.paused != true && (state.status == .thinking || state.status == .running)
+	}
+
+	/// The desktop owns delivery. Only its user message event may create a
+	/// transcript item for a follow-up, including one promoted to guidance.
+	public func queueFollowUp(_ sessionId: String, draft: PromptDraft) async -> Bool {
+		let target = resolve(sessionId)
+		guard let manager, draft.canSend, canQueueFollowUp(target) else { return false }
+		do {
+			try checkUploadSupport(draft.attachments)
+			let uploads = try await uploadAttachments(draft.attachments, to: target, using: manager)
+			// A turn may end during upload. The desktop atomically decides
+			// whether the follow-up should now be sent as a normal prompt.
+			guard self.manager === manager, isSessionQueueAvailable(target) else { return false }
+			let box = transcriptBox(target)
+			let current = box.state.sessionState
+			guard current.queue?.paused != true, current.status != .aborted, current.status != .error else { return false }
+			var payload: [String: JSONValue] = ["text": .string(draft.promptText), "streamingBehavior": "followUp"]
+			if !uploads.isEmpty { payload["attachments"] = .array(uploads) }
+			payload["references"] = try referencePayload(draft.references)
+			let revision = box.queueRevision
+			let result = try await submitPrompt(manager, target, payload, materials: draft.materials)
+			guard self.manager === manager else { return false }
+			guard result?["accepted"]?.boolValue == true else { throw RemoteRequestError("Follow-up was not accepted") }
+			if revision == box.queueRevision, transcriptBoxes[target] === box {
+				if let queue = RemoteAPI.readSessionQueue(result?["queue"]) {
+					dispatch(target, .queue(queue))
+				} else if result?["queued"]?.boolValue == true {
+					Task {
+						guard self.manager === manager, box.queueRevision == revision, self.transcriptBoxes[target] === box else { return }
+						await self.updateSessionQueue(target, action: .list)
+					}
+				}
+			}
+			return true
+		} catch {
+			if self.manager === manager { reportError(error) }
+			return false
+		}
+	}
+
+	public func recallFollowUp(_ sessionId: String, itemId: String, restore: (PromptDraft) -> Bool) async -> QueueRecall {
+		let target = resolve(sessionId)
+		guard let manager, isSessionQueueAvailable(target), link.desktop?.queueEditing == true else { return .failed }
+		let box = transcriptBox(target)
+		guard let entry = box.state.sessionState.queue?.entries.first(where: { $0.id == itemId }), entry.kind == .message else { return .failed }
+		do {
+			let includesMaterials = link.desktop?.queueAttachments == true
+			var payload: [String: JSONValue] = ["itemId": .string(itemId)]
+			if includesMaterials { payload["includeAttachments"] = true }
+			let draft = try await manager.request(.sessionQueueDraft, payload: .object(payload), sessionId: target)
+			guard self.manager === manager, transcriptBoxes[target] === box, isSessionQueueAvailable(target),
+			      link.desktop?.queueEditing == true, box.state.sessionState.queue?.entries.contains(entry) == true,
+			      draft?["itemId"]?.stringValue == itemId else { return .failed }
+			if draft?["desktopOnly"]?.boolValue == true { return .desktopOnly }
+			guard let text = draft?["text"]?.stringValue else { return .failed }
+			var restored = PromptDraft(text: text)
+			if let raw = draft?["materials"] {
+				guard includesMaterials, link.desktop?.queueAttachments == true, let materials = RecalledMaterials(raw) else { return .failed }
+				restored.materials = materials
+			}
+			guard !restored.trimmedText.isEmpty || (text.isEmpty && restored.materials != nil) else { return .failed }
+			guard restore(restored) else { return .occupied }
+			// The draft must already be in the original composer if the removal acknowledgement is lost.
+			return await updateSessionQueue(target, action: .remove(itemId), draftId: restored.materials?.id) ? .restored : .uncertain
+		} catch { return .failed }
+	}
+
+	@discardableResult
+	public func updateSessionQueue(_ sessionId: String, action: SessionQueueAction) async -> Bool {
+		await updateSessionQueue(sessionId, action: action, draftId: nil)
+	}
+
+	private func updateSessionQueue(_ sessionId: String, action: SessionQueueAction, draftId: String?) async -> Bool {
+		let target = resolve(sessionId)
+		guard let manager, isSessionQueueAvailable(target), var payload = action.payload?.objectValue else { return false }
+		if let draftId { payload["draftId"] = .string(draftId) }
+		let box = transcriptBox(target)
+		let revision = box.queueRevision
+		if action != .list {
+			guard let current = box.state.sessionState.queue else { return false }
+			switch action {
+			case .resume: guard current.paused else { return false }
+			case let .swap(first, second):
+				guard link.desktop?.queueEditing == true, current.canSwap(first, second) else { return false }
+			case let .guide(id):
+				guard !current.paused, current.entries.contains(where: { $0.id == id && $0.canGuide }) else { return false }
+			case let .remove(id): guard current.entries.contains(where: { $0.id == id }) else { return false }
+			case .list: break
+			}
+		}
+		do {
+			let result = try await manager.request(.sessionQueue, payload: .object(payload), sessionId: target)
+			guard self.manager === manager, transcriptBoxes[target] === box, link.desktop?.sessionQueue == true else { return false }
+			guard let queue = RemoteAPI.readSessionQueue(result) else { throw RemoteRequestError("Invalid session.queue response") }
+			if revision == box.queueRevision { dispatch(target, .queue(queue)) }
+			return true
+		} catch {
+			// The queue sheet provides its own inline error and retry action.
+			return false
+		}
+	}
+
 	/// Sends a prompt; with no session a new one is created first, in `projectCwd`
-	/// or, without one, in the desktop's conversations. Attachments are uploaded one
-	/// per request first. `modelKey` and `thinkingLevel` configure a newly created session before the prompt.
+	/// or, without one, in the desktop's conversations. Attachments finish uploading before sending. `modelKey` and `thinkingLevel` configure a newly created session before the prompt.
 	/// Returns the session that received it, or nil when nothing was sent.
 	@discardableResult
-	public func sendPrompt(_ sessionId: String?, _ text: String, projectCwd: String? = nil, modelKey: String? = nil, thinkingLevel: String? = nil, attachments: [PromptAttachment] = []) async -> String? {
+	public func sendPrompt(_ sessionId: String?, _ text: String, projectCwd: String? = nil, modelKey: String? = nil, thinkingLevel: String? = nil, attachments: [PromptAttachment] = [], references: [ProjectReference] = [], materials: RecalledMaterials? = nil) async -> String? {
 		let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
 		guard !trimmed.isEmpty else { return nil }
 		do {
+			if materials != nil, sessionId == nil { throw RecalledDraftError.unavailable }
+			try checkUploadSupport(attachments)
 			var target = sessionId
 			if target == nil {
 				rememberModel(ModelChoice(modelKey: modelKey, thinkingLevel: thinkingLevel))
@@ -853,12 +1325,21 @@ public final class AppModel {
 				target = created
 			}
 			guard let target else { return sessionId }
-			try await deliver(target, trimmed, attachments: attachments, echo: true)
+			try await deliver(target, trimmed, attachments: attachments, references: references, materials: materials, echo: true)
 			return target
 		} catch {
 			reportError(error)
 			return nil
 		}
+	}
+
+	public func sessionAgents() async -> [RemoteAgentProfileSummary]? {
+		guard let manager, online, link.desktop?.sessionAgents == true else { return nil }
+		do {
+			let result = try await manager.request(.sessionAgents)
+			guard !Task.isCancelled, self.manager === manager, online else { return nil }
+			return RemoteAPI.readSessionAgents(result)
+		} catch { return nil }
 	}
 
 	/// Starts a session without waiting on the desktop. The chat opens on the
@@ -869,35 +1350,46 @@ public final class AppModel {
 	public func startSession(
 		_ text: String,
 		projectCwd: String? = nil,
+		agentProfileId: String? = nil,
 		modelKey: String? = nil,
 		thinkingLevel: String? = nil,
 		attachments: [PromptAttachment] = [],
+		references: [ProjectReference] = [],
+		asGoal: Bool = false,
 		onFailure: @escaping @MainActor () -> Void = {}
 	) -> String? {
 		let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
 		guard !trimmed.isEmpty else { return nil }
+		if asGoal && (!online || link.desktop?.goalMode != true || !attachments.isEmpty || !references.isEmpty || trimmed.utf16.count > PromptDraft.maxGoalLength) { return nil }
 		let localId = "local-session-\(UUID().uuidString)"
 		// Assigned rather than dispatched: a local id has nothing to cache.
-		var transcript = TranscriptReducer.reduce(.empty, .history(entries: [], state: RemoteSessionState(status: .running)))
-		transcript = TranscriptReducer.reduce(transcript, .localUser(
-			text: trimmed,
-			at: WallClock.nowMs(),
-			attachments: attachments.map { TranscriptAttachment(kind: $0.kind, name: $0.name) }
-		))
+		var transcript = TranscriptReducer.reduce(.empty, .history(entries: [], state: RemoteSessionState(status: asGoal ? .idle : .running)))
+		if !asGoal {
+			transcript = TranscriptReducer.reduce(transcript, .localUser(
+				text: trimmed,
+				at: WallClock.nowMs(),
+				attachments: attachments.map { TranscriptAttachment(kind: $0.kind, name: $0.name) } + references.map(\.attachment)
+			))
+		}
 		setTranscript(localId, transcript, historyLoaded: true)
 		startingSessions.insert(localId)
 		rememberModel(ModelChoice(modelKey: modelKey, thinkingLevel: thinkingLevel))
 		Task {
 			defer { startingSessions.remove(localId) }
 			do {
-				let target = try await createSession(projectCwd: projectCwd)
+				try checkUploadSupport(attachments)
+				let target = try await createSession(projectCwd: projectCwd, agentProfileId: agentProfileId)
 				// Hand the chat over before anything is sent, so the desktop's events land in it.
 				let handedOver = _transcripts[localId] ?? .empty
 				removeTranscript(localId)
 				setTranscript(target, handedOver, historyLoaded: true)
 				startedSessions[localId] = target
 				await configure(target, modelKey: modelKey, thinkingLevel: thinkingLevel)
-				try await deliver(target, trimmed, attachments: attachments, echo: false)
+				if asGoal {
+					guard await sessionGoal(target, .start(trimmed, replacing: nil)) == .ok else { throw RemoteRequestError("Goal rejected") }
+				} else {
+					try await deliver(target, trimmed, attachments: attachments, references: references, echo: false)
+				}
 				freshSessions.insert(target)
 			} catch {
 				removeTranscript(localId)
@@ -914,31 +1406,80 @@ public final class AppModel {
 	/// Whether the first prompt of a session started with `startSession` is still on its way.
 	public func isStarting(_ sessionId: String) -> Bool { startingSessions.contains(sessionId) }
 
-	private func createSession(projectCwd: String?) async throws -> String {
-		let payload: JSONValue? = projectCwd.map { ["projectCwd": .string($0)] }
-		let created = try await requireManager().request(.sessionCreate, payload: payload)
-		guard let session = RemoteAPI.readSessionSummary(created?["session"]) else {
-			throw RemoteRequestError("session.create returned no session")
+	private func checkUploadSupport(_ attachments: [PromptAttachment]) throws {
+		if link.desktop?.chunkedUploads != true, attachments.contains(where: { $0.data.count > RemoteAPI.maxUploadBytes }) {
+			throw RemoteUploadFailure.desktopUpdateRequired
 		}
+	}
+
+	private struct SessionAgentUnavailable: Error {}
+
+	private func createSession(projectCwd: String?, agentProfileId: String? = nil) async throws -> String {
+		let current = try requireManager()
+		var fields: [String: JSONValue] = [:]
+		if let projectCwd { fields["projectCwd"] = .string(projectCwd) }
+		let result: JSONValue?
+		if let id = agentProfileId {
+			guard link.desktop?.sessionAgents == true, !id.isEmpty else { throw SessionAgentUnavailable() }
+			fields["agentProfileId"] = .string(id)
+			do {
+				result = try await current.request(.sessionAgentCreate, payload: .object(fields))
+			} catch let error as RemoteRequestError where error.code == .notFound {
+				throw SessionAgentUnavailable()
+			}
+			guard result?["agentProfileId"]?.stringValue == id else { throw SessionAgentUnavailable() }
+		} else {
+			result = try await current.request(.sessionCreate, payload: fields.isEmpty ? nil : .object(fields))
+		}
+		guard manager === current else { throw LinkOfflineError() }
+		guard let session = RemoteAPI.readSessionSummary(result?["session"]) else {
+			throw RemoteRequestError("Session creation returned no session")
+		}
+		if agentProfileId != nil, let projectCwd, projectCwd != session.projectCwd { throw SessionAgentUnavailable() }
 		sessions = [session] + sessions.filter { $0.id != session.id }
 		dispatch(session.id, .history(entries: [], state: RemoteSessionState(status: .idle)))
 		return session.id
 	}
 
-	/// Uploads the attachments, then sends the prompt; `echo` shows it in the chat first.
-	private func deliver(_ target: String, _ text: String, attachments: [PromptAttachment], echo: Bool) async throws {
-		let manager = try requireManager()
+	private func uploadAttachments(_ attachments: [PromptAttachment], to target: String, using manager: ChannelManager) async throws -> [JSONValue] {
 		var uploadIds: [JSONValue] = []
 		for attachment in attachments {
-			let uploaded = try await manager.request(.sessionUpload, payload: attachment.json, sessionId: target)
+			let uploaded = try await RemoteUpload.send(data: attachment.data, fields: attachment.uploadFields,
+				chunked: link.desktop?.chunkedUploads == true, channel: { link.channel }) { payload in
+				try await manager.request(.sessionUpload, payload: payload, sessionId: target)
+			}
 			guard let uploadId = uploaded?["uploadId"]?.stringValue else {
 				throw RemoteRequestError("session.upload returned no uploadId")
 			}
 			uploadIds.append(.string(uploadId))
 		}
+		return uploadIds
+	}
+
+	private func submitPrompt(_ manager: ChannelManager, _ target: String, _ payload: [String: JSONValue], materials: RecalledMaterials?) async throws -> JSONValue? {
+		guard let materials else { return try await manager.request(.sessionPrompt, payload: .object(payload), sessionId: target) }
+		guard link.desktop?.queueAttachments == true else { throw RecalledDraftError.unavailable }
+		var recalled = payload
+		recalled["draftId"] = .string(materials.id)
+		do {
+			return try await manager.request(.sessionPromptRecalled, payload: .object(recalled), sessionId: target)
+		} catch let error as RemoteRequestError where error.code == .notFound {
+			throw RecalledDraftError.unavailable
+		}
+	}
+
+	/// Normal sends can echo immediately. Queued follow-ups never use this path.
+	private func deliver(_ target: String, _ text: String, attachments: [PromptAttachment], references: [ProjectReference], materials: RecalledMaterials? = nil, echo: Bool) async throws {
+		let manager = try requireManager()
+		let uploadIds = try await uploadAttachments(attachments, to: target, using: manager)
+		guard self.manager === manager else { throw LinkOfflineError() }
+		let selected = try referencePayload(references)
+		let before = transcript(target)
+		let summary = session(target)
 		let now = WallClock.nowMs()
 		if echo {
-			dispatch(target, .localUser(text: text, at: now, attachments: attachments.map { TranscriptAttachment(kind: $0.kind, name: $0.name) }))
+			let files = (materials?.files ?? []) + attachments.map { TranscriptAttachment(kind: $0.kind, name: $0.name) } + references.map(\.attachment)
+			dispatch(target, .localUser(text: text, at: now, attachments: files))
 		}
 		dispatch(target, .state(RemoteSessionState(status: .running)))
 		let title = currentTitle(target, fallback: text)
@@ -950,7 +1491,25 @@ public final class AppModel {
 		}
 		var payload: [String: JSONValue] = ["text": .string(text)]
 		if !uploadIds.isEmpty { payload["attachments"] = .array(uploadIds) }
-		_ = try await manager.request(.sessionPrompt, payload: .object(payload), sessionId: target)
+		payload["references"] = selected
+		let localID = transcript(target).items.last?.id
+		do {
+			let receipt = try await submitPrompt(manager, target, payload, materials: materials)
+			if selected != nil || materials != nil, receipt?["accepted"]?.boolValue != true { throw RemoteRequestError("Prompt rejected") }
+		} catch {
+			// An echoed or newer message must survive a lost acknowledgement.
+			if self.manager === manager, let localID, localID.hasPrefix("local-user"),
+			   var current = _transcripts[target], current.items.last?.id == localID {
+				current.items.removeLast()
+				if current.sessionState == RemoteSessionState(status: .running) {
+					current.sessionState = echo ? before.sessionState : RemoteSessionState(status: .idle)
+				}
+				setTranscript(target, current)
+				scheduleTranscriptSave(target, current)
+				if let summary { patchSession(target) { if $0.updatedAt == now { $0 = summary } } }
+			}
+			throw error
+		}
 	}
 
 	@discardableResult
@@ -1021,8 +1580,11 @@ public final class AppModel {
 	/// Deletes the session on the desktop, and with it everything kept here.
 	@discardableResult
 	public func deleteSession(_ sessionId: String) async -> Bool {
+		guard let manager else { return false }
 		do {
-			_ = try await requireManager().request(.sessionDelete, sessionId: sessionId)
+			_ = try await manager.request(.sessionDelete, sessionId: sessionId)
+			guard self.manager === manager else { return false }
+			firstPageRevision += 1
 			sessions.removeAll { $0.id == sessionId }
 			removeTranscript(sessionId)
 			models[sessionId] = nil
@@ -1030,7 +1592,7 @@ public final class AppModel {
 			if let key = desktopKey { platform.cache.saveSessions(key, sessions) }
 			return true
 		} catch {
-			reportError(error)
+			if self.manager === manager { reportError(error) }
 			return false
 		}
 	}
@@ -1068,9 +1630,11 @@ public final class AppModel {
 		if let cached = fileCache.get(sessionId, info) { return cached }
 		do {
 			let manager = try requireFileManager()
+			let revision = fileRevision
 			let content = try await RemoteFileReader.read(path: info.path, chunkBytes: { RemoteFileReader.chunkBytes(on: link.channel) }) { payload in
 				try await manager.request(.fileRead, payload: payload, sessionId: sessionId)
 			}
+			guard self.manager === manager, fileRevision == revision else { throw FileViewError.failed }
 			fileCache.put(sessionId, info, content)
 			return content
 		} catch {
@@ -1080,7 +1644,88 @@ public final class AppModel {
 
 	private func fileRequest(_ method: RemoteRequestMethod, _ payload: [String: JSONValue], _ sessionId: String) async throws(FileViewError) -> JSONValue? {
 		do {
-			return try await requireFileManager().request(method, payload: .object(payload), sessionId: sessionId)
+			let manager = try requireFileManager()
+			let result = try await manager.request(method, payload: .object(payload), sessionId: sessionId)
+			guard self.manager === manager else { throw FileViewError.offline }
+			return result
+		} catch {
+			throw FileViewError.from(error)
+		}
+	}
+
+	func manageFile(_ sessionId: String, _ payload: [String: JSONValue]) async -> FileManagementReceipt {
+		guard online, let manager, link.desktop?.fileManagement == true else { return .problem(.permission) }
+		let inspecting = payload["action"] == "inspect"
+		let target = desktopKey
+		defer {
+			if !inspecting, desktopKey == target {
+				fileRevision += 1
+				fileCache.removeAll()
+			}
+		}
+		do {
+			let result = try await manager.request(.fileManage, payload: .object(payload), sessionId: sessionId)
+			guard self.manager === manager else { return .problem(.failed) }
+			return FileManagementReceipt.read(result, inspecting: inspecting)
+		} catch {
+			switch (error as? RemoteRequestError)?.code {
+			case .forbidden, .invalidFrame: return .problem(.unavailable)
+			case .notFound, .fileChanged: return .problem(.conflict)
+			default: return .problem(inspecting ? .readFailed : .failed)
+			}
+		}
+	}
+
+	func editFile(_ sessionId: String, path: String, saving snapshot: RemoteTextSnapshot? = nil) async throws(FileEditError) -> RemoteTextSnapshot {
+		guard DesktopTextFile.permitsEditing(path), !sessionId.isEmpty else { throw .access(.forbidden) }
+		guard online, let manager else { throw .access(.offline) }
+		guard link.desktop?.fileWrite == true else { throw .access(.unsupportedDesktop) }
+		var payload: [String: JSONValue] = ["path": .string(path)]
+		if let snapshot {
+			try DesktopTextFile.validate(snapshot.text)
+			payload["version"] = .string(snapshot.version)
+			payload["text"] = .string(snapshot.text)
+		}
+		let target = desktopKey
+		defer {
+			// Conflicts and missing acknowledgements can both mean new bytes on
+			// disk. Invalidate even across channel changes on the same desktop.
+			if snapshot != nil, desktopKey == target {
+				fileRevision += 1
+				fileCache.removeAll()
+			}
+		}
+		let result: JSONValue?
+		do {
+			result = try await manager.request(snapshot == nil ? .fileEdit : .fileSave, payload: .object(payload), sessionId: sessionId)
+		} catch {
+			guard self.manager === manager else { throw .changedTarget }
+			if (error as? RemoteRequestError)?.code == .fileChanged { throw .conflict }
+			let failure = FileViewError.from(error)
+			if failure == .tooLarge { throw .tooLarge }
+			if failure == .failed, snapshot != nil { throw .saveFailed }
+			throw .access(failure)
+		}
+		guard self.manager === manager else { throw .changedTarget }
+		guard let version = RemoteAPI.readFileVersion(result) else {
+			throw snapshot == nil ? .access(.failed) : .saveFailed
+		}
+		if let snapshot { return RemoteTextSnapshot(version: version, text: snapshot.text) }
+		guard let text = result?["text"]?.stringValue else { throw .invalidText }
+		try DesktopTextFile.validate(text)
+		return RemoteTextSnapshot(version: version, text: text)
+	}
+
+	public func fetchGitDiff(sessionId: String, path: String) async throws(FileViewError) -> RemoteGitDiff {
+		guard online, let manager else { throw .offline }
+		guard link.desktop?.gitDiff == true else { throw .unsupportedDesktop }
+		guard !sessionId.isEmpty, DesktopTextFile.isProjectPath(path, allowingDotfiles: true) else { throw .forbidden }
+		do {
+			let result = try await manager.request(.projectGitDiff, payload: ["path": .string(path)], sessionId: resolve(sessionId))
+			guard self.manager === manager, !Task.isCancelled, let diff = RemoteAPI.readGitDiff(result, path: path) else {
+				throw FileViewError.failed
+			}
+			return diff
 		} catch {
 			throw FileViewError.from(error)
 		}
@@ -1161,6 +1806,55 @@ public final class AppModel {
 		return chunk
 	}
 
+	public func toolOutput(_ sessionId: String, tool: ToolCard) async throws(ToolOutputProblem) -> ToolOutput {
+		guard tool.status == .done || tool.status == .failed else { throw .unavailable }
+		return try await readOutput(supported: { self.link.desktop?.toolResult == true }) { manager in
+			let value = try await manager.request(.toolResult, payload: ["toolCallId": .string(tool.toolCallId)], sessionId: sessionId)
+			guard let output = ToolOutput(value, for: tool) else { throw ToolOutputProblem.unavailable }
+			return output
+		}
+	}
+
+	public func exportChat(_ sessionId: String) async throws(ToolOutputProblem) -> ChatMarkdown {
+		let id = resolve(sessionId)
+		return try await readOutput(supported: { self.link.desktop?.sessionExport == true }) { manager in
+			let source = try await PagedText.read { payload in
+				guard self.manager === manager, self.link.desktop?.sessionExport == true else { throw ToolOutputProblem.unavailable }
+				return try await manager.request(.sessionExport, payload: payload, sessionId: id)
+			}
+			let title = self.session(id)?.title.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+			return try await ChatMarkdown.render(
+				source, title: title.isEmpty ? L10n.ChatExport.untitled : title,
+				question: L10n.Timeline.question, answer: L10n.Timeline.answer
+			)
+		}
+	}
+
+	public func taskOutput(_ sessionId: String, taskId: String) async throws(ToolOutputProblem) -> ToolOutput {
+		let id = resolve(sessionId)
+		return try await readOutput(supported: { self.link.desktop?.taskOutput == true }) { manager in
+			try await ToolOutput.command(taskId) { payload in
+				guard self.manager === manager, self.link.desktop?.taskOutput == true else { throw ToolOutputProblem.unavailable }
+				return try await manager.request(.sessionTaskOutput, payload: payload, sessionId: id)
+			}
+		}
+	}
+
+	private func readOutput<Value>(supported: () -> Bool, load: (ChannelManager) async throws -> Value) async throws(ToolOutputProblem) -> Value {
+		guard let manager, online, supported() else { throw .unavailable }
+		do {
+			let output = try await load(manager)
+			guard self.manager === manager, online, supported() else { throw ToolOutputProblem.unavailable }
+			return output
+		} catch {
+			switch (error as? RemoteRequestError)?.code {
+			case .tooLarge: throw .tooLarge
+			case .notFound: throw .missing
+			default: throw .unavailable
+			}
+		}
+	}
+
 	/// One call of the session with its whole arguments and result; a view cannot be drawn from the previews the transcript keeps.
 	public func toolCall(_ sessionId: String, toolCallId: String) async throws(PluginViewError) -> RemoteToolCall {
 		do {
@@ -1221,26 +1915,40 @@ public final class AppModel {
 	}
 
 	public func refreshAutomations() async {
-		guard link.desktop?.automations == true, let manager = try? requireManager(), online else {
-			loadingAutomations = false
-			return
+		guard link.desktop?.automations == true, let manager, online else { return }
+		automationRevision += 1
+		let revision = automationRevision
+		automationLoad = .loading
+		defer {
+			if self.manager === manager, revision == automationRevision, automationLoad == .loading { automationLoad = .idle }
 		}
-		loadingAutomations = true
-		defer { loadingAutomations = false }
 		do {
-			let result = try await manager.request(.automationList)
-			automations = RemoteAPI.readAutomationTasks(result)
+			let watch: JSONValue? = link.desktop?.automationEvents == true ? ["watch": true] : nil
+			let result = try await manager.request(.automationList, payload: watch)
+			guard self.manager === manager, revision == automationRevision, !Task.isCancelled else { return }
+			guard let tasks = RemoteAPI.readAutomationTasks(result) else {
+				automationLoad = .failed
+				return
+			}
+			automations = tasks
+			automationLoad = .ready
 		} catch {
+			guard self.manager === manager, revision == automationRevision, !Task.isCancelled else { return }
+			automationLoad = .failed
 			reportError(error)
 		}
 	}
 
 	public func toggleAutomation(_ id: String, enabled: Bool) async -> Bool {
 		do {
-			let result = try await requireManager().request(.automationToggle, payload: .object(["id": .string(id), "enabled": .bool(enabled)]))
-			if let updated = RemoteAPI.readAutomationTask(result?["task"]) {
-				automations = automations.map { $0.id == id ? updated : $0 }
+			let current = try requireManager()
+			let result = try await current.request(.automationToggle, payload: .object(["id": .string(id), "enabled": .bool(enabled)]))
+			guard manager === current else { return false }
+			guard let updated = RemoteAPI.readAutomationTask(result?["task"], expectingEnabled: enabled), updated.id == id else {
+				lastError = L10n.Scheduled.saveFailed
+				return false
 			}
+			automations = automations.map { $0.id == id ? updated : $0 }
 			return true
 		} catch {
 			reportError(error)
@@ -1248,27 +1956,180 @@ public final class AppModel {
 		}
 	}
 
-	public func runAutomation(_ id: String) async -> Bool {
+	public func runAutomation(_ reviewed: RemoteAutomationTask) async -> Bool {
+		guard let manager, online, link.desktop?.automations == true,
+		      !reviewed.running, automations.contains(reviewed), startingAutomations.insert(reviewed.id).inserted else { return false }
+		defer { if self.manager === manager { startingAutomations.remove(reviewed.id) } }
+		var payload: [String: JSONValue] = ["id": .string(reviewed.id)]
+		if let revision = reviewed.updatedAt { payload["updatedAt"] = .number(revision) }
+		let accepted: Bool
 		do {
-			_ = try await requireManager().request(.automationRun, payload: .object(["id": .string(id)]))
-			await refreshAutomations()
-			return true
+			let reply = try await manager.request(.automationRun, payload: .object(payload))
+			accepted = reply?["accepted"]?.boolValue == true
 		} catch {
+			guard self.manager === manager, !Task.isCancelled else { return false }
 			reportError(error)
-			return false
+			accepted = false
 		}
+		guard self.manager === manager, !Task.isCancelled else { return false }
+		await refreshAutomations()
+		return accepted && self.manager === manager
+	}
+
+	public func latestAutomationSession(_ task: RemoteAutomationTask) async -> AutomationChatResult {
+		guard let manager, online, link.desktop?.automations == true, link.desktop?.automationLatest == true else { return .failed }
+		do {
+			let result = try await manager.request(.automationLatest, payload: ["id": .string(task.id)])
+			guard self.manager === manager, online, !Task.isCancelled, let value = result?["session"] else { return .failed }
+			if value == .null { return .unavailable }
+			guard let summary = RemoteAPI.readSessionSummary(value) else { return .failed }
+			guard summary.worktree?.removed != true,
+			      task.boundSessionId == nil || task.boundSessionId == summary.id else { return .unavailable }
+			prepareOutsidePage(summary)
+			return .available(summary.id)
+		} catch {
+			if self.manager === manager && !Task.isCancelled { reportError(error) }
+			return .failed
+		}
+	}
+
+	public func stopAutomation(_ task: RemoteAutomationTask) async -> AutomationStopResult {
+		guard let manager, online, link.desktop?.automations == true, link.desktop?.automationAbort == true,
+		      let runId = task.runId else { return .failed }
+		guard automations.contains(where: { $0.id == task.id && $0.running && $0.runId == runId }) else { return .changed }
+		let outcome: AutomationStopResult
+		do {
+			let result = try await manager.request(.automationAbort, payload: ["id": .string(task.id), "runId": .string(runId)])
+			switch result?["accepted"]?.boolValue {
+			case true: outcome = .requested
+			case false: outcome = .changed
+			case nil: outcome = .failed
+			}
+		} catch {
+			outcome = .failed
+		}
+		guard self.manager === manager else { return .failed }
+		await refreshAutomations()
+		return outcome
+	}
+
+	public func automationPreview(_ request: RemoteAutomationCreateRequest) async -> AutomationPreviewResult {
+		guard let manager, online, link.desktop?.automations == true, link.desktop?.automationCalendar == true,
+		      request.canSendTiming(to: link.desktop) else { return .unavailable }
+		guard request.timing?.isCalendar == true else { return .invalid }
+		do {
+			let response = try await manager.request(.automationPreview, payload: .object(request.timingFields))
+			guard !Task.isCancelled, self.manager === manager, online, let preview = AutomationPreview(response) else { return .unavailable }
+			return .ready(preview)
+		} catch let error as RemoteRequestError where error.code == .invalidFrame {
+			return .invalid
+		} catch {
+			return .unavailable
+		}
+	}
+
+	public func automationModels() async -> [RemoteModelOption]? {
+		guard let manager, online, link.desktop?.automations == true, link.desktop?.automationModels == true else { return nil }
+		do {
+			let value = try await manager.request(.automationModels)
+			guard !Task.isCancelled, self.manager === manager, online, let raw = value?["models"]?.arrayValue else { return nil }
+			let options = RemoteAPI.readModelOptions(value)
+			guard raw.count == options.count, Set(options.map(\.key)).count == options.count else { return nil }
+			return options
+		} catch { return nil }
+	}
+
+	public func canSchedule(in chat: RemoteSessionSummary) -> Bool {
+		guard paired, online, link.desktop?.automations == true, link.desktop?.automationBinding == true else { return false }
+		return projects.contains { chat.allowsAutomation(in: $0.cwd) }
 	}
 
 	public func createAutomation(_ req: RemoteAutomationCreateRequest) async -> Bool {
+		guard link.desktop?.automations == true, online, let manager, req.isValid(projects: projects) else { return false }
+		guard !req.dedicated || link.desktop?.automationDedicated == true else { return false }
+		guard req.agentProfileId == nil || link.desktop?.automationAgents == true else { return false }
+		guard req.model == nil || link.desktop?.automationModels == true else { return false }
+		guard req.canSendTiming(to: link.desktop) else { return false }
+		if let id = req.boundSessionId {
+			guard link.desktop?.automationBinding == true,
+			      session(id)?.allowsAutomation(in: req.projectCwd) == true else { return false }
+		}
 		do {
-			let result = try await requireManager().request(.automationCreate, payload: req.json)
-			if let created = RemoteAPI.readAutomationTask(result?["task"]) {
-				automations = [created] + automations.filter { $0.id != created.id }
+			let method: RemoteRequestMethod = if req.dedicated { .automationDedicate }
+				else if req.boundSessionId != nil { .automationBind }
+				else { .automationCreate }
+			let result = try await manager.request(method, payload: req.json, sessionId: req.boundSessionId)
+			guard self.manager === manager else { return false }
+			// A missing flag on a legacy read is not proof that a new task was saved paused.
+			guard let created = RemoteAPI.readAutomationTask(result?["task"], expectingEnabled: req.enabled ? nil : false) else {
+				if !req.enabled { await refreshAutomations() }
+				return false
 			}
+			guard created.model == req.model, created.agentProfileId == req.agentProfileId else { return false }
+			guard req.matchesTiming(created) else { return false }
+			if req.dedicated {
+				guard created.awaitingSession, !created.projectCwd.isEmpty else { return false }
+				if let project = req.projectCwd ?? conversationCwd, created.projectCwd != project { return false }
+			}
+			if let id = req.boundSessionId, created.boundSessionId != id || created.projectCwd != req.projectCwd { return false }
+			automations = [created] + automations.filter { $0.id != created.id }
 			return true
 		} catch {
-			reportError(error)
+			if self.manager === manager { reportError(error) }
 			return false
+		}
+	}
+
+	public func updateAutomation(_ original: RemoteAutomationTask, with request: RemoteAutomationCreateRequest) async -> WorkspaceSaveResult {
+		guard let manager, online, link.desktop?.automationManagement == true,
+		      !request.retarget || link.desktop?.automationRetarget == true,
+		      original.agentProfileId == request.savedAgent(for: original) || link.desktop?.automationAgents == true,
+		      original.model == request.model || link.desktop?.automationModels == true,
+		      request.canSendTiming(to: link.desktop, editing: original),
+		      let patch = request.updatePayload(original, projects: projects) else { return .failed }
+		if let id = request.boundSessionId, !sessions.contains(where: { $0.id == id && $0.allowsAutomation(in: request.projectCwd) }) {
+			return .failed
+		}
+		do {
+			let method: RemoteRequestMethod = request.retarget ? .automationRetarget : .automationUpdate
+			let result = try await manager.request(method, payload: patch, sessionId: request.boundSessionId)
+			guard self.manager === manager else { return .failed }
+			if result?["conflict"]?.boolValue == true { return .conflict }
+			guard let saved = RemoteAPI.readAutomationTask(result?["task"]), saved.id == original.id, saved.model == request.model,
+			      saved.agentProfileId == request.savedAgent(for: original), request.matchesTarget(saved, replacing: original) else { return .failed }
+			guard request.matchesTiming(saved, editing: original) else { return .failed }
+			automations = automations.map { $0.id == saved.id ? saved : $0 }
+			return .saved
+		} catch {
+			if self.manager === manager { reportError(error) }
+			return .failed
+		}
+	}
+
+	public func automationHistory(_ id: String, before: String? = nil) async -> RemoteAutomationHistory? {
+		await automationHistory(.task(id), before: before)
+	}
+
+	public func automationHistory(_ source: AutomationHistorySource, before: String? = nil) async -> RemoteAutomationHistory? {
+		guard let manager, online, source.supported(by: link.desktop) else { return nil }
+		let method: RemoteRequestMethod
+		var payload: [String: JSONValue]
+		switch source {
+		case .task(let id):
+			method = .automationHistory
+			payload = ["id": .string(id)]
+		case .project(let cwd):
+			method = .automationProjectHistory
+			payload = ["projectCwd": .string(cwd)]
+		}
+		if let before { payload["before"] = .string(before) }
+		do {
+			let result = try await manager.request(method, payload: .object(payload))
+			guard self.manager === manager, !Task.isCancelled else { return nil }
+			return RemoteAPI.readAutomationHistory(result, project: source.isProject)
+		} catch {
+			if self.manager === manager, !Task.isCancelled { reportError(error) }
+			return nil
 		}
 	}
 
@@ -1284,22 +2145,30 @@ public final class AppModel {
 	}
 
 	public func loadMemory(cwd: String? = nil) async {
+		memoryRevision += 1
+		let revision = memoryRevision
+		memory = nil
+		memoryProjectCwd = cwd
 		guard link.desktop?.memory == true, let manager = try? requireManager(), online else {
 			loadingMemory = false
 			return
 		}
 		loadingMemory = true
-		defer { loadingMemory = false }
+		defer { if revision == memoryRevision { loadingMemory = false } }
 		do {
 			let payload: JSONValue? = cwd.flatMap { $0.isEmpty ? nil : .object(["cwd": .string($0)]) }
 			let result = try await manager.request(.memoryRead, payload: payload)
+			guard revision == memoryRevision, !Task.isCancelled else { return }
 			memory = RemoteAPI.readMemorySnapshot(result)
 		} catch {
-			reportError(error)
+			if revision == memoryRevision, !Task.isCancelled { reportError(error) }
 		}
 	}
 
 	public func saveMemory(scope: String, content: String, cwd: String? = nil) async -> Bool {
+		guard online, link.desktop?.memory == true, !loadingMemory, memory != nil, memoryProjectCwd == cwd else { return false }
+		guard (scope == "user" && cwd == nil) || (scope == "project" && cwd?.isEmpty == false && memory?.project != nil) else { return false }
+		let revision = memoryRevision
 		do {
 			var dict: [String: JSONValue] = [
 				"scope": .string(scope),
@@ -1307,11 +2176,587 @@ public final class AppModel {
 			]
 			if let cwd, !cwd.isEmpty { dict["cwd"] = .string(cwd) }
 			_ = try await requireManager().request(.memoryWrite, payload: .object(dict))
-			await loadMemory(cwd: cwd)
+			guard revision == memoryRevision else { return false }
+			if scope == "user" { memory?.user.content = content } else { memory?.project?.content = content }
+			return true
+		} catch {
+			if revision == memoryRevision { reportError(error) }
+			return false
+		}
+	}
+
+	public func refreshResources(sessionId: String? = nil) async {
+		guard link.desktop?.resources == true, let manager = try? requireManager(), online else {
+			loadingResources = false
+			return
+		}
+		loadingResources = true
+		defer { loadingResources = false }
+		do {
+			let payload: JSONValue? = sessionId.flatMap { $0.isEmpty ? nil : .object(["sessionId": .string($0)]) }
+			let result = try await manager.request(.resourceList, payload: payload)
+			resources = RemoteAPI.readResourceItems(result)
+		} catch {
+			reportError(error)
+		}
+	}
+
+	// MARK: - Activity Panel
+
+	public func fetchSessionActivity(_ sessionId: String) async -> RemoteSessionActivitySnapshot {
+		guard link.desktop?.activity == true, let manager = try? requireManager(), online else {
+			return .empty
+		}
+		do {
+			let result = try await manager.request(.sessionActivity, sessionId: resolve(sessionId))
+			guard self.manager === manager else { return .empty }
+			return RemoteAPI.readSessionActivity(result)
+		} catch {
+			return .empty
+		}
+	}
+
+	// MARK: - Knowledge Base
+
+	public func refreshKnowledge() async {
+		guard link.desktop?.knowledge == true, let manager = try? requireManager(), online else {
+			loadingKnowledge = false
+			return
+		}
+		loadingKnowledge = true
+		defer { loadingKnowledge = false }
+		do {
+			let result = try await manager.request(.knowledgeList)
+			let parsed = RemoteAPI.readKnowledgeList(result)
+			knowledgeProcessing = parsed.processing
+			knowledgeBases = parsed.bases
+		} catch {
+			reportError(error)
+		}
+	}
+
+	public func knowledgeRecord(_ id: String? = nil) async -> KnowledgeRecordResult {
+		guard let manager, online, link.desktop?.knowledge == true, link.desktop?.knowledgeRecords == true else { return .failed }
+		do {
+			let payload: JSONValue = id.map { ["id": .string($0)] } ?? .object([:])
+			let result = try await manager.request(.knowledgeRecords, payload: payload)
+			guard self.manager === manager, online, link.desktop?.knowledgeRecords == true else { return .failed }
+			return KnowledgeRecordResult(result, requested: id)
+		} catch { return .failed }
+	}
+
+	public func listKnowledgeDir(kbId: String, relPath: String = "") async -> [RemoteKnowledgeEntry]? {
+		guard link.desktop?.knowledge == true, let manager, online else { return nil }
+		do {
+			let result = try await manager.request(.knowledgeDir, payload: .object(["kbId": .string(kbId), "relPath": .string(relPath)]))
+			guard self.manager === manager, result?["kbId"]?.stringValue == kbId, result?["relPath"]?.stringValue == relPath,
+			      let raw = result?["entries"]?.arrayValue else { return nil }
+			let entries = RemoteAPI.readKnowledgeDir(result)
+			guard Set(entries.map(\.id)).count == raw.count else { return nil }
+			return entries
+		} catch { return nil }
+	}
+
+	func applyKnowledgeBatch(_ batch: KnowledgeBatch, payload: JSONValue) async -> KnowledgeBatchResult {
+		guard let manager, online, link.desktop?.knowledgeBatch == true, link.desktop?.knowledge == true else { return .uncertain }
+		do {
+			let result = try await manager.request(.knowledgeBatch, payload: payload)
+			guard self.manager === manager else { return .uncertain }
+			return KnowledgeBatchResult(result, batch: batch)
+		} catch let error as RemoteRequestError where error.code == .busy {
+			return .busy
+		} catch { return .uncertain }
+	}
+
+	public func scanKnowledge() async -> Bool {
+		guard link.desktop?.knowledge == true, let manager = try? requireManager(), online else { return false }
+		do {
+			_ = try await manager.request(.knowledgeScan)
+			await refreshKnowledge()
 			return true
 		} catch {
 			reportError(error)
 			return false
+		}
+	}
+
+	public func createKnowledgeBase(name: String) async -> Bool {
+		guard link.desktop?.knowledge == true, let manager = try? requireManager(), online else { return false }
+		do {
+			_ = try await manager.request(.knowledgeCreate, payload: .object(["name": .string(name)]))
+			await refreshKnowledge()
+			return true
+		} catch {
+			reportError(error)
+			return false
+		}
+	}
+
+	public func deleteKnowledge(kbId: String, relPath: String? = nil) async -> Bool {
+		guard link.desktop?.knowledge == true, let manager = try? requireManager(), online else { return false }
+		do {
+			var dict: [String: JSONValue] = ["kbId": .string(kbId)]
+			if let relPath, !relPath.isEmpty { dict["relPath"] = .string(relPath) }
+			_ = try await manager.request(.knowledgeDelete, payload: .object(dict))
+			await refreshKnowledge()
+			return true
+		} catch {
+			reportError(error)
+			return false
+		}
+	}
+
+	public func readKnowledgeFile(kbId: String, relPath: String, wiki: Bool = false) async -> RemoteKnowledgeReadResponse? {
+		guard link.desktop?.knowledge == true, let manager = try? requireManager(), online else { return nil }
+		do {
+			if link.desktop?.chunkedUploads == true {
+				var name = (relPath as NSString).lastPathComponent
+				let content = try await RemoteFileReader.read(path: relPath, chunkBytes: { RemoteFileReader.chunkBytes(on: link.channel) }) { payload in
+					var body = payload.objectValue ?? [:]
+					body.removeValue(forKey: "path")
+					body["relPath"] = .string(relPath)
+					body["kbId"] = .string(kbId)
+					body["wiki"] = .bool(wiki)
+					let result = try await manager.request(.knowledgeRead, payload: .object(body))
+					if let filename = result?["name"]?.stringValue { name = filename }
+					return result
+				}
+				return RemoteKnowledgeReadResponse(name: name, mimeType: content.mimeType, dataBase64: content.data.base64EncodedString(), size: content.data.count, isWiki: wiki)
+			}
+			let result = try await manager.request(
+				.knowledgeRead,
+				payload: .object(["kbId": .string(kbId), "relPath": .string(relPath), "wiki": .bool(wiki)])
+			)
+			return RemoteAPI.readKnowledgeFile(result)
+		} catch {
+			reportError(error)
+			return nil
+		}
+	}
+
+	// MARK: - Agent Teams
+
+	public func refreshTeams() async {
+		guard link.desktop?.teams == true, let manager = try? requireManager(), online else {
+			loadingTeams = false
+			return
+		}
+		loadingTeams = true
+		defer { if self.manager === manager { loadingTeams = false } }
+		do {
+			let result = try await manager.request(.teamCatalog)
+			guard self.manager === manager else { return }
+			let catalog = RemoteAPI.readTeamCatalog(result)
+			agentProfiles = catalog.agents
+			agentTeams = catalog.teams
+			teamSessions = catalog.sessions
+		} catch {
+			if self.manager === manager { reportError(error) }
+		}
+	}
+
+	public func updateTeamMembers(_ draft: TeamMembersDraft) async -> WorkspaceSaveResult {
+		guard let manager, online, link.desktop?.teams == true, link.desktop?.teamMembers == true,
+		      let payload = draft.payload else { return .failed }
+		guard agentTeams.contains(draft.team) else { return .conflict }
+		do {
+			let result = try await manager.request(.teamMembersUpdate, payload: payload)
+			guard self.manager === manager else { return .failed }
+			if result?["conflict"]?.boolValue == true {
+				await refreshTeams()
+				return .conflict
+			}
+			guard result?["saved"]?.boolValue == true else { return .failed }
+			await refreshTeams()
+			return .saved
+		} catch {
+			if self.manager === manager { reportError(error) }
+			return .failed
+		}
+	}
+
+	public func getTeamSession(sessionId: String, coordinationSessionPath: String? = nil) async -> RemoteTeamSessionSnapshot? {
+		guard link.desktop?.teams == true, let manager = try? requireManager(), online else { return nil }
+		do {
+			var dict: [String: JSONValue] = ["sessionId": .string(sessionId)]
+			if let coordinationSessionPath, !coordinationSessionPath.isEmpty {
+				dict["coordinationSessionPath"] = .string(coordinationSessionPath)
+			}
+			let result = try await manager.request(.teamSessionGet, payload: .object(dict))
+			return RemoteAPI.readTeamSessionSnapshot(result)
+		} catch {
+			reportError(error)
+			return nil
+		}
+	}
+
+	public func createTeamSession(teamId: String) async -> RemoteTeamSessionSnapshot? {
+		guard link.desktop?.teams == true, let manager = try? requireManager(), online else { return nil }
+		do {
+			let result = try await manager.request(.teamSessionCreate, payload: .object(["teamId": .string(teamId)]))
+			let snap = RemoteAPI.readTeamSessionSnapshot(result)
+			await refreshTeams()
+			return snap
+		} catch {
+			reportError(error)
+			return nil
+		}
+	}
+
+	public func sendTeamMessage(sessionId: String, text: String, targetMemberIds: [String] = []) async -> Bool {
+		guard link.desktop?.teams == true, let manager = try? requireManager(), online else { return false }
+		do {
+			var dict: [String: JSONValue] = ["sessionId": .string(sessionId), "text": .string(text)]
+			if !targetMemberIds.isEmpty {
+				dict["targetMemberIds"] = .array(targetMemberIds.map(JSONValue.string))
+			}
+			_ = try await manager.request(.teamSessionSend, payload: .object(dict))
+			return true
+		} catch {
+			reportError(error)
+			return false
+		}
+	}
+
+	public func abortTeamSession(sessionId: String) async {
+		guard link.desktop?.teams == true, let manager = try? requireManager(), online else { return }
+		_ = try? await manager.request(.teamSessionAbort, payload: .object(["sessionId": .string(sessionId)]))
+	}
+
+	// MARK: - Batch Tasks
+
+	public func refreshBatchProjects() async {
+		guard link.desktop?.batchTasks == true, let manager = try? requireManager(), online else {
+			loadingBatch = false
+			return
+		}
+		loadingBatch = true
+		defer { if self.manager === manager { loadingBatch = false } }
+		do {
+			let result = try await manager.request(.batchList)
+			guard self.manager === manager else { return }
+			batchProjects = RemoteAPI.readBatchProjects(result)
+		} catch {
+			if self.manager === manager { reportError(error) }
+		}
+	}
+
+	public func createBatchProject(_ request: RemoteBatchCreateRequest) async -> BatchCreationResult {
+		guard link.desktop?.batchTasks == true, link.desktop?.batchCreate == true, online,
+			  let manager = try? requireManager(), request.isValid(projects: projects) else { return .failed }
+		do {
+			let result = try await manager.request(.batchCreate, payload: request.json)
+			guard self.manager === manager else { return .failed }
+			if result?["nameTaken"]?.boolValue == true { return .nameTaken }
+			guard let id = result?["projectId"]?.stringValue, !id.isEmpty else { return .failed }
+			await refreshBatchProjects()
+			return .created
+		} catch {
+			if self.manager === manager { reportError(error) }
+			return .failed
+		}
+	}
+
+	public func runBatchAction(action: String, projectId: String, taskId: String? = nil) async -> Bool {
+		guard link.desktop?.batchTasks == true, let manager = try? requireManager(), online else { return false }
+		do {
+			var dict: [String: JSONValue] = ["action": .string(action), "projectId": .string(projectId)]
+			if let taskId, !taskId.isEmpty { dict["taskId"] = .string(taskId) }
+			_ = try await manager.request(.batchAction, payload: .object(dict))
+			await refreshBatchProjects()
+			return true
+		} catch {
+			reportError(error)
+			return false
+		}
+	}
+
+	// MARK: - Workspace Admin (Archives / Spaces / Skill Uninstall)
+
+	public func refreshArchivedSessions() async {
+		guard link.desktop?.workspaceAdmin == true, let manager = try? requireManager(), online else {
+			loadingArchived = false
+			return
+		}
+		loadingArchived = true
+		defer { loadingArchived = false }
+		do {
+			let result = try await manager.request(.sessionArchivedList)
+			guard self.manager === manager else { return }
+			archivedSessions = RemoteAPI.readArchivedSessions(result)
+		} catch {
+			if self.manager === manager { reportError(error) }
+		}
+	}
+
+	public func archiveSession(_ sessionId: String, archived: Bool) async -> Bool {
+		guard link.desktop?.workspaceAdmin == true, let manager = try? requireManager(), online else { return false }
+		do {
+			let target = resolve(sessionId)
+			_ = try await manager.request(.sessionArchive, payload: .object(["archived": .bool(archived)]), sessionId: target)
+			guard self.manager === manager else { return false }
+			if archived {
+				sessions.removeAll { $0.id == target }
+				if let key = desktopKey { platform.cache.saveSessions(key, sessions) }
+			}
+			await refreshSessions()
+			return true
+		} catch {
+			if self.manager === manager { reportError(error) }
+			return false
+		}
+	}
+
+	public func unarchiveSession(path: String) async -> Bool {
+		guard link.desktop?.workspaceAdmin == true, let manager = try? requireManager(), online else { return false }
+		do {
+			_ = try await manager.request(.sessionArchive, payload: .object(["archived": .bool(false), "path": .string(path)]))
+			guard self.manager === manager else { return false }
+			await refreshArchivedSessions()
+			guard self.manager === manager else { return false }
+			await refreshSessions(reloadOlder: true)
+			return true
+		} catch {
+			if self.manager === manager { reportError(error) }
+			return false
+		}
+	}
+
+	public func moveSessionToSpace(_ sessionId: String, spaceId: String?) async -> Bool {
+		guard link.desktop?.workspaceAdmin == true, let manager = try? requireManager(), online else { return false }
+		do {
+			let val: JSONValue = spaceId.flatMap { $0.isEmpty ? nil : .string($0) } ?? .null
+			let target = resolve(sessionId)
+			_ = try await manager.request(.sessionSpace, payload: .object(["spaceId": val]), sessionId: target)
+			guard self.manager === manager else { return false }
+			patchSession(target) { $0.spaceId = val.stringValue }
+			await refreshSessions()
+			return true
+		} catch {
+			if self.manager === manager { reportError(error) }
+			return false
+		}
+	}
+
+	public func uninstallSkill(name: String) async -> Bool {
+		guard link.desktop?.workspaceAdmin == true, let manager = try? requireManager(), online else { return false }
+		do {
+			_ = try await manager.request(.skillUninstall, payload: .object(["name": .string(name)]))
+			await loadSkills(cwd: nil)
+			return true
+		} catch {
+			reportError(error)
+			return false
+		}
+	}
+
+	public func toggleSkill(name: String) async -> Bool {
+		guard link.desktop?.workspaceAdmin == true, let manager = try? requireManager(), online else { return false }
+		do {
+			_ = try await manager.request(.skillToggle, payload: .object(["name": .string(name)]))
+			await loadSkills(cwd: nil)
+			return true
+		} catch {
+			reportError(error)
+			return false
+		}
+	}
+
+	public func installMarketSkill(slug: String) async -> Bool {
+		guard link.desktop?.workspaceAdmin == true, let manager = try? requireManager(), online else { return false }
+		do {
+			_ = try await manager.request(.skillInstall, payload: .object(["slug": .string(slug)]))
+			await loadSkills(cwd: nil)
+			return true
+		} catch {
+			reportError(error)
+			return false
+		}
+	}
+
+	public func respondToPlanReview(
+		sessionId: String,
+		requestId: String,
+		decision: String,
+		feedback: String? = nil
+	) async -> Bool {
+		guard link.desktop?.activity == true, let manager = try? requireManager(), online else { return false }
+		guard !requestId.isEmpty, respondingToPlans.insert(requestId).inserted else { return false }
+		defer { if self.manager === manager { respondingToPlans.remove(requestId) } }
+		do {
+			var dict: [String: JSONValue] = [
+				"requestId": .string(requestId),
+				"decision": .string(decision),
+			]
+			if let feedback, !feedback.isEmpty { dict["feedback"] = .string(feedback) }
+			let result = try await manager.request(.sessionPlanRespond, payload: .object(dict), sessionId: resolve(sessionId))
+			return self.manager === manager && result?["responded"]?.boolValue == true
+		} catch {
+			if self.manager === manager { reportError(error) }
+			return false
+		}
+	}
+
+	public func runSessionActivityAction(
+		sessionId: String,
+		action: String,
+		taskId: String? = nil,
+		permissionMode: String? = nil
+	) async -> Bool {
+		guard link.desktop?.activity == true, let manager = try? requireManager(), online else { return false }
+		do {
+			var dict: [String: JSONValue] = ["action": .string(action)]
+			if let taskId, !taskId.isEmpty { dict["taskId"] = .string(taskId) }
+			if let permissionMode, !permissionMode.isEmpty { dict["permissionMode"] = .string(permissionMode) }
+			_ = try await manager.request(.sessionActivityAction, payload: .object(dict), sessionId: resolve(sessionId))
+			return true
+		} catch {
+			reportError(error)
+			return false
+		}
+	}
+
+	public func retrySession(_ sessionId: String) async -> Bool {
+		guard let manager = try? requireManager(), online else { return false }
+		do {
+			_ = try await manager.request(.sessionRetry, sessionId: resolve(sessionId))
+			return true
+		} catch {
+			reportError(error)
+			return false
+		}
+	}
+
+	public func compactSession(_ sessionId: String) async -> Bool {
+		guard let manager = try? requireManager(), online else { return false }
+		do {
+			_ = try await manager.request(.sessionCompact, sessionId: resolve(sessionId))
+			return true
+		} catch {
+			reportError(error)
+			return false
+		}
+	}
+
+	public func retryFailedKnowledge() async -> Bool {
+		guard link.desktop?.knowledge == true, let manager = try? requireManager(), online else { return false }
+		do {
+			_ = try await manager.request(.knowledgeRetry)
+			await refreshKnowledge()
+			return true
+		} catch {
+			reportError(error)
+			return false
+		}
+	}
+
+	public func renameKnowledge(kbId: String, newName: String, relPath: String? = nil) async -> Bool {
+		guard link.desktop?.knowledge == true, let manager = try? requireManager(), online else { return false }
+		do {
+			var dict: [String: JSONValue] = ["kbId": .string(kbId), "newName": .string(newName)]
+			if let relPath, !relPath.isEmpty { dict["relPath"] = .string(relPath) }
+			_ = try await manager.request(.knowledgeRename, payload: .object(dict))
+			await refreshKnowledge()
+			return true
+		} catch {
+			reportError(error)
+			return false
+		}
+	}
+
+	public func uploadKnowledgeFile(kbId: String, name: String, data: Data) async -> Bool {
+		guard link.desktop?.knowledge == true, let manager = try? requireManager(), online else { return false }
+		do {
+			let response = try await RemoteUpload.send(data: data, fields: ["kbId": .string(kbId), "name": .string(name)],
+				chunked: link.desktop?.chunkedUploads == true, channel: { link.channel }) { payload in
+				try await manager.request(.knowledgeUpload, payload: payload)
+			}
+			guard response?["uploaded"]?.boolValue == true else { throw RemoteUploadFailure.invalidTransfer }
+			await refreshKnowledge()
+			return true
+		} catch {
+			reportError(error)
+			return false
+		}
+	}
+
+	public func renameTeamSession(sessionId: String, title: String, coordinationSessionPath: String? = nil) async -> Bool {
+		guard link.desktop?.teams == true, let manager = try? requireManager(), online else { return false }
+		do {
+			var dict: [String: JSONValue] = ["sessionId": .string(sessionId), "title": .string(title)]
+			if let coordinationSessionPath, !coordinationSessionPath.isEmpty {
+				dict["coordinationSessionPath"] = .string(coordinationSessionPath)
+			}
+			_ = try await manager.request(.teamSessionRename, payload: .object(dict))
+			await refreshTeams()
+			return true
+		} catch {
+			reportError(error)
+			return false
+		}
+	}
+
+	public func deleteTeamSession(sessionId: String, coordinationSessionPath: String? = nil) async -> Bool {
+		guard link.desktop?.teams == true, let manager = try? requireManager(), online else { return false }
+		do {
+			var dict: [String: JSONValue] = ["sessionId": .string(sessionId)]
+			if let coordinationSessionPath, !coordinationSessionPath.isEmpty {
+				dict["coordinationSessionPath"] = .string(coordinationSessionPath)
+			}
+			_ = try await manager.request(.teamSessionDelete, payload: .object(dict))
+			await refreshTeams()
+			return true
+		} catch {
+			reportError(error)
+			return false
+		}
+	}
+
+	public func createSpace(name: String) async -> Bool {
+		guard link.desktop?.workspaceAdmin == true, let manager = try? requireManager(), online else { return false }
+		do {
+			_ = try await manager.request(.spaceCreate, payload: .object(["name": .string(name)]))
+			await refreshProjects()
+			return true
+		} catch {
+			reportError(error)
+			return false
+		}
+	}
+
+	public func renameSpace(id: String, name: String) async -> Bool {
+		guard link.desktop?.workspaceAdmin == true, let manager = try? requireManager(), online else { return false }
+		do {
+			_ = try await manager.request(.spaceRename, payload: .object(["id": .string(id), "name": .string(name)]))
+			await refreshProjects()
+			return true
+		} catch {
+			reportError(error)
+			return false
+		}
+	}
+
+	public func deleteSpace(id: String) async -> Bool {
+		guard link.desktop?.workspaceAdmin == true, let manager = try? requireManager(), online else { return false }
+		do {
+			_ = try await manager.request(.spaceDelete, payload: .object(["id": .string(id)]))
+			await refreshProjects()
+			await refreshSessions()
+			return true
+		} catch {
+			reportError(error)
+			return false
+		}
+	}
+
+	public func fetchGitStatus(sessionId: String) async -> RemoteGitStatusResponse {
+		guard let manager, online, link.desktop?.activity == true || link.desktop?.gitDiff == true else { return .empty }
+		do {
+			let result = try await manager.request(.projectGitStatus, sessionId: resolve(sessionId))
+			guard self.manager === manager, !Task.isCancelled else { return .empty }
+			return RemoteAPI.readGitStatus(result)
+		} catch {
+			return .empty
 		}
 	}
 

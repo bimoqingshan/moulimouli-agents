@@ -85,11 +85,16 @@ function resolveKbDir(kbId: string, relPath: string): string {
  * 只读一层目录条目，不递归叶子。
  * 目录节点不带 children（undefined = 未加载），仅带 childCount 供「N 项」展示。
  */
-async function listLevel(absDir: string, relBase: string): Promise<KnowledgeNodeDto[]> {
+async function listLevel(
+	absDir: string,
+	relBase: string,
+	onReadError: "empty" | "throw" = "empty",
+): Promise<KnowledgeNodeDto[]> {
 	let entries: Dirent[];
 	try {
 		entries = await readdir(absDir, { withFileTypes: true });
-	} catch {
+	} catch (error) {
+		if (onReadError === "throw") throw error;
 		return [];
 	}
 	// 同层文件 stat 与子目录浅计数并行：不递归整树。
@@ -171,9 +176,13 @@ export async function listKnowledgeBases(): Promise<KnowledgeBaseDto[]> {
  * 列出某知识库内一层目录内容（relPath 相对 raws/<kb>/，空串 = 库根）。
  * 不递归；目录子节点需再次调用本接口。
  */
-export async function listKnowledgeDir(kbId: string, relPath: string): Promise<KnowledgeNodeDto[]> {
+export async function listKnowledgeDir(
+	kbId: string,
+	relPath: string,
+	onReadError?: "empty" | "throw",
+): Promise<KnowledgeNodeDto[]> {
 	const abs = resolveKbDir(kbId, relPath);
-	return listLevel(abs, relPath);
+	return listLevel(abs, relPath, onReadError);
 }
 
 // ---------- 写 ----------

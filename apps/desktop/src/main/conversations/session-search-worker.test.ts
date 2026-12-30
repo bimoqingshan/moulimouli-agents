@@ -110,7 +110,11 @@ describe("session search worker boundary", () => {
 			const original = await readFile(legacyPath, "utf8");
 			worker = new Worker(join(temporary, "bundle", "worker.mjs"));
 			const activeWorker = worker;
-			const search = (query: string, filters: Omit<DesktopSessionSearchRequest, "query"> = {}) =>
+			const search = (
+				query: string,
+				filters: Omit<DesktopSessionSearchRequest, "query"> = {},
+				visiblePaths?: ReadonlySet<string>,
+			) =>
 				new Promise<DesktopSessionSearchEvent[]>((done, reject) => {
 					const events: DesktopSessionSearchEvent[] = [];
 					const onMessage = (event: DesktopSessionSearchEvent) => {
@@ -127,6 +131,7 @@ describe("session search worker boundary", () => {
 						type: "start",
 						requestId: query,
 						request: { query, ...filters },
+						visiblePaths,
 						sources: [{ cwd: temporary, kind: "project", sessionDir }],
 						roots: [{ cwd: temporary, sessionDir }],
 					} satisfies SessionSearchWorkerRequest);
@@ -145,6 +150,9 @@ describe("session search worker boundary", () => {
 				});
 				expect(reply.match.snippet.length).toBeLessThan(250);
 			}
+			const allowed = mergeSessionSearchResults([], replies).at(-1)!.session.path;
+			const phoneHits = await search("agent-only", { limit: 1 }, new Set([allowed]));
+			expect(phoneHits.flatMap((event) => event.results?.map((hit) => hit.session.path) ?? [])).toEqual([allowed]);
 			for (const query of ["tool-only", "thought-only"]) {
 				expect((await search(query)).flatMap((event) => event.results ?? [])).toEqual([]);
 			}

@@ -1,5 +1,7 @@
 package org.astravia.android.domain.remote
 
+import java.util.TimeZone
+import org.astravia.android.domain.work.AutomationDate
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -11,6 +13,19 @@ import kotlinx.serialization.json.jsonObject
 
 class RemoteAutomationsAndMemoryTest {
     private val json = Json { ignoreUnknownKeys = true }
+
+    @Test
+    fun preservesTheCalendarDayAcrossUtcAndRejectsTheSpringTimeGap() {
+        val asia = TimeZone.getTimeZone("Asia/Shanghai")
+        val eveningUtc = 17 * 3_600_000L
+        val date = AutomationDate.from(eveningUtc, asia)
+        assertEquals(86_400_000L, date.dayUtc)
+        assertEquals(1, date.hour)
+        assertEquals(eveningUtc, date.instant(asia))
+        val pacific = TimeZone.getTimeZone("America/Los_Angeles")
+        // March 8, 2026 at 02:30 jumps to 03:30 in this zone.
+        assertNull(AutomationDate(1_772_928_000_000L, 2, 30).instant(pacific))
+    }
 
     @Test
     fun readsDeviceStatusFlagsForAutomationsAndMemory() {
@@ -57,7 +72,7 @@ class RemoteAutomationsAndMemoryTest {
                 }
                 """.trimIndent(),
             )
-        val tasks = RemoteApi.readAutomationTasks(raw)
+        val tasks = checkNotNull(RemoteApi.readAutomationTasks(raw))
         assertEquals(1, tasks.size)
         assertEquals("Morning Digest", tasks.first().name)
         assertTrue(tasks.first().enabled)

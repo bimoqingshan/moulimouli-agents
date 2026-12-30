@@ -31,23 +31,30 @@ import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.EditNote
+import androidx.compose.material.icons.outlined.Feedback
 import androidx.compose.material.icons.outlined.Lightbulb
+import androidx.compose.material.icons.outlined.PrivacyTip
 import androidx.compose.material.icons.outlined.RocketLaunch
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -60,12 +67,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 import org.astravia.android.app.APP_VERSION
 import org.astravia.android.app.TextScale
 import org.astravia.android.app.ThemeMode
 import org.astravia.android.domain.cloud.AppMode
+import org.astravia.android.domain.cloud.CloudOAuthPkce
 import org.astravia.android.domain.cloud.CloudOnlineDesktop
+import org.astravia.android.domain.cloud.DEFAULT_CLOUD_SERVER_URL
 import org.astravia.android.domain.work.MirrorPreferences
 import org.astravia.android.domain.work.MirrorState
 import org.astravia.android.resources.Res
@@ -74,14 +85,23 @@ import org.astravia.android.resources.appearance_font_small
 import org.astravia.android.resources.appearance_font_standard
 import org.astravia.android.resources.appearance_font_xlarge
 import org.astravia.android.resources.back
+import org.astravia.android.resources.cancel
 import org.astravia.android.resources.cloud_mode_cloud
 import org.astravia.android.resources.cloud_mode_computer
 import org.astravia.android.resources.drawer_automations
 import org.astravia.android.resources.drawer_sign_in
+import org.astravia.android.resources.feedback_placeholder
+import org.astravia.android.resources.feedback_sent
+import org.astravia.android.resources.feedback_submit
+import org.astravia.android.resources.feedback_title
 import org.astravia.android.resources.settings_appearance_font
 import org.astravia.android.resources.settings_computer_remote
 import org.astravia.android.resources.settings_default_launch_mode
 import org.astravia.android.resources.settings_diagnostics_version
+import org.astravia.android.resources.settings_legal_feedback
+import org.astravia.android.resources.settings_legal_privacy_policy
+import org.astravia.android.resources.settings_legal_title
+import org.astravia.android.resources.settings_legal_user_agreement
 import org.astravia.android.resources.settings_manage
 import org.astravia.android.resources.settings_memory
 import org.astravia.android.resources.settings_memory_off
@@ -97,6 +117,7 @@ import org.astravia.android.resources.settings_title
 import org.astravia.android.resources.settings_voice
 import org.astravia.android.resources.work_settings_haptics
 import org.astravia.android.resources.work_settings_live_thinking
+import org.astravia.android.ui.cloud.rememberExternalBrowserLauncher
 import org.astravia.android.ui.design.DoubleLineMenuIcon
 import org.astravia.android.ui.design.MouliBadgeColors
 import org.astravia.android.ui.design.MouliBrandAvatar
@@ -146,10 +167,15 @@ fun SettingsScreen(
     onOpenComputerSettings: () -> Unit = {},
     onOpenAutomations: () -> Unit = {},
     onOpenSearch: () -> Unit = {},
+    cloudServerUrl: String = DEFAULT_CLOUD_SERVER_URL,
+    onSubmitFeedback: suspend (String) -> Unit = {},
 ) {
     val extra = MaterialTheme.astraviaExtra
     val preferences = state.preferences
+    val openBrowser = rememberExternalBrowserLauncher()
+    val scope = rememberCoroutineScope()
     var menuOpen by remember { mutableStateOf(false) }
+    var feedbackOpen by remember { mutableStateOf(false) }
 
     val fontLabel =
         when (textScale) {
@@ -374,8 +400,87 @@ fun SettingsScreen(
                 )
             }
 
+            // Card 6: Legal & Support
+            val legalBase = CloudOAuthPkce.normalizeServerUrl(cloudServerUrl)
+            Text(
+                stringResource(Res.string.settings_legal_title),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 6.dp),
+            )
+            SettingsCard {
+                SettingsNavRow(
+                    leading = { SettingsIconBadge(Icons.Outlined.Description, MouliBadgeColors.Slate) },
+                    title = stringResource(Res.string.settings_legal_user_agreement),
+                    onClick = { openBrowser("$legalBase/user-agreement") },
+                )
+                SettingsRowDivider()
+                SettingsNavRow(
+                    leading = { SettingsIconBadge(Icons.Outlined.PrivacyTip, MouliBadgeColors.Blue) },
+                    title = stringResource(Res.string.settings_legal_privacy_policy),
+                    onClick = { openBrowser("$legalBase/privacy-policy") },
+                )
+                SettingsRowDivider()
+                SettingsNavRow(
+                    leading = { SettingsIconBadge(Icons.Outlined.Feedback, MouliBadgeColors.Orange) },
+                    title = stringResource(Res.string.settings_legal_feedback),
+                    onClick = { feedbackOpen = true },
+                )
+            }
+
             Spacer(Modifier.size(12.dp))
         }
+    }
+
+    if (feedbackOpen) {
+        var feedbackDraft by remember { mutableStateOf("") }
+        var feedbackBusy by remember { mutableStateOf(false) }
+        var feedbackNotice by remember { mutableStateOf<String?>(null) }
+        val sentText = stringResource(Res.string.feedback_sent)
+        AlertDialog(
+            onDismissRequest = { if (!feedbackBusy) feedbackOpen = false },
+            title = { Text(stringResource(Res.string.feedback_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = feedbackDraft,
+                        onValueChange = { feedbackDraft = it; feedbackNotice = null },
+                        placeholder = { Text(stringResource(Res.string.feedback_placeholder)) },
+                        minLines = 3,
+                        maxLines = 6,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    feedbackNotice?.let {
+                        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.workColors.green)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !feedbackBusy && feedbackDraft.isNotBlank(),
+                    onClick = {
+                        val text = feedbackDraft.trim()
+                        feedbackBusy = true
+                        scope.launch {
+                            try {
+                                onSubmitFeedback(text)
+                                feedbackDraft = ""
+                                feedbackNotice = sentText
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Throwable) {
+                                feedbackNotice = e.message
+                            } finally {
+                                feedbackBusy = false
+                            }
+                        }
+                    },
+                ) { Text(stringResource(Res.string.feedback_submit)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { feedbackOpen = false }) { Text(stringResource(Res.string.cancel)) }
+            },
+        )
     }
 }
 

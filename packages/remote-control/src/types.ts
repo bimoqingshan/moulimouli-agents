@@ -16,6 +16,36 @@ export interface RemoteCapabilities {
 	readonly sessionRead: boolean;
 	readonly fileRead?: boolean;
 	readonly fileWrite?: boolean;
+	readonly projectManagement?: boolean;
+	readonly fileReferences?: boolean;
+	readonly goalMode?: boolean;
+	readonly knowledgeBatch?: boolean;
+	readonly queueAttachments?: boolean;
+	readonly automationAbort?: boolean;
+	readonly knowledgeRecords?: boolean;
+	readonly messageDeletion?: boolean;
+	readonly sessionTimeline?: boolean;
+	readonly sessionExport?: boolean;
+	readonly automationBinding?: boolean;
+	readonly sessionAgents?: boolean;
+	readonly automationModels?: boolean;
+	readonly automationCalendar?: boolean;
+	readonly automationAgents?: boolean;
+	readonly automationDedicated?: boolean;
+	readonly automationLatest?: boolean;
+	readonly automationRetarget?: boolean;
+	readonly automationEvents?: boolean;
+	readonly automationProjectHistory?: boolean;
+	readonly automationCron?: boolean;
+	readonly taskOutput?: boolean;
+	readonly fileManagement?: boolean;
+	readonly messageVersions?: boolean;
+	readonly queueEditing?: boolean;
+	readonly teamMembers?: boolean;
+	readonly batchCreate?: boolean;
+	readonly automationManagement?: boolean;
+	readonly approvals?: boolean;
+	readonly gitDiff?: boolean;
 	readonly terminal?: boolean;
 	readonly screen?: boolean;
 	readonly input?: boolean;
@@ -24,6 +54,15 @@ export interface RemoteCapabilities {
 	readonly pluginViews?: boolean;
 	readonly automations?: boolean;
 	readonly memory?: boolean;
+	readonly resources?: boolean;
+	readonly activity?: boolean;
+	readonly knowledge?: boolean;
+	readonly teams?: boolean;
+	readonly batchTasks?: boolean;
+	readonly workspaceAdmin?: boolean;
+	readonly chunkedUploads?: boolean;
+	readonly sessionSearch?: boolean;
+	readonly sessionQueue?: boolean;
 }
 
 /**
@@ -83,6 +122,14 @@ export type RemoteRequestMethod =
 	| "session.create"
 	| "session.open"
 	| "session.history"
+	| "session.search"
+	| "session.queue"
+	| "session.versions"
+	| "session.versions.change"
+	| "session.queue.draft"
+	| "approval.list"
+	| "push.configure"
+	| "approval.respond"
 	| "session.prompt"
 	| "session.upload"
 	| "model.list"
@@ -98,6 +145,31 @@ export type RemoteRequestMethod =
 	| "file.list"
 	| "file.stat"
 	| "file.read"
+	| "file.references"
+	| "session.goal"
+	| "knowledge.batch"
+	| "session.prompt.recalled"
+	| "automation.bind"
+	| "automation.abort"
+	| "knowledge.records"
+	| "session.timeline"
+	| "session.export"
+	| "session.agents"
+	| "session.agent.create"
+	| "automation.models"
+	| "automation.preview"
+	| "automation.dedicate"
+	| "automation.latest"
+	| "automation.retarget"
+	| "session.task.output"
+	| "file.manage"
+	| "file.edit"
+	| "file.save"
+	| "project.git.diff"
+	| "project.catalog"
+	| "project.manage"
+	| "project.git.branches"
+	| "project.git.change"
 	| "screen.subscribe"
 	| "tool.result"
 	| "action.run"
@@ -109,9 +181,48 @@ export type RemoteRequestMethod =
 	| "automation.toggle"
 	| "automation.run"
 	| "automation.create"
+	| "automation.update"
+	| "automation.history"
+	| "automation.project.history"
 	| "automation.delete"
 	| "memory.read"
-	| "memory.write";
+	| "memory.write"
+	| "resource.list"
+	| "session.activity"
+	| "session.activity.action"
+	| "session.plan.respond"
+	| "session.retry"
+	| "session.compact"
+	| "knowledge.list"
+	| "knowledge.dir"
+	| "knowledge.scan"
+	| "knowledge.retry"
+	| "knowledge.create"
+	| "knowledge.rename"
+	| "knowledge.upload"
+	| "knowledge.delete"
+	| "knowledge.read"
+	| "team.catalog"
+	| "team.members.update"
+	| "team.session.get"
+	| "team.session.create"
+	| "team.session.send"
+	| "team.session.abort"
+	| "team.session.rename"
+	| "team.session.delete"
+	| "batch.list"
+	| "batch.create"
+	| "batch.action"
+	| "session.archive"
+	| "session.archived.list"
+	| "session.space"
+	| "space.create"
+	| "space.rename"
+	| "space.delete"
+	| "skill.uninstall"
+	| "skill.toggle"
+	| "skill.install"
+	| "project.git.status";
 
 export interface RemoteRequest {
 	readonly type: "request";
@@ -146,7 +257,9 @@ export type RemoteEventName =
 	/** Sent only to a phone that subscribed with `cursor: true` and draws the pointer itself. */
 	| "screen.cursor"
 	/** The plugin view list changed; sent only to a phone that has asked for `plugin.views`, so released apps never see it (ADR-0173). */
-	| "plugin.views";
+	| "plugin.views"
+	/** Sent only after this phone opts in with automation.list. Contains no task data. */
+	| "automation.changed";
 
 export interface RemoteEvent {
 	readonly type: "event";
@@ -182,7 +295,7 @@ export interface RemoteError {
 		| "forbidden"
 		/** The file is larger than a phone may preview, or a tool result exceeds `REMOTE_MAX_TOOL_RESULT_CHARS`. */
 		| "too_large"
-		/** The file changed between two chunks of one `file.read`, or a `plugin.asset` revision is stale; start again. */
+		/** The file changed before saving, between two chunks of one `file.read`, or a `plugin.asset` revision is stale; start again. */
 		| "file_changed";
 	readonly message: string;
 	readonly retryable: boolean;

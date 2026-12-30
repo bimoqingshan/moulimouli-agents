@@ -147,7 +147,7 @@ class FakeDesktop(private val scope: CoroutineScope) {
     }
 
     /** Journals an event and sends it to every phone that is online. */
-    suspend fun emit(name: RemoteEventName, payload: JsonObject, sessionId: String? = null) {
+    suspend fun emit(name: RemoteEventName, payload: JsonObject? = null, sessionId: String? = null) {
         sequence += 1
         val event = RemoteEvent(eventId = "event-$sequence", sequence = sequence, name = name, sessionId = sessionId, payload = payload)
         journal += event

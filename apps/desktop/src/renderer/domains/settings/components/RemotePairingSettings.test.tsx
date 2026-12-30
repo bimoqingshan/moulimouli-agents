@@ -59,6 +59,10 @@ function installRemotePairing(options: {
 	const createInvite = vi.fn(options.createInvite ?? (async () => inviteState()));
 	const steady = async () => initial;
 	const setDesktopControl = vi.fn(steady);
+	const setFileWrite = vi.fn(steady);
+	const setFileManagement = vi.fn(steady);
+	const setProjectManagement = vi.fn(steady);
+	const setApprovals = vi.fn(steady);
 	const setRelay = vi.fn(async (url: string | undefined) => ({ ...initial, relayBaseUrl: url ?? initial.relayBaseUrl }));
 	const testRelay = vi.fn(async () => "noInviteCodes" as const);
 	const listeners = new Set<(state: RemotePairingState) => void>();
@@ -74,6 +78,10 @@ function installRemotePairing(options: {
 				revokeDevice: vi.fn(steady),
 				renameDevice: vi.fn(steady),
 				setDesktopControl,
+				setFileWrite,
+				setFileManagement,
+				setProjectManagement,
+				setApprovals,
 				setRelay,
 				testRelay,
 				onStateChanged: (listener: (state: RemotePairingState) => void) => {
@@ -87,7 +95,17 @@ function installRemotePairing(options: {
 	const push = (state: RemotePairingState) => {
 		for (const listener of listeners) listener(state);
 	};
-	return { createInvite, push, setDesktopControl, setRelay, testRelay };
+	return {
+		createInvite,
+		push,
+		setDesktopControl,
+		setFileWrite,
+		setFileManagement,
+		setProjectManagement,
+		setApprovals,
+		setRelay,
+		testRelay,
+	};
 }
 
 afterEach(() => {
@@ -314,6 +332,104 @@ describe("远程连接设置", () => {
 		expect(desktop.getAttribute("aria-pressed")).toBe("true");
 		await user.click(desktop);
 		expect(setDesktopControl).toHaveBeenCalledWith("d1", false);
+	});
+
+	it("文件编辑默认关闭，局域网也能单独授权和撤回", async () => {
+		const device = {
+			id: "p1",
+			name: "Phone",
+			claimed: true,
+			online: true,
+			channels: ["lan" as const],
+			desktopControl: false,
+			createdAt: 1,
+		};
+		const initial = { ...inviteState(), cloudEnabled: false, devices: [device] };
+		const { push, setFileWrite, setApprovals, setDesktopControl } = installRemotePairing({ initial });
+		const user = userEvent.setup();
+		render(<RemotePairingSettings />);
+
+		const edit = await screen.findByRole("button", { name: "Phone · remote.devices.fileWrite" });
+		const approve = await screen.findByRole("button", { name: "Phone · remote.devices.approvals" });
+		expect(approve.getAttribute("aria-pressed")).toBe("false");
+		await user.click(approve);
+		expect(setApprovals).toHaveBeenCalledWith("p1", true);
+		expect(setFileWrite).not.toHaveBeenCalled();
+		act(() => push({ ...initial, devices: [{ ...device, approvals: true }] }));
+		expect(approve.getAttribute("aria-pressed")).toBe("true");
+		await user.click(approve);
+		expect(setApprovals).toHaveBeenCalledWith("p1", false);
+		expect(edit.getAttribute("aria-pressed")).toBe("false");
+		await user.click(edit);
+		expect(setFileWrite).toHaveBeenCalledWith("p1", true);
+
+		act(() => push({ ...initial, devices: [{ ...device, online: false, fileWrite: true }] }));
+		expect(edit.getAttribute("aria-pressed")).toBe("true");
+		await user.click(edit);
+		expect(setFileWrite).toHaveBeenCalledWith("p1", false);
+		expect(setDesktopControl).not.toHaveBeenCalled();
+	});
+
+	it("分开确认项目与 Git 管理权限，撤回无需再确认", async () => {
+		const device = {
+			id: "desk",
+			name: "Phone",
+			claimed: true,
+			online: true,
+			channels: ["lan" as const],
+			desktopControl: false,
+			createdAt: 1,
+		};
+		const initial = { ...inviteState(), devices: [device] };
+		const { push, setProjectManagement, setFileWrite } = installRemotePairing({ initial });
+		const user = userEvent.setup();
+		render(<RemotePairingSettings />);
+		const button = await screen.findByRole("button", { name: "Phone · remote.devices.projectManagement" });
+		expect(button.getAttribute("aria-pressed")).toBe("false");
+		await user.click(button);
+		expect(setProjectManagement).not.toHaveBeenCalled();
+		await user.click(await screen.findByRole("button", { name: "remote.devices.cancelGrant" }));
+		expect(setProjectManagement).not.toHaveBeenCalled();
+		await user.click(button);
+		await user.click(await screen.findByRole("button", { name: "remote.devices.allowProjects" }));
+		expect(setProjectManagement).toHaveBeenCalledWith("desk", true);
+		act(() => push({ ...initial, devices: [{ ...device, projectManagement: true }] }));
+		expect(button.getAttribute("aria-pressed")).toBe("true");
+		await user.click(button);
+		expect(setProjectManagement).toHaveBeenCalledWith("desk", false);
+		expect(setFileWrite).not.toHaveBeenCalled();
+	});
+
+	it("requires an explicit grant before the phone can move or trash files", async () => {
+		const device = {
+			id: "desk",
+			name: "Phone",
+			claimed: true,
+			online: true,
+			channels: ["lan" as const],
+			desktopControl: false,
+			createdAt: 1,
+			fileWrite: true,
+		};
+		const initial = { ...inviteState(), devices: [device] };
+		const { push, setProjectManagement, setFileManagement, setFileWrite } = installRemotePairing({ initial });
+		const user = userEvent.setup();
+		render(<RemotePairingSettings />);
+		const button = await screen.findByRole("button", { name: "Phone · remote.devices.fileManagement" });
+		expect(button.getAttribute("aria-pressed")).toBe("false");
+		await user.click(button);
+		expect(await screen.findByText("remote.devices.fileScope")).toBeDefined();
+		await user.click(await screen.findByRole("button", { name: "remote.devices.cancelGrant" }));
+		expect(setFileManagement).not.toHaveBeenCalled();
+		await user.click(button);
+		await user.click(await screen.findByRole("button", { name: "remote.devices.allowFiles" }));
+		expect(setFileManagement).toHaveBeenCalledWith("desk", true);
+		act(() => push({ ...initial, devices: [{ ...device, fileManagement: true }] }));
+		expect(button.getAttribute("aria-pressed")).toBe("true");
+		await user.click(button);
+		expect(setFileManagement).toHaveBeenCalledWith("desk", false);
+		expect(setProjectManagement).not.toHaveBeenCalled();
+		expect(setFileWrite).not.toHaveBeenCalled();
 	});
 
 	it("没连上或没开外网访问时不显示电脑图标", async () => {

@@ -64,15 +64,18 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 import org.astravia.android.domain.cloud.CloudAuthResult
+import org.astravia.android.domain.cloud.CloudOAuthPkce
 import org.astravia.android.resources.Res
 import org.astravia.android.resources.auth_help_server
 import org.astravia.android.resources.auth_hero_badge
 import org.astravia.android.resources.auth_hero_greeting
 import org.astravia.android.resources.auth_password_login_cta
 import org.astravia.android.resources.auth_quick_login_cta
-import org.astravia.android.resources.auth_terms_links
+import org.astravia.android.resources.auth_terms_and
 import org.astravia.android.resources.auth_terms_prefix
+import org.astravia.android.resources.auth_terms_privacy_policy
 import org.astravia.android.resources.auth_terms_required
+import org.astravia.android.resources.auth_terms_user_agreement
 import org.astravia.android.resources.back
 import org.astravia.android.resources.close
 import org.astravia.android.resources.cloud_auth_2fa_code
@@ -124,7 +127,7 @@ fun CloudAuthSheet(
     var nickname by remember { mutableStateOf("") }
     var serverUrl by remember { mutableStateOf(initialServerUrl) }
     var showServer by remember { mutableStateOf(false) }
-    var agreedTerms by remember { mutableStateOf(true) }
+    var agreedTerms by remember { mutableStateOf(false) }
     var twoFactorChallenge by remember { mutableStateOf<String?>(null) }
     var twoFactorCode by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
@@ -553,29 +556,24 @@ fun CloudAuthSheet(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
+                val legalBase =
+                    CloudOAuthPkce.normalizeServerUrl(
+                        serverUrl.trim().takeIf { showServer && it.isNotEmpty() } ?: initialServerUrl,
+                    )
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier =
-                        Modifier
-                            .clickable {
-                                agreedTerms = !agreedTerms
-                                if (agreedTerms && errorMessage == termsRequiredErr) errorMessage = null
-                            }
-                            .padding(vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.padding(vertical = 4.dp),
                 ) {
                     Box(
                         Modifier
                             .size(18.dp)
                             .clip(CircleShape)
-                            .background(if (agreedTerms) primaryInk else Color.Transparent)
-                            .then(
-                                if (!agreedTerms) {
-                                    Modifier.background(MaterialTheme.workColors.card2)
-                                } else {
-                                    Modifier
-                                },
-                            ),
+                            .background(if (agreedTerms) primaryInk else MaterialTheme.workColors.card2)
+                            .clickable {
+                                agreedTerms = !agreedTerms
+                                if (agreedTerms && errorMessage == termsRequiredErr) errorMessage = null
+                            },
                         contentAlignment = Alignment.Center,
                     ) {
                         if (agreedTerms) {
@@ -593,10 +591,23 @@ fun CloudAuthSheet(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Text(
-                        stringResource(Res.string.auth_terms_links),
+                        stringResource(Res.string.auth_terms_user_agreement),
                         style = MaterialTheme.typography.bodySmall,
                         fontWeight = FontWeight.Medium,
-                        color = primaryInk,
+                        color = extra.accentBlue,
+                        modifier = Modifier.clickable { openBrowser("$legalBase/user-agreement") },
+                    )
+                    Text(
+                        stringResource(Res.string.auth_terms_and),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        stringResource(Res.string.auth_terms_privacy_policy),
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium,
+                        color = extra.accentBlue,
+                        modifier = Modifier.clickable { openBrowser("$legalBase/privacy-policy") },
                     )
                 }
                 TextButton(

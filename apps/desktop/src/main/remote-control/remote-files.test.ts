@@ -70,6 +70,17 @@ function harness() {
 }
 
 describe("RemoteFiles", () => {
+	it("reloads a saved preview even when the filesystem reports identical size and time", async () => {
+		const { files, service } = harness();
+		const path = "a.md";
+		files.set(`${CWD}/a.md`, { bytes: Buffer.from("one"), modifiedAt: 1 });
+		const read = async () => Buffer.from((await service.read(CWD, { path, offset: 0 })).data, "base64").toString();
+		expect(await read()).toBe("one");
+		files.set(`${CWD}/a.md`, { bytes: Buffer.from("two"), modifiedAt: 1 });
+		service.invalidate();
+		expect(await read()).toBe("two");
+	});
+
 	it("lists the session directory with canonical paths, hiding dotfiles and secrets", async () => {
 		const { files, service } = harness();
 		files.set(`${CWD}/report.html`, { bytes: Buffer.from("<p>hi</p>"), modifiedAt: 7 });

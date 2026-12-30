@@ -2,15 +2,13 @@ import Foundation
 import UserNotifications
 import AstraviaKit
 
-/// Tells the user about sessions while Astravia is not in front: a local
-/// notification per session, the number waiting on the icon badge, and the
-/// Live Activity. Nothing goes through Apple's push service, so this only works
-/// while iOS lets the app run: shortly after it leaves the screen, and when a
-/// background refresh wakes it.
+/// Local notifications remain available without remote delivery. Badges and Live Activities
+/// always follow the connected desktop.
 @Observable
 final class SessionNotifier: NSObject, SessionSignals {
 	/// A session the user tapped a notification or the Live Activity for; the root view opens it.
 	var requestedSession: String?
+	var requestedPush: RemotePush?
 
 	@ObservationIgnored private let center = UNUserNotificationCenter.current()
 	@ObservationIgnored private let activity = LiveActivityController()
@@ -28,10 +26,12 @@ final class SessionNotifier: NSObject, SessionSignals {
 	}
 
 	func alert(_ alert: SessionAlert) {
+		guard !DesktopPush.shared.active else { return }
 		let content = UNMutableNotificationContent()
 		content.title = alert.title
 		switch alert.kind {
 		case .needsInput: content.body = alert.detail.map(L10n.Notify.needsInputDetail) ?? L10n.Notify.needsInput
+		case .planReview: content.body = L10n.MouliUI.reviewPlan
 		case .finished: content.body = L10n.Notify.finished
 		case .failed: content.body = L10n.Notify.failed
 		}
@@ -71,7 +71,12 @@ final class SessionNotifier: NSObject, SessionSignals {
 extension SessionNotifier: UNUserNotificationCenterDelegate {
 	// Called off the main thread, so neither method may inherit the main actor.
 	nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
-		guard let sessionId = response.notification.request.content.userInfo[Self.sessionKey] as? String else { return }
+		let info = response.notification.request.content.userInfo
+		if let data = info["remote"] as? [String: String], let push = RemotePush(data) {
+			await MainActor.run { requestedPush = push }
+			return
+		}
+		guard let sessionId = info[Self.sessionKey] as? String else { return }
 		await MainActor.run { requestedSession = sessionId }
 	}
 

@@ -50,6 +50,7 @@ class AppContainer(
             scope = scope,
         ),
 ) {
+    val push = DesktopPush(scope, cloud, mirror)
     private val _visible = MutableStateFlow(false)
     private var screensOnView = 0
 

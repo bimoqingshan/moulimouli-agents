@@ -24,6 +24,7 @@ import {
 	ASTRAVIA_BRANCH_PREFIX,
 	branchDirName,
 	decideApply,
+	type GitHubRepo,
 	isInside,
 	looksBinary,
 	type PendingFile,
@@ -138,6 +139,7 @@ export async function checkoutProjectBranch(input: {
 	branch: string;
 	create?: boolean;
 	startPoint?: string;
+	protectIgnored?: boolean;
 }): Promise<{ branch: string }> {
 	const checkout = await locate(input.projectCwd);
 	if (!checkout) throw new Error("Not a Git repository");
@@ -149,10 +151,11 @@ export async function checkoutProjectBranch(input: {
 	if (elsewhere) {
 		throw new Error(`Branch '${branch}' is already checked out in another worktree: ${elsewhere.path}`);
 	}
+	const checkoutArgs = input.protectIgnored ? ["checkout", "--no-overwrite-ignore"] : ["checkout"];
 	if (input.create) {
-		await gitOk(checkout.toplevel, ["checkout", "-b", branch, input.startPoint?.trim() || "HEAD"]);
+		await gitOk(checkout.toplevel, [...checkoutArgs, "-b", branch, input.startPoint?.trim() || "HEAD"]);
 	} else {
-		await gitOk(checkout.toplevel, ["checkout", branch]);
+		await gitOk(checkout.toplevel, [...checkoutArgs, branch]);
 	}
 	notifyChanged();
 	return { branch };
@@ -611,7 +614,10 @@ export interface ApplyToProjectResult {
  * file with a three-way merge. Only working-tree files are written: the project
  * directory's branch and index stay as they are.
  */
-export async function applyWorktreeToProject(worktreePath: string): Promise<ApplyToProjectResult> {
+export async function applyWorktreeToProject(
+	worktreePath: string,
+	preflight?: (project: string, worktree: string, paths: readonly string[]) => Promise<void>,
+): Promise<ApplyToProjectResult> {
 	const checkout = await locate(worktreePath);
 	if (!checkout || checkout.toplevel === checkout.main) throw new Error(`Not a worktree: ${worktreePath}`);
 	const worktree = checkout.toplevel;
@@ -626,6 +632,11 @@ export async function applyWorktreeToProject(worktreePath: string): Promise<Appl
 		const tree = await snapshotTree(worktree, temp);
 		const changes = parseRawDiff(
 			await gitOk(worktree, ["diff-tree", "-r", "-z", "--raw", "--no-renames", base, tree]),
+		);
+		await preflight?.(
+			project,
+			worktree,
+			changes.map((change) => change.path),
 		);
 		for (const change of changes) {
 			if (change.mode === "120000" || change.mode === "160000") {
@@ -896,11 +907,13 @@ export interface PullRequestWorktreeResult extends CreatedWorktreeResult {
 export async function createPullRequestWorktree(
 	input: { projectCwd: string; number: number },
 	sources: PullRequestSources = defaultSources,
+	authorize?: (source: GitHubRepo) => Promise<void>,
 ): Promise<PullRequestWorktreeResult> {
 	const checkout = await locate(input.projectCwd);
 	if (!checkout) throw new Error("Not a Git repository");
 	const github = await githubOf(checkout);
 	if (!github) throw new Error("This repository has no GitHub remote");
+	await authorize?.(github);
 	const repo = `${github.owner}/${github.repo}`;
 	const fromGh = await sources.gh(
 		["pr", "view", String(input.number), "--repo", repo, "--json", PR_FIELDS],
@@ -929,6 +942,7 @@ export async function createPullRequestWorktree(
 		};
 	}
 
+	await authorize?.(github);
 	let start: string;
 	if (sameRepo) {
 		const tracking = `refs/remotes/${github.remote}/${pr.headRef}`;
@@ -939,6 +953,7 @@ export async function createPullRequestWorktree(
 		start = (await gitOk(checkout.main, ["rev-parse", "FETCH_HEAD"])).trim();
 	}
 	const exists = await branchExists(checkout.main, branch);
+	await authorize?.(github);
 	const target = await addWorktree(
 		checkout,
 		branch,

@@ -58,6 +58,10 @@ import org.astravia.android.resources.abilities_tab_market
 import org.astravia.android.resources.abilities_title
 import org.astravia.android.resources.abilities_use_now
 import org.astravia.android.resources.back
+import org.astravia.android.resources.skill_disabled
+import org.astravia.android.resources.skill_enabled
+import org.astravia.android.resources.skill_install_to_computer
+import org.astravia.android.resources.skill_uninstall
 import org.astravia.android.ui.design.MouliBadgeColors
 import org.astravia.android.ui.design.SettingsIconBadge
 import org.astravia.android.ui.design.withUniqueKeys
@@ -75,6 +79,9 @@ fun AbilitiesScreen(
     onLoadComputerSkills: () -> Unit,
     onUseMarketAbility: (CloudMarketSkill) -> Unit,
     onUseComputerSkill: (String) -> Unit,
+    onUninstallComputerSkill: ((String) -> Unit)? = null,
+    onToggleComputerSkill: ((String) -> Unit)? = null,
+    onInstallMarketSkill: ((String) -> Unit)? = null,
 ) {
     var tab by remember { mutableStateOf(AbilitiesTab.Market) }
     var typeFilter by remember { mutableStateOf("all") }
@@ -215,6 +222,15 @@ fun AbilitiesScreen(
                                         ).joinToString(" · ")
                                     Text(meta, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
+                                if (onInstallMarketSkill != null && workState.paired && workState.online && workState.link.desktop?.workspaceAdmin == true && item.type.equals("skill", ignoreCase = true)) {
+                                    androidx.compose.material3.OutlinedButton(
+                                        onClick = { onInstallMarketSkill(item.slug) },
+                                        shape = RoundedCornerShape(18.dp),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                    ) {
+                                        Text(stringResource(Res.string.skill_install_to_computer), style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
                                 Button(
                                     onClick = { onUseMarketAbility(item) },
                                     shape = RoundedCornerShape(18.dp),
@@ -254,7 +270,11 @@ fun AbilitiesScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
-                                SettingsIconBadge(Icons.Outlined.Layers, MouliBadgeColors.Blue, size = 36.dp)
+                                SettingsIconBadge(
+                                    Icons.Outlined.Layers,
+                                    if (skill.enabled) MouliBadgeColors.Blue else MouliBadgeColors.Slate,
+                                    size = 36.dp,
+                                )
                                 Column(Modifier.weight(1f)) {
                                     Text(skill.displayName, fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold)
                                     if (skill.description.isNotBlank()) {
@@ -265,6 +285,24 @@ fun AbilitiesScreen(
                                             maxLines = 2,
                                             overflow = TextOverflow.Ellipsis,
                                         )
+                                    }
+                                    if (skill.source.isNotBlank()) {
+                                        val stateLabel =
+                                            stringResource(
+                                                if (skill.enabled) Res.string.skill_enabled else Res.string.skill_disabled,
+                                            )
+                                        Text("${skill.source} · $stateLabel", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                                if (onToggleComputerSkill != null && workState.link.desktop?.workspaceAdmin == true && skill.source != "builtin") {
+                                    androidx.compose.material3.Switch(
+                                        checked = skill.enabled,
+                                        onCheckedChange = { onToggleComputerSkill(skill.name) },
+                                    )
+                                }
+                                if (onUninstallComputerSkill != null && workState.link.desktop?.workspaceAdmin == true && skill.source != "builtin") {
+                                    androidx.compose.material3.TextButton(onClick = { onUninstallComputerSkill(skill.name) }) {
+                                        Text(stringResource(Res.string.skill_uninstall), color = MaterialTheme.colorScheme.error)
                                     }
                                 }
                                 Button(

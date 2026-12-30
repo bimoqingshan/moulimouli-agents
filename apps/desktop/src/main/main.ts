@@ -915,12 +915,14 @@ if (!gotSingleLock) {
 							}),
 					},
 			{
+				approvals: actionApprovalBroker,
 				get: (actionId) => actionSystem.catalog.get(actionId),
 				run: (actionId, input, context) => actionSystem.runtime.run(actionId, input, context),
 			},
 			process.env.ASTRAVIA_REMOTE_RELAY_BASE_URL ? [] : LEGACY_REMOTE_RELAY_BASE_URLS,
 			remotePluginViews,
 			schedulerService,
+			batchTaskService,
 		);
 
 		remoteAccountPresence = new RemoteAccountPresence({

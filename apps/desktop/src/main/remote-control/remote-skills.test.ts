@@ -27,7 +27,22 @@ describe("toRemoteSkillOptions", () => {
 			description: "weekly description",
 			type: "skill",
 			source: "user",
+			enabled: true,
 		});
+	});
+
+	it("distinguishes selectable skills from installed but disabled entries", () => {
+		const disabled = { version: "1", installedAt: "2026-01-01", enabled: false, source: "market" as const };
+		const options = toRemoteSkillOptions(
+			[skill("review"), skill("weekly")],
+			{},
+			{
+				weekly: { ...disabled, name: "weekly" },
+				export: { ...disabled, name: "export", alias: "Export", marketDescription: "Save output" },
+			},
+		);
+		expect(options.filter((option) => option.enabled).map((option) => option.name)).toEqual(["review"]);
+		expect(options.filter((option) => !option.enabled).map((option) => option.name)).toEqual(["weekly", "export"]);
 	});
 
 	it("sends the display name as alias only when it differs, and trims long descriptions", () => {

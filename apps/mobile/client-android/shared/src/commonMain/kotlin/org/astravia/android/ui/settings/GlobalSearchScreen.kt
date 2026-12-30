@@ -25,6 +25,8 @@ import androidx.compose.material.icons.outlined.DesktopWindows
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -39,20 +41,28 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 import org.jetbrains.compose.resources.stringResource
 import org.astravia.android.domain.cloud.CloudConversationSummary
 import org.astravia.android.domain.remote.RemoteProjectSummary
+import org.astravia.android.domain.remote.RemoteSessionSearch
 import org.astravia.android.domain.remote.RemoteSessionSummary
+import org.astravia.android.domain.work.desktopSearchHits
 import org.astravia.android.resources.Res
 import org.astravia.android.resources.back
 import org.astravia.android.resources.close
 import org.astravia.android.resources.cloud_chat_untitled
 import org.astravia.android.resources.search_empty_prompt
 import org.astravia.android.resources.search_no_results
+import org.astravia.android.resources.search_computer_failed
+import org.astravia.android.resources.search_computer_more
+import org.astravia.android.resources.search_computer_limit
+import org.astravia.android.resources.files_retry
 import org.astravia.android.resources.search_placeholder
 import org.astravia.android.resources.search_tab_all
 import org.astravia.android.resources.search_tab_cloud
@@ -75,7 +85,7 @@ private sealed interface SearchHit {
         override val key: String = "cloud:${conv.id}"
     }
 
-    data class Session(val session: RemoteSessionSummary) : SearchHit {
+    data class Session(val session: RemoteSessionSummary, val snippet: String) : SearchHit {
         override val key: String = "session:${session.id}"
     }
 
@@ -93,6 +103,8 @@ fun GlobalSearchScreen(
     onOpenCloudConversation: (String) -> Unit,
     onOpenDesktopSession: (String) -> Unit,
     onOpenProject: (String) -> Unit,
+    desktopId: String? = null,
+    onSearchDesktop: suspend (String, String) -> RemoteSessionSearch? = { _, _ -> null },
 ) {
     var query by remember { mutableStateOf("") }
     var tab by remember { mutableStateOf(SearchTab.All) }
@@ -102,8 +114,24 @@ fun GlobalSearchScreen(
         runCatching { focusRequester.requestFocus() }
     }
 
+    val term = query.trim()
+    val target = desktopId?.takeIf { term.isNotEmpty() && (tab == SearchTab.All || tab == SearchTab.Computer) }
+    val tooLong = target != null && term.length > RemoteSessionSearch.QUERY_LIMIT
+    var retry by remember(term, target) { mutableStateOf(0) }
+    // Each request owns its own state, so a late response cannot populate another search or computer.
+    var remote by remember(term, target, retry) { mutableStateOf<RemoteSessionSearch?>(null) }
+    var searching by remember(term, target, retry) { mutableStateOf(target != null && !tooLong) }
+    LaunchedEffect(term, target, retry) {
+        if (target != null && !tooLong) {
+            delay(300)
+            remote = onSearchDesktop(term, target)
+            searching = false
+        }
+    }
+    val failed = target != null && !tooLong && !searching && remote == null
+
     val hits =
-        remember(query, tab, conversations, sessions, projects) {
+        remember(query, tab, conversations, sessions, projects, remote) {
             val q = query.trim().lowercase()
             if (q.isEmpty()) return@remember emptyList<SearchHit>()
             buildList {
@@ -113,11 +141,7 @@ fun GlobalSearchScreen(
                     }.forEach { add(SearchHit.Cloud(it)) }
                 }
                 if (tab == SearchTab.All || tab == SearchTab.Computer) {
-                    sessions.filter {
-                        it.title.lowercase().contains(q) ||
-                            it.preview.orEmpty().lowercase().contains(q) ||
-                            it.projectName.lowercase().contains(q)
-                    }.forEach { add(SearchHit.Session(it)) }
+                    desktopSearchHits(term, sessions, remote).forEach { add(SearchHit.Session(it.session, it.snippet)) }
                 }
                 if (tab == SearchTab.All || tab == SearchTab.Projects) {
                     projects.filter {
@@ -160,7 +184,7 @@ fun GlobalSearchScreen(
                 },
                 singleLine = true,
                 shape = RoundedCornerShape(18.dp),
-                modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
+                modifier = Modifier.fillMaxWidth().focusRequester(focusRequester).testTag("search.query"),
             )
             Picker(
                 listOf(
@@ -169,6 +193,25 @@ fun GlobalSearchScreen(
                     Segment(stringResource(Res.string.search_tab_computer), tab == SearchTab.Computer, "search.computer") { tab = SearchTab.Computer },
                     Segment(stringResource(Res.string.search_tab_projects), tab == SearchTab.Projects, "search.projects") { tab = SearchTab.Projects },
                 ),
+            )
+        }
+
+        when {
+            searching -> LinearProgressIndicator(Modifier.fillMaxWidth().testTag("search.loading"))
+            failed -> Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(stringResource(Res.string.search_computer_failed), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                TextButton(onClick = { retry++ }, modifier = Modifier.testTag("search.retry")) {
+                    Text(stringResource(Res.string.files_retry))
+                }
+            }
+            tooLong || remote?.hasMore == true -> Text(
+                if (tooLong) stringResource(Res.string.search_computer_limit, RemoteSessionSearch.QUERY_LIMIT)
+                else stringResource(Res.string.search_computer_more, RemoteSessionSearch.LIMIT),
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(horizontal = 16.dp),
             )
         }
 
@@ -182,6 +225,7 @@ fun GlobalSearchScreen(
                     )
                 }
             }
+            hits.isEmpty() && (searching || failed || tooLong) -> Unit
             hits.isEmpty() -> {
                 Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
                     Text(
@@ -193,7 +237,7 @@ fun GlobalSearchScreen(
             }
             else -> {
                 LazyColumn(
-                    Modifier.fillMaxSize().navigationBarsPadding(),
+                    Modifier.fillMaxSize().navigationBarsPadding().testTag("search.results"),
                     contentPadding = PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
@@ -244,12 +288,20 @@ fun GlobalSearchScreen(
                                         SettingsIconBadge(Icons.Outlined.DesktopWindows, MouliBadgeColors.Teal, size = 34.dp)
                                         Column(Modifier.weight(1f)) {
                                             Text(
-                                                hit.session.title.ifBlank { hit.session.preview.orEmpty() },
+                                                hit.session.title.ifBlank { hit.session.preview.orEmpty() }.ifBlank { stringResource(Res.string.cloud_chat_untitled) },
                                                 fontSize = 15.5.sp,
                                                 fontWeight = FontWeight.Medium,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
                                             )
+                                            if (hit.snippet.isNotBlank()) {
+                                                Text(
+                                                    hit.snippet,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    maxLines = 3,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
                                             Text(
                                                 hit.session.projectName,
                                                 style = MaterialTheme.typography.bodySmall,

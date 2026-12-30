@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -15,6 +16,8 @@ import org.junit.Rule
 import org.junit.runner.RunWith
 import org.astravia.android.app.ThemeMode
 import org.astravia.android.core.nowEpochMs
+import org.astravia.android.domain.remote.RemoteAgentProfileSummary
+import org.astravia.android.domain.remote.RemoteDeviceStatus
 import org.astravia.android.domain.remote.RemoteModelOption
 import org.astravia.android.domain.remote.RemoteProjectSummary
 import org.astravia.android.domain.remote.RemoteSessionStatus
@@ -47,6 +50,83 @@ class NewSessionScreenTest {
             projects = listOf(RemoteProjectSummary("/conv", "对话", "conversation", 1), RemoteProjectSummary("/code/astravia", "astravia", "project", 2)),
             newSessionModels = listOf(RemoteModelOption("zai/glm-5", "GLM 5", "zai", listOf("none", "max"), supportsImage = false)),
         )
+
+    @Test
+    fun startsANewProjectGoalFromTheSameDraft() {
+        val current = online.copy(
+            link = LinkSnapshot(LinkStatus.Online, peerOnline = true,
+                desktop = RemoteDeviceStatus("desk", null, emptyList(), false, 0, goalMode = true)),
+        )
+        var draft by mutableStateOf(PromptDraft())
+        var started: NewSessionStart? = null
+        val place = ProjectScope.Project("/code/astravia")
+        composeRule.setContent {
+            AstraviaTheme(ThemeMode.Light) {
+                NewSessionScreen(current, draft, { draft = it }, place, null, {}, { started = it }, {}, {})
+            }
+        }
+        composeRule.onNodeWithTag("chat.goal").performClick()
+        composeRule.onNodeWithTag("goal.objective").performTextInput("Publish docs")
+        composeRule.onNodeWithTag("goal.done").performClick()
+        composeRule.runOnIdle { assertEquals("Publish docs", draft.text) }
+        composeRule.onNodeWithTag("chat.goal").performClick()
+        composeRule.onNodeWithTag("goal.start").performClick()
+        composeRule.runOnIdle {
+            assertEquals(NewSessionStart(PromptDraft("Publish docs"), place, ModelChoice(), asGoal = true), started)
+        }
+    }
+
+    @Test
+    fun retriesTheExpertLibrarySearchesDescriptionsAndStartsInTheSelectedProject() {
+        val current = online.copy(
+            link = LinkSnapshot(LinkStatus.Online, peerOnline = true,
+                desktop = RemoteDeviceStatus("desk", null, emptyList(), false, 0, sessionAgents = true)),
+        )
+        val writer = RemoteAgentProfileSummary("editor", "Reviewer", description = "Polish text", libraryHandle = "review")
+        var draft by mutableStateOf(PromptDraft("Check docs"))
+        var started: NewSessionStart? = null
+        var ready = false
+        val place = ProjectScope.Project("/code/astravia")
+        composeRule.setContent {
+            AstraviaTheme(ThemeMode.Light) {
+                NewSessionScreen(current, draft, { draft = it }, place, null, {}, { started = it }, {}, {},
+                    onLoadAgents = { if (!ready) null else listOf(writer, RemoteAgentProfileSummary("other", "Other", libraryHandle = "other")) },
+                )
+            }
+        }
+        composeRule.onNodeWithTag("newSession.agent").performClick()
+        composeRule.runOnIdle { ready = true }
+        composeRule.onNodeWithTag("sessionAgent.retry").performClick()
+        composeRule.onNodeWithTag("sessionAgent.search").performTextInput("polish")
+        composeRule.onNodeWithTag("sessionAgent.other").assertDoesNotExist()
+        composeRule.onNodeWithTag("sessionAgent.editor").performClick()
+        composeRule.onNodeWithTag("newSession.agent").performClick()
+        composeRule.onNodeWithTag("sessionAgent.search").performTextInput("@REVIEW")
+        composeRule.onNodeWithTag("sessionAgent.other").assertDoesNotExist()
+        composeRule.onNodeWithTag("sessionAgent.editor").assertIsSelected().performClick()
+        composeRule.onNodeWithText("Reviewer").assertIsDisplayed()
+        composeRule.onNodeWithTag("composer.send").performClick()
+        composeRule.runOnIdle { assertEquals(NewSessionStart(PromptDraft("Check docs"), place, ModelChoice(), agent = writer), started) }
+    }
+
+    @Test
+    fun failedExpertSelectionCanBeClearedWithoutLosingThePrompt() {
+        val expert = RemoteAgentProfileSummary("a", "Reviewer", libraryHandle = "review")
+        val previous = NewSessionStart(PromptDraft("Keep draft"), ProjectScope.Conversations(), ModelChoice(), agent = expert)
+        var draft by mutableStateOf(PromptDraft())
+        var started: NewSessionStart? = null
+        composeRule.setContent {
+            AstraviaTheme(ThemeMode.Light) {
+                NewSessionScreen(online, draft, { draft = it }, previous.target, previous, {}, { started = it }, {}, {}, onLoadAgents = { null })
+            }
+        }
+        composeRule.onNodeWithText("Reviewer").assertIsDisplayed()
+        composeRule.onNodeWithTag("newSession.agent").performClick()
+        composeRule.onNodeWithTag("sessionAgent.plain").performClick()
+        composeRule.onNodeWithTag("newSession.agent").assertDoesNotExist()
+        composeRule.onNodeWithTag("composer.send").performClick()
+        composeRule.runOnIdle { assertEquals(previous.copy(agent = null), started) }
+    }
 
     @Test
     fun startsInTheChosenProjectOnTheChosenModel() {

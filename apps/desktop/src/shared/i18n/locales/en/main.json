@@ -67,6 +67,16 @@
 		"remoteScreenPermissionBoth": "{{device}} opened the remote desktop, but MouliMouli does not have Screen Recording or Accessibility permission yet. Click to grant them, then restart MouliMouli."
 	},
 	"remote": {
+		"openFolder": "Choose a project folder for your paired phone",
+		"importProject": "Choose a trusted project archive to import for your paired phone",
+		"exportProject": "Your paired phone requested a backup of all files in {{source}}. Select a safe destination.",
+		"prTitle": "Check out {{repo}} #{{number}} for the paired phone?",
+		"prDetail": "This will use GitHub and Git on this computer to fetch code and open a worktree under {{cwd}}. Only proceed if you trust this code and your local hooks.",
+		"allowPullRequest": "Create worktree",
+		"cloneTitle": "Allow the paired phone to clone this repository?",
+		"cloneDetail": "Only approve a repository you trust. Git will use this computer’s configuration and credentials.\n\n{{url}}\n→ {{target}}",
+		"declineClone": "Decline",
+		"confirmClone": "Clone and open",
 		"conversationProject": "Conversations",
 		"lanPortUnavailable": "Could not listen on the LAN port: {{detail}}"
 	},
@@ -206,6 +216,13 @@
 		"extractFailed": "Extraction failed: {{message}}"
 	},
 	"gitClone": {
+		"invalidParameters": "Invalid clone request",
+		"invalidUrl": "Invalid repository URL",
+		"invalidName": "Cannot determine the folder name from this URL",
+		"invalidTarget": "The destination folder does not exist",
+		"exists": "Folder already exists: {{target}}",
+		"unavailable": "Git was not found",
+		"cancelled": "Clone cancelled",
 		"exitCode": "git exited with code {{code}}"
 	},
 	"knowledgeBase": {

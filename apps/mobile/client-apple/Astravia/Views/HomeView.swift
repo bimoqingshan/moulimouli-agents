@@ -15,6 +15,7 @@ struct HomeView: View {
 	@State private var searchActive = false
 	/// The session whose delete is waiting on confirmation.
 	@State private var deleting: RemoteSessionSummary?
+	@State private var scheduling: RemoteSessionSummary?
 	@State private var depth = ScrollDepth()
 
 	/// Searching folds the top bar and the ways in away and lists matching projects, from the first tap until cancelled.
@@ -35,7 +36,7 @@ struct HomeView: View {
 				}
 			}
 			Section {
-				SessionCardRows(rows: rows, deleting: $deleting)
+				SessionCardRows(rows: rows, deleting: $deleting, scheduling: $scheduling)
 				if rows.isEmpty { emptyState }
 			} header: {
 				FilterBar(filter: $filter).pinnedFilterHeader(depth)
@@ -53,6 +54,7 @@ struct HomeView: View {
 		.animation(.snappy, value: searching)
 		.refreshable { await model.refreshSessions() }
 		.sessionDeleteDialog($deleting, model: model)
+		.sessionAutomationEditor($scheduling, model: model)
 		// The title only names the page for Back and VoiceOver.
 		.navigationTitle(L10n.Home.title)
 		.toolbarVisibility(.hidden, for: .navigationBar)

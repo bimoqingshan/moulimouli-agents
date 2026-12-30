@@ -67,8 +67,9 @@ describe("Desktop Coding Agent function source", () => {
 	it("binds Sandbox authorization without exposing the product protocol to Runtime", async () => {
 		const source = createDesktopCodingAgentFunctionSource({ logger: TEST_LOGGER });
 		expect(source.has(CODING_AGENT_SANDBOX_AUTHORIZATION_FUNCTION)).toBe(false);
-		const handler = vi.fn(async () => "allow_once" as const);
-		const unregister = getDesktopSandboxAuthorizationBroker().setInteractiveHandler(handler);
+		const broker = getDesktopSandboxAuthorizationBroker();
+		const handler = vi.fn(({ requestId }: { requestId: string }) => broker.respond(requestId, "allow_once"));
+		const unregister = broker.setPresenter({ present: handler, resolved: vi.fn() });
 		disposals.push(unregister);
 		expect(source.has(CODING_AGENT_SANDBOX_AUTHORIZATION_FUNCTION)).toBe(true);
 		const request = {
@@ -88,7 +89,7 @@ describe("Desktop Coding Agent function source", () => {
 		await expect(source.invoke(CODING_AGENT_SANDBOX_AUTHORIZATION_FUNCTION, request, signal)).resolves.toBe(
 			"allow_once",
 		);
-		expect(handler).toHaveBeenCalledWith(request, signal);
+		expect(handler).toHaveBeenCalledWith(request);
 		unregister();
 		expect(source.has(CODING_AGENT_SANDBOX_AUTHORIZATION_FUNCTION)).toBe(false);
 	});

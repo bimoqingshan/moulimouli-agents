@@ -20,6 +20,17 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import org.astravia.android.app.PushProblem
+import org.astravia.android.ui.LocalAppContainer
+import org.astravia.android.resources.push_title
+import org.astravia.android.resources.push_detail
+import org.astravia.android.resources.push_pending
+import org.astravia.android.resources.push_permission
+import org.astravia.android.resources.push_connect
+import org.astravia.android.resources.push_unavailable
+import org.astravia.android.resources.push_failed
+import org.astravia.android.resources.push_remove_failed
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -92,7 +103,35 @@ fun NotificationSettingsScreen(
             modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp).semantics { heading() },
         )
         Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(FormMetrics.SectionGap)) {
-            if (!backgroundLink) {
+            val container = LocalAppContainer.current
+            val cloud by container.cloud.state.collectAsState()
+            val push by container.push.state.collectAsState()
+            val access = rememberNotificationAccess { granted ->
+                if (granted) container.push.setEnabled(true) else container.push.denied()
+            }
+            Section {
+                toggle(
+                    stringResource(Res.string.push_title),
+                    cloud.pushRoute != null,
+                    { enabled ->
+                        if (!push.busy) {
+                            if (enabled && !access.granted) access.request() else container.push.setEnabled(enabled)
+                        }
+                    },
+                    supporting = stringResource(
+                        when (push.problem) {
+                            PushProblem.Permission -> Res.string.push_permission
+                            PushProblem.Connect -> Res.string.push_connect
+                            PushProblem.Unavailable -> Res.string.push_unavailable
+                            PushProblem.Removal -> Res.string.push_remove_failed
+                            PushProblem.Failed -> Res.string.push_failed
+                            null -> if (push.busy) Res.string.push_pending else Res.string.push_detail
+                        },
+                    ),
+                    tag = "notifications.push",
+                )
+            }
+            if (!backgroundLink && cloud.pushRoute == null) {
                 Section {
                     custom {
                         Text(

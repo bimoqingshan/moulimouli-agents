@@ -2,6 +2,30 @@ import Foundation
 import Testing
 @testable import AstraviaKit
 
+@Suite struct GitDiffPresentationTests {
+	@Test func noPatchDistinguishesSizeLimitFromBinaryAndUnchangedFiles() {
+		func diff(_ text: String = "", truncated: Bool = false, binary: Bool = false) -> RemoteGitDiff {
+			RemoteGitDiff(path: "file", staged: text, unstaged: "", binary: binary, truncated: truncated)
+		}
+		#expect(diff(truncated: true).emptyMessage == L10n.Files.tooLarge)
+		#expect(diff(binary: true).emptyMessage == L10n.Files.gitBinary)
+		#expect(diff().emptyMessage == L10n.Files.gitEmpty)
+		#expect(diff("+new", truncated: true).emptyMessage == nil)
+	}
+
+	@Test func highlightsUseTextViewOffsetsAndGroupConsecutiveLines() {
+		let patch = "diff --git a/文 b/文\n@@ -1 +1 @@\n-旧🙂\r\n+新\n+more\n unchanged\n-last"
+		var styles: [RemoteGitDiff.LineStyle] = []
+		var runs: [String] = []
+		RemoteGitDiff.highlight(patch) { style, range in
+			styles.append(style)
+			runs.append((patch as NSString).substring(with: range))
+		}
+		#expect(styles == [.hunk, .deletion, .addition, .deletion])
+		#expect(runs == ["@@ -1 +1 @@\n", "-旧🙂\r\n", "+新\n+more\n", "-last"])
+	}
+}
+
 @Suite struct ReplyLinkTests {
 	private func classify(_ text: String) -> ReplyLink {
 		ReplyLink.classify(URL(string: text)!)

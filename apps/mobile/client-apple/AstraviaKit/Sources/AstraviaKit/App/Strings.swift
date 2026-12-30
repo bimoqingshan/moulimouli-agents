@@ -19,6 +19,668 @@ public enum L10n {
 		locale = language.map(Locale.init(identifier:)) ?? .current
 	}
 
+	public enum Approvals {
+		public static var title: String { tr("approvals.title") }
+		public static var sandbox: String { tr("approvals.sandbox") }
+		public static var action: String { tr("approvals.action") }
+		public static var mcp: String { tr("approvals.mcp") }
+		public static var desktopOnly: String { tr("approvals.desktopOnly") }
+		public static var scope: String { tr("approvals.scope") }
+		public static var target: String { tr("approvals.target") }
+		public static var approve: String { tr("approvals.approve") }
+		public static var submit: String { tr("approvals.submit") }
+		public static var deny: String { tr("approvals.deny") }
+		public static var empty: String { tr("approvals.empty") }
+		public static var invalid: String { tr("approvals.invalid") }
+		public static var loadError: String { tr("approvals.loadError") }
+		public static var sendError: String { tr("approvals.sendError") }
+		public static var required: String { tr("approvals.required") }
+		public static var yes: String { tr("approvals.yes") }
+		public static var no: String { tr("approvals.no") }
+		public static var unset: String { tr("approvals.unset") }
+		public static var safety: String { tr("approvals.safety") }
+		public static var expires: String { tr("approvals.expires") }
+		public static var range: String { tr("approvals.range") }
+		public static var setup: String { tr("approvals.setup") }
+	}
+
+	public enum Push {
+		public static var title: String { tr("push.title") }
+		public static var detail: String { tr("push.detail") }
+		public static var permission: String { tr("push.permission") }
+		public static var unavailable: String { tr("push.unavailable") }
+		public static var connect: String { tr("push.connect") }
+		public static var failed: String { tr("push.failed") }
+		public static var removeFailed: String { tr("push.removeFailed") }
+		public static var pending: String { tr("push.pending") }
+		public static var waiting: String { tr("push.waiting") }
+		public static var approval: String { tr("push.approval") }
+		public static var completed: String { tr("push.completed") }
+		public static var failedTask: String { tr("push.failedTask") }
+	}
+
+	public enum ToolOutput {
+		public static var open: String { tr("toolOutput.open") }
+		public static var search: String { tr("toolOutput.search") }
+		public static var copy: String { tr("toolOutput.copy") }
+		public static var empty: String { tr("toolOutput.empty") }
+		public static var none: String { tr("toolOutput.none") }
+		public static var tooLarge: String { tr("toolOutput.tooLarge") }
+		public static var missing: String { tr("toolOutput.missing") }
+		public static var error: String { tr("toolOutput.error") }
+		public static var copyError: String { tr("toolOutput.copyError") }
+	}
+
+	public enum CloudDocument {
+		public static func read(_ count: Int) -> String { tr("cloudDocument.read \(count)") }
+		public static func partial(_ count: Int) -> String { tr("cloudDocument.partial \(count)") }
+		public static var noText: String { tr("cloudDocument.noText") }
+		public static var unreadable: String { tr("cloudDocument.unreadable") }
+		public static var tooLarge: String { tr("cloudDocument.tooLarge") }
+		public static var busy: String { tr("cloudDocument.busy") }
+		public static var unsupported: String { tr("cloudDocument.unsupported") }
+		public static var unavailable: String { tr("cloudDocument.unavailable") }
+		public static var preview: String { tr("cloudDocument.preview") }
+	}
+
+	public enum Scheduled {
+		public static func missedCount(_ count: Int) -> String { tr("scheduled.missedCount \(count)") }
+		public static var edit: String { tr("scheduled.edit") }
+		public static var history: String { tr("scheduled.history") }
+		public static var noHistory: String { tr("scheduled.noHistory") }
+		public static var more: String { tr("scheduled.more") }
+		public static var historyFailed: String { tr("scheduled.historyFailed") }
+		public static var conflict: String { tr("scheduled.conflict") }
+		public static var keepSchedule: String { tr("scheduled.keepSchedule") }
+		public static var keepProject: String { tr("scheduled.keepProject") }
+		public static var success: String { tr("scheduled.success") }
+		public static var failed: String { tr("scheduled.failed") }
+		public static var aborted: String { tr("scheduled.aborted") }
+		public static var skipped: String { tr("scheduled.skipped") }
+		public static var missed: String { tr("scheduled.missed") }
+		public static var prior: String { tr("scheduled.prior") }
+		public static var checkFailed: String { tr("scheduled.checkFailed") }
+		public static var sleep: String { tr("scheduled.sleep") }
+		public static var offline: String { tr("scheduled.offline") }
+		public static var unknown: String { tr("scheduled.unknown") }
+		public static var openSession: String { tr("scheduled.openSession") }
+		public static var once: String { tr("scheduled.once") }
+		public static var project: String { tr("scheduled.project") }
+		public static var missing: String { tr("scheduled.missing") }
+		public static var localTime: String { tr("scheduled.localTime") }
+		public static var desktopTime: String { tr("scheduled.desktopTime") }
+		public static var permission: String { tr("scheduled.permission") }
+		public static var saveFailed: String { tr("scheduled.saveFailed") }
+		public static var invalidTime: String { tr("scheduled.invalidTime") }
+		public static var intervalRange: String { tr("scheduled.intervalRange") }
+		public static var nameLimit: String { tr("scheduled.nameLimit") }
+		public static var schedule: String { tr("scheduled.schedule") }
+		public static var invalidDate: String { tr("scheduled.invalidDate") }
+	}
+
+	public enum BatchEditor {
+		public static var title: String { tr("batchEditor.title") }
+		public static var create: String { tr("batchEditor.create") }
+		public static var name: String { tr("batchEditor.name") }
+		public static var invalidName: String { tr("batchEditor.invalidName") }
+		public static var folders: String { tr("batchEditor.folders") }
+		public static var empty: String { tr("batchEditor.empty") }
+		public static var intro: String { tr("batchEditor.intro") }
+		public static var parallel: String { tr("batchEditor.parallel") }
+		public static var sandbox: String { tr("batchEditor.sandbox") }
+		public static var full: String { tr("batchEditor.full") }
+		public static var warning: String { tr("batchEditor.warning") }
+		public static var taken: String { tr("batchEditor.taken") }
+		public static var failed: String { tr("batchEditor.failed") }
+	}
+
+	public enum TeamEditor {
+		public static var title: String { tr("teamEditor.title") }
+		public static var add: String { tr("teamEditor.add") }
+		public static var empty: String { tr("teamEditor.empty") }
+		public static var remove: String { tr("teamEditor.remove") }
+		public static var responsibility: String { tr("teamEditor.responsibility") }
+		public static var hint: String { tr("teamEditor.hint") }
+		public static var lead: String { tr("teamEditor.lead") }
+		public static var missing: String { tr("teamEditor.missing") }
+		public static var copy: String { tr("teamEditor.copy") }
+		public static var reference: String { tr("teamEditor.reference") }
+		public static var copyHint: String { tr("teamEditor.copyHint") }
+		public static var confirm: String { tr("teamEditor.confirm") }
+		public static var confirmAction: String { tr("teamEditor.confirmAction") }
+		public static var removal: String { tr("teamEditor.removal") }
+		public static var deletesCopy: String { tr("teamEditor.deletesCopy") }
+		public static var conflict: String { tr("teamEditor.conflict") }
+		public static var failed: String { tr("teamEditor.failed") }
+	}
+
+	public enum FollowUp {
+		public static var earlier: String { tr("followUp.earlier") }
+		public static var later: String { tr("followUp.later") }
+		public static var recall: String { tr("followUp.recall") }
+		public static var occupied: String { tr("followUp.occupied") }
+		public static var desktop: String { tr("followUp.desktop") }
+		public static var uncertain: String { tr("followUp.uncertain") }
+	}
+
+	public enum Versions {
+		public static var title: String { tr("versions.title") }
+		public static var caption: String { tr("versions.caption") }
+		public static var empty: String { tr("versions.empty") }
+		public static var older: String { tr("versions.older") }
+		public static var edit: String { tr("versions.edit") }
+		public static var fork: String { tr("versions.fork") }
+		public static var previous: String { tr("versions.previous") }
+		public static var next: String { tr("versions.next") }
+		public static var editor: String { tr("versions.editor") }
+		public static var send: String { tr("versions.send") }
+		public static var protected: String { tr("versions.protected") }
+		public static var busy: String { tr("versions.busy") }
+		public static var conflict: String { tr("versions.conflict") }
+		public static var failed: String { tr("versions.failed") }
+		public static var refresh: String { tr("versions.refresh") }
+		public static var limit: String { tr("versions.limit") }
+	}
+
+	public enum ProjectTools {
+		public static func missingSources(_ count: Int) -> String { tr("projectTools.missingSources \(count)") }
+		public static var choose: String { tr("projectTools.choose") }
+		public static var chooseHint: String { tr("projectTools.chooseHint") }
+		public static var importZip: String { tr("projectTools.importZip") }
+		public static var importHint: String { tr("projectTools.importHint") }
+		public static var exportZip: String { tr("projectTools.exportZip") }
+		public static var exportHint: String { tr("projectTools.exportHint") }
+		public static var pr: String { tr("projectTools.pr") }
+		public static var prNumber: String { tr("projectTools.prNumber") }
+		public static var prHint: String { tr("projectTools.prHint") }
+		public static var working: String { tr("projectTools.working") }
+		public static var finished: String { tr("projectTools.finished") }
+		public static var stopped: String { tr("projectTools.stopped") }
+		public static func applied(_ count: Int) -> String { tr("projectTools.applied \(count)") }
+		public static func unresolved(_ count: Int) -> String { tr("projectTools.unresolved \(count)") }
+		public static var title: String { tr("projectTools.title") }
+		public static var access: String { tr("projectTools.access") }
+		public static var offline: String { tr("projectTools.offline") }
+		public static var refresh: String { tr("projectTools.refresh") }
+		public static var active: String { tr("projectTools.active") }
+		public static var archived: String { tr("projectTools.archived") }
+		public static var empty: String { tr("projectTools.empty") }
+		public static var add: String { tr("projectTools.add") }
+		public static var create: String { tr("projectTools.create") }
+		public static var open: String { tr("projectTools.open") }
+		public static var clone: String { tr("projectTools.clone") }
+		public static var folder: String { tr("projectTools.folder") }
+		public static var relative: String { tr("projectTools.relative") }
+		public static var url: String { tr("projectTools.url") }
+		public static var cloneHint: String { tr("projectTools.cloneHint") }
+		public static var confirming: String { tr("projectTools.confirming") }
+		public static var running: String { tr("projectTools.running") }
+		public static var done: String { tr("projectTools.done") }
+		public static var declined: String { tr("projectTools.declined") }
+		public static var cloneFailed: String { tr("projectTools.cloneFailed") }
+		public static var cancelled: String { tr("projectTools.cancelled") }
+		public static var cancelClone: String { tr("projectTools.cancelClone") }
+		public static var actions: String { tr("projectTools.actions") }
+		public static var rename: String { tr("projectTools.rename") }
+		public static var name: String { tr("projectTools.name") }
+		public static var renameHint: String { tr("projectTools.renameHint") }
+		public static var archive: String { tr("projectTools.archive") }
+		public static var archiveHint: String { tr("projectTools.archiveHint") }
+		public static var unarchive: String { tr("projectTools.unarchive") }
+		public static var remove: String { tr("projectTools.remove") }
+		public static var removeHint: String { tr("projectTools.removeHint") }
+		public static var chat: String { tr("projectTools.chat") }
+		public static var git: String { tr("projectTools.git") }
+		public static var branch: String { tr("projectTools.branch") }
+		public static var switchBranch: String { tr("projectTools.switchBranch") }
+		public static var newBranch: String { tr("projectTools.newBranch") }
+		public static var branchName: String { tr("projectTools.branchName") }
+		public static var switchHint: String { tr("projectTools.switchHint") }
+		public static var detached: String { tr("projectTools.detached") }
+		public static var unborn: String { tr("projectTools.unborn") }
+		public static var clean: String { tr("projectTools.clean") }
+		public static var modified: String { tr("projectTools.modified") }
+		public static var hidden: String { tr("projectTools.hidden") }
+		public static var limited: String { tr("projectTools.limited") }
+		public static var changes: String { tr("projectTools.changes") }
+		public static var preview: String { tr("projectTools.preview") }
+		public static var stage: String { tr("projectTools.stage") }
+		public static var unstage: String { tr("projectTools.unstage") }
+		public static var commit: String { tr("projectTools.commit") }
+		public static var commitMessage: String { tr("projectTools.commitMessage") }
+		public static var commitHint: String { tr("projectTools.commitHint") }
+		public static var indexBlocked: String { tr("projectTools.indexBlocked") }
+		public static var worktrees: String { tr("projectTools.worktrees") }
+		public static var newTree: String { tr("projectTools.newTree") }
+		public static var treeHint: String { tr("projectTools.treeHint") }
+		public static var snapshot: String { tr("projectTools.snapshot") }
+		public static var restore: String { tr("projectTools.restore") }
+		public static var restoreHint: String { tr("projectTools.restoreHint") }
+		public static var apply: String { tr("projectTools.apply") }
+		public static var applyHint: String { tr("projectTools.applyHint") }
+		public static var undo: String { tr("projectTools.undo") }
+		public static var undoHint: String { tr("projectTools.undoHint") }
+		public static var saved: String { tr("projectTools.saved") }
+		public static var busy: String { tr("projectTools.busy") }
+		public static var conflict: String { tr("projectTools.conflict") }
+		public static var dirty: String { tr("projectTools.dirty") }
+		public static var exists: String { tr("projectTools.exists") }
+		public static var missing: String { tr("projectTools.missing") }
+		public static var invalid: String { tr("projectTools.invalid") }
+		public static var notRepo: String { tr("projectTools.notRepo") }
+		public static var unavailable: String { tr("projectTools.unavailable") }
+		public static var failed: String { tr("projectTools.failed") }
+	}
+
+	public enum ProjectRefs {
+		public static var title: String { tr("projectRefs.title") }
+		public static var hint: String { tr("projectRefs.hint") }
+		public static var search: String { tr("projectRefs.search") }
+		public static var empty: String { tr("projectRefs.empty") }
+		public static var failed: String { tr("projectRefs.failed") }
+		public static var limit: String { tr("projectRefs.limit") }
+		public static var more: String { tr("projectRefs.more") }
+		public static var changed: String { tr("projectRefs.changed") }
+		public static var file: String { tr("projectRefs.file") }
+		public static var folder: String { tr("projectRefs.folder") }
+		public static var remove: String { tr("projectRefs.remove") }
+	}
+
+	public enum GoalMode {
+		public static var title: String { tr("goalMode.title") }
+		public static var objective: String { tr("goalMode.objective") }
+		public static var cost: String { tr("goalMode.cost") }
+		public static var textOnly: String { tr("goalMode.textOnly") }
+		public static var limit: String { tr("goalMode.limit") }
+		public static var start: String { tr("goalMode.start") }
+		public static var pause: String { tr("goalMode.pause") }
+		public static var resume: String { tr("goalMode.resume") }
+		public static var clear: String { tr("goalMode.clear") }
+		public static var confirmClear: String { tr("goalMode.confirmClear") }
+		public static var active: String { tr("goalMode.active") }
+		public static var paused: String { tr("goalMode.paused") }
+		public static var blocked: String { tr("goalMode.blocked") }
+		public static var usageLimited: String { tr("goalMode.usageLimited") }
+		public static var complete: String { tr("goalMode.complete") }
+		public static var tokens: String { tr("goalMode.tokens") }
+		public static var seconds: String { tr("goalMode.seconds") }
+		public static var continuations: String { tr("goalMode.continuations") }
+		public static var truncated: String { tr("goalMode.truncated") }
+		public static var restored: String { tr("goalMode.restored") }
+		public static var executionFailed: String { tr("goalMode.executionFailed") }
+		public static var noProgress: String { tr("goalMode.noProgress") }
+		public static var sessionStartFailed: String { tr("goalMode.sessionStartFailed") }
+		public static var sessionResumeFailed: String { tr("goalMode.sessionResumeFailed") }
+		public static var busy: String { tr("goalMode.busy") }
+		public static var conflict: String { tr("goalMode.conflict") }
+		public static var failed: String { tr("goalMode.failed") }
+	}
+
+	public enum FileTools {
+		public static var done: String { tr("fileTools.done") }
+		public static var trashed: String { tr("fileTools.trashed") }
+		public static var title: String { tr("fileTools.title") }
+		public static var actions: String { tr("fileTools.actions") }
+		public static var permission: String { tr("fileTools.permission") }
+		public static var createFile: String { tr("fileTools.createFile") }
+		public static var createFolder: String { tr("fileTools.createFolder") }
+		public static var rename: String { tr("fileTools.rename") }
+		public static var move: String { tr("fileTools.move") }
+		public static var copy: String { tr("fileTools.copy") }
+		public static var trash: String { tr("fileTools.trash") }
+		public static var confirmTrash: String { tr("fileTools.confirmTrash") }
+		public static var name: String { tr("fileTools.name") }
+		public static var invalid: String { tr("fileTools.invalid") }
+		public static var same: String { tr("fileTools.same") }
+		public static var destination: String { tr("fileTools.destination") }
+		public static var up: String { tr("fileTools.up") }
+		public static var source: String { tr("fileTools.source") }
+		public static var count: String { tr("fileTools.count") }
+		public static var size: String { tr("fileTools.size") }
+		public static var exists: String { tr("fileTools.exists") }
+		public static var conflict: String { tr("fileTools.conflict") }
+		public static var unsupported: String { tr("fileTools.unsupported") }
+		public static var busy: String { tr("fileTools.busy") }
+		public static var tooLarge: String { tr("fileTools.tooLarge") }
+		public static var failed: String { tr("fileTools.failed") }
+		public static var readFailed: String { tr("fileTools.readFailed") }
+		public static var trashFailed: String { tr("fileTools.trashFailed") }
+	}
+
+	public enum AutomationStop {
+		public static var incomplete: String { tr("automationStop.incomplete") }
+		public static var action: String { tr("automationStop.action") }
+		public static var warning: String { tr("automationStop.warning") }
+		public static var requested: String { tr("automationStop.requested") }
+		public static var changed: String { tr("automationStop.changed") }
+		public static var failed: String { tr("automationStop.failed") }
+	}
+
+	public enum KnowledgeRecords {
+		public static var title: String { tr("knowledgeRecords.title") }
+		public static var scope: String { tr("knowledgeRecords.scope") }
+		public static var empty: String { tr("knowledgeRecords.empty") }
+		public static var noDetails: String { tr("knowledgeRecords.noDetails") }
+		public static var failed: String { tr("knowledgeRecords.failed") }
+		public static var latest: String { tr("knowledgeRecords.latest") }
+		public static var older: String { tr("knowledgeRecords.older") }
+		public static var newer: String { tr("knowledgeRecords.newer") }
+		public static var truncated: String { tr("knowledgeRecords.truncated") }
+		public static var reply: String { tr("knowledgeRecords.reply") }
+		public static var tool: String { tr("knowledgeRecords.tool") }
+		public static var auth: String { tr("knowledgeRecords.auth") }
+		public static var billing: String { tr("knowledgeRecords.billing") }
+		public static var rate: String { tr("knowledgeRecords.rate") }
+		public static var context: String { tr("knowledgeRecords.context") }
+		public static var model: String { tr("knowledgeRecords.model") }
+		public static var network: String { tr("knowledgeRecords.network") }
+		public static var timeout: String { tr("knowledgeRecords.timeout") }
+		public static var aborted: String { tr("knowledgeRecords.aborted") }
+		public static var error: String { tr("knowledgeRecords.error") }
+	}
+
+	public enum MessageDelete {
+		public static var action: String { tr("messageDelete.action") }
+		public static var title: String { tr("messageDelete.title") }
+		public static var warning: String { tr("messageDelete.warning") }
+	}
+
+	public enum Timeline {
+		public static var title: String { tr("timeline.title") }
+		public static var placeholder: String { tr("timeline.placeholder") }
+		public static var question: String { tr("timeline.question") }
+		public static var answer: String { tr("timeline.answer") }
+		public static var empty: String { tr("timeline.empty") }
+		public static var recent: String { tr("timeline.recent") }
+		public static var more: String { tr("timeline.more") }
+		public static var failed: String { tr("timeline.failed") }
+		public static var missing: String { tr("timeline.missing") }
+		public static var limit: String { tr("timeline.limit") }
+		public static var locating: String { tr("timeline.locating") }
+	}
+
+	public enum ChatExport {
+		public static var title: String { tr("chatExport.title") }
+		public static var description: String { tr("chatExport.description") }
+		public static var untitled: String { tr("chatExport.untitled") }
+		public static var file: String { tr("chatExport.file") }
+		public static var share: String { tr("chatExport.share") }
+		public static var loading: String { tr("chatExport.loading") }
+		public static var empty: String { tr("chatExport.empty") }
+		public static var tooLarge: String { tr("chatExport.tooLarge") }
+		public static var failed: String { tr("chatExport.failed") }
+		public static var shareFailed: String { tr("chatExport.shareFailed") }
+	}
+
+	public enum AutomationTarget {
+		public static var reuse: String { tr("automationTarget.reuse") }
+		public static var select: String { tr("automationTarget.select") }
+		public static var newChat: String { tr("automationTarget.newChat") }
+		public static var context: String { tr("automationTarget.context") }
+		public static var search: String { tr("automationTarget.search") }
+		public static var none: String { tr("automationTarget.none") }
+		public static var more: String { tr("automationTarget.more") }
+		public static var review: String { tr("automationTarget.review") }
+		public static var confirm: String { tr("automationTarget.confirm") }
+		public static var unavailable: String { tr("automationTarget.unavailable") }
+		public static var failed: String { tr("automationTarget.failed") }
+		public static var open: String { tr("automationTarget.open") }
+		public static var sameSession: String { tr("automationTarget.sameSession") }
+	}
+
+	public enum SessionAgent {
+		public static var select: String { tr("sessionAgent.select") }
+		public static var plain: String { tr("sessionAgent.plain") }
+		public static var search: String { tr("sessionAgent.search") }
+		public static var empty: String { tr("sessionAgent.empty") }
+		public static var noMatch: String { tr("sessionAgent.noMatch") }
+		public static var failed: String { tr("sessionAgent.failed") }
+		public static var unavailable: String { tr("sessionAgent.unavailable") }
+	}
+
+	public enum TaskModel {
+		public static var title: String { tr("taskModel.title") }
+		public static var follow: String { tr("taskModel.follow") }
+		public static var hint: String { tr("taskModel.hint") }
+		public static var unavailable: String { tr("taskModel.unavailable") }
+		public static var empty: String { tr("taskModel.empty") }
+		public static var failed: String { tr("taskModel.failed") }
+	}
+
+	public enum CalendarPlan {
+		public static var hourly: String { tr("calendarPlan.hourly") }
+		public static var monthly: String { tr("calendarPlan.monthly") }
+		public static var minute: String { tr("calendarPlan.minute") }
+		public static var invalidMinute: String { tr("calendarPlan.invalidMinute") }
+		public static var days: String { tr("calendarPlan.days") }
+		public static var last: String { tr("calendarPlan.last") }
+		public static var choose: String { tr("calendarPlan.choose") }
+		public static var hint: String { tr("calendarPlan.hint") }
+		public static var next: String { tr("calendarPlan.next") }
+		public static var loading: String { tr("calendarPlan.loading") }
+		public static var failed: String { tr("calendarPlan.failed") }
+	}
+
+	public enum TaskAgent {
+		public static var title: String { tr("taskAgent.title") }
+		public static var unavailable: String { tr("taskAgent.unavailable") }
+		public static var hint: String { tr("taskAgent.hint") }
+		public static var inherit: String { tr("taskAgent.inherit") }
+	}
+
+	public enum DedicatedTask {
+		public static var mode: String { tr("dedicatedTask.mode") }
+		public static var title: String { tr("dedicatedTask.title") }
+		public static var hint: String { tr("dedicatedTask.hint") }
+		public static var review: String { tr("dedicatedTask.review") }
+		public static var pending: String { tr("dedicatedTask.pending") }
+		public static var failed: String { tr("dedicatedTask.failed") }
+	}
+
+	public enum TaskRun {
+		public static var duration: String { tr("taskRun.duration") }
+		public static var milliseconds: String { tr("taskRun.milliseconds") }
+		public static var seconds: String { tr("taskRun.seconds") }
+		public static var minutes: String { tr("taskRun.minutes") }
+		public static var lastMissed: String { tr("taskRun.lastMissed") }
+		public static var deliveryFailed: String { tr("taskRun.deliveryFailed") }
+	}
+
+	public enum LatestRun {
+		public static var open: String { tr("latestRun.open") }
+		public static var looking: String { tr("latestRun.looking") }
+		public static var missing: String { tr("latestRun.missing") }
+		public static var failed: String { tr("latestRun.failed") }
+	}
+
+	public enum RetargetTask {
+		public static var keep: String { tr("retargetTask.keep") }
+		public static var review: String { tr("retargetTask.review") }
+		public static var confirm: String { tr("retargetTask.confirm") }
+		public static var hint: String { tr("retargetTask.hint") }
+		public static var failed: String { tr("retargetTask.failed") }
+	}
+
+	public enum TaskSkill {
+		public static var title: String { tr("taskSkill.title") }
+		public static var choose: String { tr("taskSkill.choose") }
+		public static var remove: String { tr("taskSkill.remove") }
+		public static var review: String { tr("taskSkill.review") }
+	}
+
+	public enum TaskFilter {
+		public static var search: String { tr("taskFilter.search") }
+		public static var clear: String { tr("taskFilter.clear") }
+		public static var status: String { tr("taskFilter.status") }
+		public static var enabled: String { tr("taskFilter.enabled") }
+		public static var paused: String { tr("taskFilter.paused") }
+		public static var done: String { tr("taskFilter.done") }
+		public static var projectRemoved: String { tr("taskFilter.projectRemoved") }
+		public static var sessionDeleted: String { tr("taskFilter.sessionDeleted") }
+		public static var noMatch: String { tr("taskFilter.noMatch") }
+		public static var reset: String { tr("taskFilter.reset") }
+	}
+
+	public enum TaskPolicy {
+		public static var title: String { tr("taskPolicy.title") }
+		public static var timeout: String { tr("taskPolicy.timeout") }
+		public static var destinations: String { tr("taskPolicy.destinations") }
+		public static var always: String { tr("taskPolicy.always") }
+		public static var success: String { tr("taskPolicy.success") }
+		public static var failure: String { tr("taskPolicy.failure") }
+		public static var claw: String { tr("taskPolicy.claw") }
+		public static var noCheck: String { tr("taskPolicy.noCheck") }
+		public static var noAlerts: String { tr("taskPolicy.noAlerts") }
+		public static var unavailable: String { tr("taskPolicy.unavailable") }
+		public static var hint: String { tr("taskPolicy.hint") }
+	}
+
+	public enum TaskTime {
+		public static var last: String { tr("taskTime.last") }
+		public static var next: String { tr("taskTime.next") }
+	}
+
+	public enum TaskScope {
+		public static var all: String { tr("taskScope.all") }
+	}
+
+	public enum TaskScopeHistory {
+		public static var title: String { tr("taskScopeHistory.title") }
+		public static var hint: String { tr("taskScopeHistory.hint") }
+	}
+
+	public enum TaskStart {
+		public static var warning: String { tr("taskStart.warning") }
+		public static var sending: String { tr("taskStart.sending") }
+		public static var accepted: String { tr("taskStart.accepted") }
+		public static var unconfirmed: String { tr("taskStart.unconfirmed") }
+	}
+
+	public enum TaskOverview {
+		public static var total: String { tr("taskOverview.total") }
+		public static var running: String { tr("taskOverview.running") }
+		public static var incomplete: String { tr("taskOverview.incomplete") }
+		public static var loading: String { tr("taskOverview.loading") }
+		public static var failed: String { tr("taskOverview.failed") }
+		public static var empty: String { tr("taskOverview.empty") }
+		public static var retry: String { tr("taskOverview.retry") }
+	}
+
+	public enum TaskCron {
+		public static var title: String { tr("taskCron.title") }
+		public static var expression: String { tr("taskCron.expression") }
+		public static var hint: String { tr("taskCron.hint") }
+		public static var example: String { tr("taskCron.example") }
+		public static var fields: String { tr("taskCron.fields") }
+		public static var invalid: String { tr("taskCron.invalid") }
+	}
+
+	public enum TaskActivation {
+		public static var enabled: String { tr("taskActivation.enabled") }
+		public static var paused: String { tr("taskActivation.paused") }
+		public static var create: String { tr("taskActivation.create") }
+		public static var failed: String { tr("taskActivation.failed") }
+	}
+
+	public enum TaskTemplate {
+		public static var menu: String { tr("taskTemplate.menu") }
+		public static var apply: String { tr("taskTemplate.apply") }
+		public static var hint: String { tr("taskTemplate.hint") }
+		public static var morningBriefName: String { tr("taskTemplate.morningBriefName") }
+		public static var morningBriefPrompt: String { tr("taskTemplate.morningBriefPrompt") }
+		public static var morningBriefSchedule: String { tr("taskTemplate.morningBriefSchedule") }
+		public static var dailySummaryName: String { tr("taskTemplate.dailySummaryName") }
+		public static var dailySummaryPrompt: String { tr("taskTemplate.dailySummaryPrompt") }
+		public static var dailySummarySchedule: String { tr("taskTemplate.dailySummarySchedule") }
+		public static var weeklyReviewName: String { tr("taskTemplate.weeklyReviewName") }
+		public static var weeklyReviewPrompt: String { tr("taskTemplate.weeklyReviewPrompt") }
+		public static var weeklyReviewSchedule: String { tr("taskTemplate.weeklyReviewSchedule") }
+	}
+
+	public enum CronPicker {
+		public static var minute: String { tr("cronPicker.minute") }
+		public static var hour: String { tr("cronPicker.hour") }
+		public static var day: String { tr("cronPicker.day") }
+		public static var month: String { tr("cronPicker.month") }
+		public static var weekday: String { tr("cronPicker.weekday") }
+		public static var any: String { tr("cronPicker.any") }
+		public static var textOnly: String { tr("cronPicker.textOnly") }
+		public static var start: String { tr("cronPicker.start") }
+		public static var hint: String { tr("cronPicker.hint") }
+		public static var either: String { tr("cronPicker.either") }
+		public static var everyMinute: String { tr("cronPicker.everyMinute") }
+	}
+
+	public enum SessionTask {
+		public static var create: String { tr("sessionTask.create") }
+	}
+
+	public enum ProjectTask {
+		public static var detail: String { tr("projectTask.detail") }
+		public static var all: String { tr("projectTask.all") }
+		public static var never: String { tr("projectTask.never") }
+		public static var missing: String { tr("projectTask.missing") }
+	}
+
+	public enum TaskPrompt {
+		public static var expand: String { tr("taskPrompt.expand") }
+		public static var openPreview: String { tr("taskPrompt.openPreview") }
+		public static var edit: String { tr("taskPrompt.edit") }
+		public static var preview: String { tr("taskPrompt.preview") }
+		public static var empty: String { tr("taskPrompt.empty") }
+	}
+
+	public enum TaskShortcut {
+		public static var hint: String { tr("taskShortcut.hint") }
+		public static var dismiss: String { tr("taskShortcut.dismiss") }
+		public static var noMatch: String { tr("taskShortcut.noMatch") }
+	}
+
+	public enum TaskCountdown {
+		public static func minutes(_ count: Int) -> String { tr("taskCountdown.minutes \(count)") }
+		public static func hours(_ count: Int) -> String { tr("taskCountdown.hours \(count)") }
+		public static func days(_ count: Int) -> String { tr("taskCountdown.days \(count)") }
+	}
+
+	public enum TaskOutput {
+		public static var open: String { tr("taskOutput.open") }
+		public static var title: String { tr("taskOutput.title") }
+		public static var empty: String { tr("taskOutput.empty") }
+		public static var refresh: String { tr("taskOutput.refresh") }
+		public static var stale: String { tr("taskOutput.stale") }
+	}
+
+	public enum Recalled {
+		public static var title: String { tr("recalled.title") }
+		public static var addPrompt: String { tr("recalled.addPrompt") }
+		public static var details: String { tr("recalled.details") }
+		public static var remove: String { tr("recalled.remove") }
+		public static var images: String { tr("recalled.images") }
+		public static var context: String { tr("recalled.context") }
+		public static var resources: String { tr("recalled.resources") }
+		public static var unavailable: String { tr("recalled.unavailable") }
+	}
+
+	public enum KnowledgeBatch {
+		public static func selected(_ count: Int) -> String { tr("knowledgeBatch.selected \(count)") }
+		public static func confirmWiki(_ count: Int) -> String { tr("knowledgeBatch.confirmWiki \(count)") }
+		public static func confirmSources(_ count: Int) -> String { tr("knowledgeBatch.confirmSources \(count)") }
+		public static func applied(_ count: Int) -> String { tr("knowledgeBatch.applied \(count)") }
+		public static func failed(_ count: Int) -> String { tr("knowledgeBatch.failed \(count)") }
+		public static var select: String { tr("knowledgeBatch.select") }
+		public static var all: String { tr("knowledgeBatch.all") }
+		public static var clear: String { tr("knowledgeBatch.clear") }
+		public static var wiki: String { tr("knowledgeBatch.wiki") }
+		public static var sources: String { tr("knowledgeBatch.sources") }
+		public static var deleteWarning: String { tr("knowledgeBatch.deleteWarning") }
+		public static var wikiWarning: String { tr("knowledgeBatch.wikiWarning") }
+		public static var limit: String { tr("knowledgeBatch.limit") }
+		public static var busy: String { tr("knowledgeBatch.busy") }
+		public static var uncertain: String { tr("knowledgeBatch.uncertain") }
+		public static var loadFailed: String { tr("knowledgeBatch.loadFailed") }
+		public static var refresh: String { tr("knowledgeBatch.refresh") }
+	}
+
 	public enum Common {
 		public static var back: String { tr("common.back") }
 		public static var close: String { tr("common.close") }
@@ -36,6 +698,7 @@ public enum L10n {
 		public static var halfHourAgo: String { tr("common.halfHourAgo") }
 		public static func daysAgo(_ n: Int) -> String { tr("common.daysAgo \(n)") }
 		public static var today: String { tr("common.today") }
+		public static var largeFileUpdate: String { tr("common.largeFileUpdate") }
 		public static var unknownError: String { tr("common.unknownError") }
 		public static var notConnected: String { tr("common.notConnected") }
 	}
@@ -179,6 +842,26 @@ public enum L10n {
 		public static var loadFailed: String { tr("files.loadFailed") }
 		public static var unsupported: String { tr("files.unsupported") }
 		public static var updated: String { tr("files.updated") }
+		public static var edit: String { tr("files.edit") }
+		public static var reload: String { tr("files.reload") }
+		public static var conflict: String { tr("files.conflict") }
+		public static var editTooLarge: String { tr("files.editTooLarge") }
+		public static var editUnavailable: String { tr("files.editUnavailable") }
+		public static var editPermission: String { tr("files.editPermission") }
+		public static var invalidText: String { tr("files.invalidText") }
+		public static var saveFailed: String { tr("files.saveFailed") }
+		public static var changedTarget: String { tr("files.changedTarget") }
+		public static var discard: String { tr("files.discard") }
+		public static var discardConfirm: String { tr("files.discardConfirm") }
+		public static var reloadConfirm: String { tr("files.reloadConfirm") }
+		public static var gitChanges: String { tr("files.gitChanges") }
+		public static var gitStaged: String { tr("files.gitStaged") }
+		public static var gitUnstaged: String { tr("files.gitUnstaged") }
+		public static var gitOpenFile: String { tr("files.gitOpenFile") }
+		public static var gitBinary: String { tr("files.gitBinary") }
+		public static var gitTruncated: String { tr("files.gitTruncated") }
+		public static var gitStatusTruncated: String { tr("files.gitStatusTruncated") }
+		public static var gitEmpty: String { tr("files.gitEmpty") }
 		public static var share: String { tr("files.share") }
 	}
 
@@ -518,6 +1201,15 @@ public enum L10n {
 		public static var accountAnnouncementsHeader: String { tr("cloud.account.announcementsHeader") }
 		public static var accountNoAnnouncements: String { tr("cloud.account.noAnnouncements") }
 		public static var agentDefaultModel: String { tr("cloud.agent.defaultModel") }
+		public static var agentDefaultModelsHeader: String { tr("cloud.agent.defaultModelsHeader") }
+		public static var agentDefaultChatModel: String { tr("cloud.agent.defaultChatModel") }
+		public static var agentDefaultImageModel: String { tr("cloud.agent.defaultImageModel") }
+		public static var agentDefaultVideoModel: String { tr("cloud.agent.defaultVideoModel") }
+		public static var agentDefaultModelsHint: String { tr("cloud.agent.defaultModelsHint") }
+		public static var modelSearchHint: String { tr("cloud.model.searchHint") }
+		public static var modelVendorOther: String { tr("cloud.model.vendorOther") }
+		public static var modelDefaultBadge: String { tr("cloud.model.defaultBadge") }
+		public static var modelAutoSelected: String { tr("cloud.model.autoSelected") }
 		public static var agentReasoningHeader: String { tr("cloud.agent.reasoningHeader") }
 		public static var agentEffortAuto: String { tr("cloud.agent.effortAuto") }
 		public static var agentEffortLow: String { tr("cloud.agent.effortLow") }
@@ -604,6 +1296,34 @@ public enum L10n {
 	}
 
 	public enum MouliUI {
+		public static var loadMoreSessions: String { tr("session.loadMore") }
+		public static var reviewPlan: String { tr("session.reviewPlan") }
+		public static var queueTitle: String { tr("session.queue.title") }
+		public static func queueCount(_ count: Int) -> String { tr("session.queue.count \(count)") }
+		public static var queueFollowUp: String { tr("session.queue.send") }
+		public static var queuePlaceholder: String { tr("session.queue.placeholder") }
+		public static var queuePaused: String { tr("session.queue.paused") }
+		public static var queueResume: String { tr("session.queue.resume") }
+		public static var queueRemove: String { tr("session.queue.remove") }
+		public static var queueGuide: String { tr("session.queue.guide") }
+		public static var queueSteering: String { tr("session.queue.steering") }
+		public static var queueCompaction: String { tr("session.queue.compaction") }
+		public static var queueEmpty: String { tr("session.queue.empty") }
+		public static var queueMore: String { tr("session.queue.more") }
+		public static var queueFailed: String { tr("session.queue.failed") }
+		public static var queueLoading: String { tr("session.queue.loading") }
+		public static var automationWeekdays: String { tr("automations.weekdays") }
+		public static var weekdayNames: [String] {
+			[
+				tr("automations.weekday.sunday"),
+				tr("automations.weekday.monday"),
+				tr("automations.weekday.tuesday"),
+				tr("automations.weekday.wednesday"),
+				tr("automations.weekday.thursday"),
+				tr("automations.weekday.friday"),
+				tr("automations.weekday.saturday"),
+			]
+		}
 		public static var authHeroBadge: String { tr("auth.hero.badge") }
 		public static var authHeroGreeting: String { tr("auth.hero.greeting") }
 		public static var authQuickLoginCta: String { tr("auth.quickLogin.cta") }
@@ -691,6 +1411,11 @@ public enum L10n {
 		public static var searchTabComputer: String { tr("search.tab.computer") }
 		public static var searchTabProjects: String { tr("search.tab.projects") }
 		public static var searchEmptyPrompt: String { tr("search.emptyPrompt") }
+		public static var searchMessages: String { tr("search.messages") }
+		public static var searchLoading: String { tr("search.loading") }
+		public static var searchFailed: String { tr("search.failed") }
+		public static var searchLimit: String { tr("search.limit") }
+		public static var searchTooLong: String { tr("search.tooLong") }
 		public static var searchNoResults: String { tr("search.noResults") }
 		public static var appearanceTitle: String { tr("appearance.title") }
 		public static var appearancePreviewHeader: String { tr("appearance.previewHeader") }
@@ -714,6 +1439,158 @@ public enum L10n {
 		public static var chatReadAloud: String { tr("chat.readAloud") }
 		public static var chatReadStop: String { tr("chat.readStop") }
 		public static var computerSettingsTitle: String { tr("computerSettings.title") }
+		public static var drawerResources: String { tr("drawer.resources") }
+		public static var resourcesTitle: String { tr("resources.title") }
+		public static var resourcesSearchPlaceholder: String { tr("resources.searchPlaceholder") }
+		public static var resourcesSourceAll: String { tr("resources.source.all") }
+		public static var resourcesSourceCloud: String { tr("resources.source.cloud") }
+		public static var resourcesSourceComputer: String { tr("resources.source.computer") }
+		public static var resourcesCategoryAll: String { tr("resources.category.all") }
+		public static var resourcesCategoryImage: String { tr("resources.category.image") }
+		public static var resourcesCategoryVideo: String { tr("resources.category.video") }
+		public static var resourcesCategoryDocument: String { tr("resources.category.document") }
+		public static var resourcesCategoryCode: String { tr("resources.category.code") }
+		public static var resourcesCategoryOther: String { tr("resources.category.other") }
+		public static var resourcesGroupTimeline: String { tr("resources.group.timeline") }
+		public static var resourcesGroupConversation: String { tr("resources.group.conversation") }
+		public static var resourcesOpenConversation: String { tr("resources.openConversation") }
+		public static var resourcesDelete: String { tr("resources.delete") }
+		public static var resourcesDeleteConfirm: String { tr("resources.deleteConfirm") }
+		public static var resourcesEmpty: String { tr("resources.empty") }
+		public static var resourcesEmptyHint: String { tr("resources.emptyHint") }
+		public static var resourcesComputerOfflineHint: String { tr("resources.computerOfflineHint") }
+		public static var resourcesComputerUnsupportedHint: String { tr("resources.computerUnsupportedHint") }
+		public static var resourcesOriginUpload: String { tr("resources.origin.upload") }
+		public static var resourcesOriginGenerated: String { tr("resources.origin.generated") }
+		public static var resourcesOriginFile: String { tr("resources.origin.file") }
+		public static var resourcesShare: String { tr("resources.share") }
+		public static func resourcesItemsCount(_ count: Int) -> String {
+			tr("resources.itemsCount \(count)")
+		}
+		public static var panelTabFiles: String { tr("panel.tab.files") }
+		public static var panelTabPlan: String { tr("panel.tab.plan") }
+		public static var panelTabTodo: String { tr("panel.tab.todo") }
+		public static var panelTabTasks: String { tr("panel.tab.tasks") }
+		public static var panelPlanEmpty: String { tr("panel.plan.empty") }
+		public static var panelTodoEmpty: String { tr("panel.todo.empty") }
+		public static var panelTasksEmpty: String { tr("panel.tasks.empty") }
+		public static var drawerKnowledge: String { tr("drawer.knowledge") }
+		public static var drawerTeams: String { tr("drawer.teams") }
+		public static var drawerBatchTasks: String { tr("drawer.batchTasks") }
+		public static var drawerArchived: String { tr("drawer.archived") }
+		public static var knowledgeTitle: String { tr("knowledge.title") }
+		public static var knowledgeScan: String { tr("knowledge.scan") }
+		public static var knowledgeScanning: String { tr("knowledge.scanning") }
+		public static var knowledgeNewBase: String { tr("knowledge.newBase") }
+		public static var knowledgeBaseName: String { tr("knowledge.baseName") }
+		public static var knowledgeEmpty: String { tr("knowledge.empty") }
+		public static var knowledgeOffline: String { tr("knowledge.offline") }
+		public static var knowledgeViewWiki: String { tr("knowledge.viewWiki") }
+		public static var knowledgeViewRaw: String { tr("knowledge.viewRaw") }
+		public static var knowledgeDeleteConfirm: String { tr("knowledge.deleteConfirm") }
+		public static var knowledgeStatusProcessed: String { tr("knowledge.status.processed") }
+		public static var knowledgeStatusStale: String { tr("knowledge.status.stale") }
+		public static var knowledgeStatusFailed: String { tr("knowledge.status.failed") }
+		public static var knowledgeStatusUnprocessed: String { tr("knowledge.status.unprocessed") }
+		public static var teamsTitle: String { tr("teams.title") }
+		public static var teamsTabTeams: String { tr("teams.tab.teams") }
+		public static var teamsTabSessions: String { tr("teams.tab.sessions") }
+		public static var teamsTabAgents: String { tr("teams.tab.agents") }
+		public static var teamsNewSession: String { tr("teams.newSession") }
+		public static var teamsEmpty: String { tr("teams.empty") }
+		public static var teamsOffline: String { tr("teams.offline") }
+		public static var teamsMessagePlaceholder: String { tr("teams.messagePlaceholder") }
+		public static var teamsSend: String { tr("teams.send") }
+		public static var teamsStop: String { tr("teams.stop") }
+		public static var teamsLeader: String { tr("teams.leader") }
+		public static var batchTitle: String { tr("batch.title") }
+		public static var batchEmpty: String { tr("batch.empty") }
+		public static var batchOffline: String { tr("batch.offline") }
+		public static var batchStart: String { tr("batch.start") }
+		public static var batchStop: String { tr("batch.stop") }
+		public static var batchReset: String { tr("batch.reset") }
+		public static var batchRetry: String { tr("batch.retry") }
+		public static var batchRun: String { tr("batch.run") }
+		public static var archivedTitle: String { tr("archived.title") }
+		public static var archivedEmpty: String { tr("archived.empty") }
+		public static var archivedOffline: String { tr("archived.offline") }
+		public static var archivedAction: String { tr("archived.action") }
+		public static var archivedRestore: String { tr("archived.restore") }
+		public static var spaceMoveTo: String { tr("space.moveTo") }
+		public static var spaceMain: String { tr("space.main") }
+		public static var skillUninstall: String { tr("skill.uninstall") }
+		public static var skillUninstallConfirm: String { tr("skill.uninstallConfirm") }
+		public static var skillInstallToComputer: String { tr("skill.installToComputer") }
+		public static var skillInstalled: String { tr("skill.installed") }
+		public static var skillEnabled: String { tr("skill.enabled") }
+		public static var skillDisabled: String { tr("skill.disabled") }
+		public static var panelTabGit: String { tr("panel.tab.git") }
+		public static var panelGitEmpty: String { tr("panel.git.empty") }
+		public static var panelGitNotRepo: String { tr("panel.git.notRepo") }
+		public static var panelPlanApprove: String { tr("panel.plan.approve") }
+		public static var panelPlanRevise: String { tr("panel.plan.revise") }
+		public static var panelPlanFeedbackPlaceholder: String { tr("panel.plan.feedbackPlaceholder") }
+		public static var panelPlanPendingReview: String { tr("panel.plan.pendingReview") }
+		public static var panelModeDefault: String { tr("panel.mode.default") }
+		public static var panelModePlan: String { tr("panel.mode.plan") }
+		public static var panelTodoClear: String { tr("panel.todo.clear") }
+		public static var panelTasksClearFinished: String { tr("panel.tasks.clearFinished") }
+		public static var panelTasksStop: String { tr("panel.tasks.stop") }
+		public static var sessionRetry: String { tr("session.retry") }
+		public static var sessionCompact: String { tr("session.compact") }
+		public static var knowledgeRetryFailed: String { tr("knowledge.retryFailed") }
+		public static var knowledgeUpload: String { tr("knowledge.upload") }
+		public static var knowledgeRename: String { tr("knowledge.rename") }
+		public static var knowledgeUploadTooLarge: String { tr("knowledge.uploadTooLarge") }
+		public static var teamsRenameSession: String { tr("teams.renameSession") }
+		public static var teamsDeleteSession: String { tr("teams.deleteSession") }
+		public static var teamsDeleteConfirm: String { tr("teams.deleteConfirm") }
+		public static var batchResume: String { tr("batch.resume") }
+		public static var batchOpenSession: String { tr("batch.openSession") }
+		public static var batchDeleteTask: String { tr("batch.deleteTask") }
+		public static var batchDeleteProject: String { tr("batch.deleteProject") }
+		public static var batchDeleteConfirm: String { tr("batch.deleteConfirm") }
+		public static func batchProgressSummary(_ done: Int, _ total: Int, _ running: Int, _ failed: Int) -> String {
+			tr("batch.progressSummary \(done) \(total) \(running) \(failed)")
+		}
+		public static var spaceCreate: String { tr("space.create") }
+		public static var spaceRename: String { tr("space.rename") }
+		public static var spaceDelete: String { tr("space.delete") }
+		public static var spaceNameLabel: String { tr("space.nameLabel") }
+		public static var spaceDeleteConfirm: String { tr("space.deleteConfirm") }
+		public static var spaceManage: String { tr("space.manage") }
+		public static var commonRename: String { tr("common.rename") }
+		public static var authTermsUserAgreement: String { tr("auth.terms.userAgreement") }
+		public static var authTermsAnd: String { tr("auth.terms.and") }
+		public static var authTermsPrivacyPolicy: String { tr("auth.terms.privacyPolicy") }
+		public static var legalSectionTitle: String { tr("settings.legal.title") }
+		public static var legalUserAgreement: String { tr("settings.legal.userAgreement") }
+		public static var legalPrivacyPolicy: String { tr("settings.legal.privacyPolicy") }
+		public static var legalFeedback: String { tr("settings.legal.feedback") }
+		public static var feedbackTitle: String { tr("feedback.title") }
+		public static var feedbackPlaceholder: String { tr("feedback.placeholder") }
+		public static var feedbackSubmit: String { tr("feedback.submit") }
+		public static var feedbackSent: String { tr("feedback.sent") }
+		public static var accountDeleteAction: String { tr("account.delete.action") }
+		public static var accountDeleteTitle: String { tr("account.delete.title") }
+		public static var accountDeleteMessage: String { tr("account.delete.message") }
+		public static var accountDeletePasswordHint: String { tr("account.delete.passwordHint") }
+		public static var accountDeleteConfirm: String { tr("account.delete.confirm") }
+		public static var reportAction: String { tr("report.action") }
+		public static var reportTitle: String { tr("report.title") }
+		public static var reportReasonInappropriate: String { tr("report.reason.inappropriate") }
+		public static var reportReasonIllegal: String { tr("report.reason.illegal") }
+		public static var reportReasonMisinformation: String { tr("report.reason.misinformation") }
+		public static var reportReasonCopyright: String { tr("report.reason.copyright") }
+		public static var reportReasonOther: String { tr("report.reason.other") }
+		public static var reportDetailHint: String { tr("report.detailHint") }
+		public static var reportSubmitted: String { tr("report.submitted") }
+		public static var cloudAttachCamera: String { tr("cloud.attach.camera") }
+		public static var cloudFileInvalid: String { tr("cloud.upload.invalid") }
+		public static var cloudUploadBudget: String { tr("cloud.upload.budget") }
+		public static var cloudUploadOriginal: String { tr("cloud.upload.original") }
+		public static var cloudPreparing: String { tr("cloud.upload.preparing") }
+		public static var cloudUploadFailed: String { tr("cloud.upload.failed") }
 	}
 }
 

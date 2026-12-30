@@ -31,6 +31,35 @@ public struct RemoteProjectSummary: Equatable, Codable, Sendable {
 	public var isConversation: Bool { kind == "conversation" }
 }
 
+/// Custom workspace icon (`kind` is `"solar"` or `"emoji"`).
+public struct RemoteSpaceIcon: Equatable, Codable, Sendable {
+	public var kind: String
+	public var value: String
+
+	public init(kind: String, value: String) {
+		self.kind = kind
+		self.value = value
+	}
+}
+
+/// One custom workspace returned in `project.list`'s `spaces` array.
+public struct RemoteSpace: Equatable, Codable, Sendable, Identifiable {
+	public var id: String
+	public var name: String
+	public var icon: RemoteSpaceIcon?
+
+	public init(id: String, name: String, icon: RemoteSpaceIcon? = nil) {
+		self.id = id
+		self.name = name
+		self.icon = icon
+	}
+}
+
+public struct RemoteSessionWorktree: Equatable, Codable, Sendable {
+	public let branch: String?
+	public let removed: Bool
+}
+
 public struct RemoteSessionSummary: Equatable, Codable, Sendable, Identifiable {
 	public var id: String
 	public var projectCwd: String
@@ -41,12 +70,18 @@ public struct RemoteSessionSummary: Equatable, Codable, Sendable, Identifiable {
 	public var status: RemoteSessionStatus
 	/// True when the desktop currently holds a live runtime instance for it.
 	public var live: Bool
+	public var pendingPlanReview: Bool?
 	/// Set while pinned, shared with the desktop sidebar; newer pins sort first.
 	public var pinnedAt: Double?
+	/// Custom workspace id if the session belongs to a non-main space.
+	public var spaceId: String?
+
+	public var worktree: RemoteSessionWorktree?
+	public var canBindAutomation: Bool?
 
 	public var pinned: Bool { pinnedAt != nil }
 
-	public init(id: String, projectCwd: String, projectName: String, title: String, preview: String? = nil, updatedAt: Double, status: RemoteSessionStatus, live: Bool, pinnedAt: Double? = nil) {
+	public init(id: String, projectCwd: String, projectName: String, title: String, preview: String? = nil, updatedAt: Double, status: RemoteSessionStatus, live: Bool, pinnedAt: Double? = nil, spaceId: String? = nil, pendingPlanReview: Bool? = nil, worktree: RemoteSessionWorktree? = nil, canBindAutomation: Bool? = nil) {
 		self.id = id
 		self.projectCwd = projectCwd
 		self.projectName = projectName
@@ -55,7 +90,11 @@ public struct RemoteSessionSummary: Equatable, Codable, Sendable, Identifiable {
 		self.updatedAt = updatedAt
 		self.status = status
 		self.live = live
+		self.pendingPlanReview = pendingPlanReview
 		self.pinnedAt = pinnedAt
+		self.spaceId = spaceId
+		self.worktree = worktree
+		self.canBindAutomation = canBindAutomation
 	}
 }
 
@@ -105,8 +144,10 @@ public struct RemoteSessionState: Equatable, Codable, Sendable {
 	public var error: RemoteSessionError?
 	/// Present while the desktop waits for an answer that the phone may give.
 	public var pendingQuestion: RemoteQuestionRequest?
+	public var pendingPlanReview: Bool?
+	public var queue: RemoteSessionQueue?
 
-	public init(status: RemoteSessionStatus, detail: String? = nil, model: String? = nil, modelKey: String? = nil, thinkingLevel: String? = nil, contextPercent: Double? = nil, error: RemoteSessionError? = nil, pendingQuestion: RemoteQuestionRequest? = nil) {
+	public init(status: RemoteSessionStatus, detail: String? = nil, model: String? = nil, modelKey: String? = nil, thinkingLevel: String? = nil, contextPercent: Double? = nil, error: RemoteSessionError? = nil, pendingQuestion: RemoteQuestionRequest? = nil, pendingPlanReview: Bool? = nil, queue: RemoteSessionQueue? = nil) {
 		self.status = status
 		self.detail = detail
 		self.model = model
@@ -115,6 +156,8 @@ public struct RemoteSessionState: Equatable, Codable, Sendable {
 		self.contextPercent = contextPercent
 		self.error = error
 		self.pendingQuestion = pendingQuestion
+		self.pendingPlanReview = pendingPlanReview
+		self.queue = queue
 	}
 }
 
@@ -132,17 +175,20 @@ public struct RemoteSkillOption: Equatable, Codable, Sendable, Identifiable {
 	public var kind: Kind
 	/// Where it was installed: `builtin`, `plugin`, `user`, `project`…
 	public var source: String
+	/// False when installed but currently disabled on the desktop.
+	public var enabled: Bool
 
 	public var id: String { reference.id }
 	public var displayName: String { alias ?? name }
 	public var reference: SkillReference { SkillReference(kind: kind, name: name) }
 
-	public init(name: String, alias: String? = nil, description: String, kind: Kind, source: String) {
+	public init(name: String, alias: String? = nil, description: String, kind: Kind, source: String, enabled: Bool = true) {
 		self.name = name
 		self.alias = alias
 		self.description = description
 		self.kind = kind
 		self.source = source
+		self.enabled = enabled
 	}
 }
 
@@ -266,6 +312,42 @@ public struct RemoteDeviceStatus: Equatable, Sendable {
 	/// Whether the desktop answers `file.*` requests. Older desktops leave it
 	/// out and drop the link on those methods, so nothing may send them unless it is set.
 	public var fileRead: Bool = false
+	public var toolResult: Bool = false
+	/// Missing on older desktops, false when this phone has not been granted permission.
+	public var fileWrite: Bool? = nil
+	public var projectManagement: Bool? = nil
+	public var fileReferences: Bool? = nil
+	public var goalMode: Bool? = nil
+	public var knowledgeBatch: Bool? = nil
+	public var queueAttachments: Bool? = nil
+	public var automationAbort: Bool? = nil
+	public var knowledgeRecords: Bool? = nil
+	public var messageDeletion: Bool? = nil
+	public var sessionTimeline: Bool? = nil
+	public var sessionExport: Bool? = nil
+	public var automationBinding: Bool? = nil
+	public var sessionAgents: Bool? = nil
+	public var automationModels: Bool? = nil
+	public var automationCalendar: Bool? = nil
+	public var automationAgents: Bool? = nil
+	public var automationDedicated: Bool? = nil
+	public var automationLatest: Bool? = nil
+	public var automationRetarget: Bool? = nil
+	public var automationEvents: Bool? = nil
+	public var automationProjectHistory: Bool? = nil
+	public var automationCron: Bool? = nil
+	public var taskOutput: Bool? = nil
+	public var fileManagement: Bool? = nil
+	public var messageVersions: Bool? = nil
+	public var queueEditing: Bool? = nil
+	public var teamMembers: Bool? = nil
+	public var batchCreate: Bool? = nil
+	public var automationManagement: Bool? = nil
+	public var approvals: Bool? = nil
+	public var approvalRevision: Double? = nil
+	public var pushRoute: String? = nil
+	public var pushEnabled: Bool? = nil
+	public var gitDiff: Bool = false
 	/// Whether this phone may view and operate the desktop's screen; nil from desktops
 	/// that let every phone view.
 	public var desktopControl: Bool? = nil
@@ -282,6 +364,67 @@ public struct RemoteDeviceStatus: Equatable, Sendable {
 	public var automations: Bool = false
 	/// Whether the desktop answers `memory.read` and `memory.write` requests.
 	public var memory: Bool = false
+	/// Whether the desktop answers `resource.list` requests.
+	public var resources: Bool = false
+	/// Whether the desktop answers `session.activity`.
+	public var activity: Bool = false
+	/// Whether the desktop answers `knowledge.*`.
+	public var knowledge: Bool = false
+	/// Whether the desktop answers `team.*`.
+	public var teams: Bool = false
+	/// Whether the desktop answers `batch.*`.
+	public var batchTasks: Bool = false
+	/// Whether the desktop answers `session.archive`, `session.archived.list`, `session.space`, `skill.uninstall`.
+	public var workspaceAdmin: Bool = false
+	public var chunkedUploads: Bool = false
+	public var sessionSearch: Bool = false
+	public var sessionQueue: Bool = false
+}
+
+public struct RemoteResourceItem: Equatable, Codable, Sendable, Identifiable {
+	public var id: String
+	public var sessionId: String
+	public var sessionTitle: String
+	public var projectCwd: String
+	public var projectName: String
+	public var path: String
+	public var displayPath: String
+	public var name: String
+	public var mimeType: String
+	public var category: String
+	public var origin: String
+	public var size: Double
+	public var modifiedAt: Double
+
+	public init(
+		id: String,
+		sessionId: String,
+		sessionTitle: String = "",
+		projectCwd: String = "",
+		projectName: String = "",
+		path: String,
+		displayPath: String = "",
+		name: String,
+		mimeType: String = "application/octet-stream",
+		category: String = "other",
+		origin: String = "tool_file",
+		size: Double = 0,
+		modifiedAt: Double = 0
+	) {
+		self.id = id
+		self.sessionId = sessionId
+		self.sessionTitle = sessionTitle
+		self.projectCwd = projectCwd
+		self.projectName = projectName
+		self.path = path
+		self.displayPath = displayPath.isEmpty ? path : displayPath
+		self.name = name
+		self.mimeType = mimeType
+		self.category = category
+		self.origin = origin
+		self.size = size
+		self.modifiedAt = modifiedAt
+	}
 }
 
 public struct RemoteAutomationTask: Equatable, Codable, Sendable, Identifiable {
@@ -294,10 +437,21 @@ public struct RemoteAutomationTask: Equatable, Codable, Sendable, Identifiable {
 	public var projectCwd: String
 	public var projectName: String
 	public var running: Bool
+	public var runId: String?
 	public var lastRunAt: Double?
 	public var lastStatus: String?
 	public var nextRunAt: Double?
 	public var suspendedReason: String?
+	public var updatedAt: Double?
+	public var targetMode: String?
+	public var agentProfileId: String?
+	public var agentName: String?
+	public var boundSessionId: String?
+	public var model: RemoteAutomationModel?
+	public var timing: RemoteAutomationTiming?
+	public var policy: RemoteAutomationPolicy?
+	public var createdAt: Double?
+	public var awaitingSession: Bool { targetMode == "same-session" && boundSessionId == nil }
 
 	public init(
 		id: String,
@@ -309,10 +463,20 @@ public struct RemoteAutomationTask: Equatable, Codable, Sendable, Identifiable {
 		projectCwd: String = "",
 		projectName: String = "",
 		running: Bool = false,
+		runId: String? = nil,
 		lastRunAt: Double? = nil,
 		lastStatus: String? = nil,
 		nextRunAt: Double? = nil,
-		suspendedReason: String? = nil
+		suspendedReason: String? = nil,
+		updatedAt: Double? = nil,
+		targetMode: String? = nil,
+		agentProfileId: String? = nil,
+		agentName: String? = nil,
+		boundSessionId: String? = nil,
+		model: RemoteAutomationModel? = nil,
+		timing: RemoteAutomationTiming? = nil,
+		policy: RemoteAutomationPolicy? = nil,
+		createdAt: Double? = nil
 	) {
 		self.id = id
 		self.name = name
@@ -323,67 +487,148 @@ public struct RemoteAutomationTask: Equatable, Codable, Sendable, Identifiable {
 		self.projectCwd = projectCwd
 		self.projectName = projectName
 		self.running = running
+		self.runId = running ? runId : nil
 		self.lastRunAt = lastRunAt
 		self.lastStatus = lastStatus
 		self.nextRunAt = nextRunAt
 		self.suspendedReason = suspendedReason
+		self.updatedAt = updatedAt
+		self.targetMode = targetMode
+		self.agentProfileId = agentProfileId
+		self.agentName = agentProfileId == nil ? nil : agentName
+		self.boundSessionId = targetMode == "same-session" ? boundSessionId : nil
+		self.model = model
+		self.timing = timing
+		self.policy = policy
+		self.createdAt = createdAt
 	}
 }
 
 public struct RemoteAutomationCreateRequest: Equatable, Sendable {
+	public var retarget: Bool
+	public var dedicated: Bool
+	public var agentProfileId: String?
 	public var name: String
 	public var prompt: String
 	public var scheduleKind: String
 	public var hour: Int
 	public var minute: Int
 	public var weekdays: [Int]
+	public var monthDays: [Int]
+	public var lastDay: Bool
 	public var everyMinutes: Int
 	public var at: Double?
+	public var cron: String
 	public var projectCwd: String?
 	public var enabled: Bool
+	public var boundSessionId: String?
+	public var model: RemoteAutomationModel?
 
 	public init(
 		name: String,
 		prompt: String,
 		scheduleKind: String = "daily",
+		cron: String = "",
 		hour: Int = 9,
 		minute: Int = 0,
 		weekdays: [Int] = [1],
+		monthDays: [Int] = [],
+		lastDay: Bool = false,
 		everyMinutes: Int = 60,
 		at: Double? = nil,
 		projectCwd: String? = nil,
-		enabled: Bool = true
+		enabled: Bool = true,
+		boundSessionId: String? = nil,
+		model: RemoteAutomationModel? = nil,
+		agentProfileId: String? = nil,
+		dedicated: Bool = false,
+		retarget: Bool = false
 	) {
+		self.retarget = retarget
+		self.dedicated = dedicated
 		self.name = name
 		self.prompt = prompt
 		self.scheduleKind = scheduleKind
 		self.hour = hour
+		self.cron = cron
 		self.minute = minute
 		self.weekdays = weekdays
+		self.monthDays = monthDays
+		self.lastDay = lastDay
 		self.everyMinutes = everyMinutes
 		self.at = at
 		self.projectCwd = projectCwd
 		self.enabled = enabled
+		self.boundSessionId = boundSessionId
+		self.agentProfileId = agentProfileId
+		self.model = model
+	}
+
+	public func isValid(projects: [RemoteProjectSummary], editing: RemoteAutomationTask? = nil, now: Double = WallClock.nowMs()) -> Bool {
+		guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, name.utf16.count <= 200,
+		      !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+		if let projectCwd, !projects.contains(where: { $0.cwd == projectCwd }) { return false }
+		if let agentProfileId, agentProfileId.isEmpty || agentProfileId.trimmingCharacters(in: .whitespacesAndNewlines) != agentProfileId || boundSessionId != nil { return false }
+		if retarget, editing == nil || projectCwd == nil { return false }
+		if !retarget, let editing, editing.boundSessionId != nil, editing.agentProfileId != agentProfileId { return false }
+		if model?.isValid == false { return false }
+		if dedicated, (editing != nil && !retarget) || boundSessionId != nil { return false }
+		if let boundSessionId, (editing != nil && !retarget) || projectCwd == nil || boundSessionId.isEmpty { return false }
+		if let editing, editing.timing == nil { return editing.scheduleKind == scheduleKind }
+		guard let timing else { return false }
+		return timing.at.map { $0 > now || timing == editing?.timing } ?? true
+	}
+
+	public var timing: RemoteAutomationTiming? { RemoteAutomationTiming(.object(timingFields)) }
+
+	public func needsCalendarSupport(editing: RemoteAutomationTask? = nil) -> Bool {
+		guard scheduleKind == "hourly" || scheduleKind == "monthly" || scheduleKind == "custom" else { return false }
+		guard let editing else { return true }
+		return editing.timing != nil && editing.timing != timing
+	}
+
+	public func canSendTiming(to desktop: RemoteDeviceStatus?, editing: RemoteAutomationTask? = nil) -> Bool {
+		!needsCalendarSupport(editing: editing) ||
+			(desktop?.automationCalendar == true && (scheduleKind != "custom" || desktop?.automationCron == true))
+	}
+
+	func matchesTiming(_ saved: RemoteAutomationTask, editing: RemoteAutomationTask? = nil) -> Bool {
+		guard needsCalendarSupport(editing: editing) || editing?.timing?.cron != nil else { return true }
+		return saved.scheduleKind == scheduleKind && saved.timing == timing
+	}
+
+	var timingFields: [String: JSONValue] {
+		var fields: [String: JSONValue] = ["scheduleKind": .string(scheduleKind)]
+		switch scheduleKind {
+		case "custom":
+			fields["cron"] = .string(cron)
+		case "once":
+			if let at { fields["at"] = .number(at) }
+		case "interval":
+			fields["everyMinutes"] = .number(Double(everyMinutes))
+		case "hourly":
+			fields["minute"] = .number(Double(minute))
+		case "daily", "weekly", "monthly":
+			fields["hour"] = .number(Double(hour))
+			fields["minute"] = .number(Double(minute))
+			if scheduleKind == "weekly" {
+				fields["weekdays"] = .array(weekdays.map { .number(Double($0)) })
+			} else if scheduleKind == "monthly" {
+				fields["monthDays"] = .array(monthDays.map { .number(Double($0)) })
+				fields["lastDay"] = .bool(lastDay)
+			}
+		default: break
+		}
+		return fields
 	}
 
 	public var json: JSONValue {
-		var dict: [String: JSONValue] = [
-			"name": .string(name),
-			"prompt": .string(prompt),
-			"scheduleKind": .string(scheduleKind),
-			"hour": .number(Double(hour)),
-			"minute": .number(Double(minute)),
-			"enabled": .bool(enabled),
-		]
-		if scheduleKind == "weekly" {
-			dict["weekdays"] = .array(weekdays.map { .number(Double($0)) })
-		}
-		if scheduleKind == "interval" {
-			dict["everyMinutes"] = .number(Double(everyMinutes))
-		}
-		if let at {
-			dict["at"] = .number(at)
-		}
+		var dict = timingFields
+		dict["name"] = .string(name)
+		dict["prompt"] = .string(prompt)
+		dict["enabled"] = .bool(enabled)
+		if let agentProfileId { dict["agentProfileId"] = .string(agentProfileId) }
+		if let model { dict["model"] = model.json }
 		if let projectCwd, !projectCwd.isEmpty {
 			dict["projectCwd"] = .string(projectCwd)
 		}
@@ -503,7 +748,13 @@ public enum RemoteAPI {
 			updatedAt: value["updatedAt"]?.numberValue ?? 0,
 			status: readSessionStatus(value["status"]),
 			live: value["live"]?.boolValue == true,
-			pinnedAt: value["pinnedAt"]?.numberValue
+			pinnedAt: value["pinnedAt"]?.numberValue,
+			spaceId: nonEmpty(value["spaceId"]?.stringValue),
+			pendingPlanReview: value["pendingPlanReview"]?.boolValue,
+			worktree: value["worktree"]?.objectValue.map { tree in
+				RemoteSessionWorktree(branch: nonEmpty(tree["branch"]?.stringValue), removed: tree["removed"]?.boolValue == true)
+			},
+			canBindAutomation: value["canBindAutomation"]?.boolValue
 		)
 	}
 
@@ -548,7 +799,9 @@ public enum RemoteAPI {
 			thinkingLevel: value["thinkingLevel"]?.stringValue,
 			contextPercent: value["contextPercent"]?.numberValue,
 			error: error,
-			pendingQuestion: readQuestionRequest(value["pendingQuestion"])
+			pendingQuestion: readQuestionRequest(value["pendingQuestion"]),
+			pendingPlanReview: value["pendingPlanReview"]?.boolValue,
+			queue: readSessionQueue(value["queue"])
 		)
 	}
 
@@ -652,12 +905,56 @@ public enum RemoteAPI {
 			relayEnabled: value["relayEnabled"]?.boolValue == true,
 			runningSessionCount: value["runningSessionCount"]?.numberValue ?? 0,
 			fileRead: value["fileRead"]?.boolValue == true,
+			toolResult: value["toolResult"]?.boolValue == true,
+			fileWrite: value["fileWrite"]?.boolValue,
+			projectManagement: value["projectManagement"]?.boolValue,
+			fileReferences: value["fileReferences"]?.boolValue,
+			goalMode: value["goalMode"]?.boolValue,
+			knowledgeBatch: value["knowledgeBatch"]?.boolValue,
+			queueAttachments: value["queueAttachments"]?.boolValue,
+			automationAbort: value["automationAbort"]?.boolValue,
+			knowledgeRecords: value["knowledgeRecords"]?.boolValue,
+			messageDeletion: value["messageDeletion"]?.boolValue,
+			sessionTimeline: value["sessionTimeline"]?.boolValue,
+			sessionExport: value["sessionExport"]?.boolValue,
+			automationBinding: value["automationBinding"]?.boolValue,
+			sessionAgents: value["sessionAgents"]?.boolValue,
+			automationModels: value["automationModels"]?.boolValue,
+			automationCalendar: value["automationCalendar"]?.boolValue,
+			automationAgents: value["automationAgents"]?.boolValue,
+			automationDedicated: value["automationDedicated"]?.boolValue,
+			automationLatest: value["automationLatest"]?.boolValue,
+			automationRetarget: value["automationRetarget"]?.boolValue,
+			automationEvents: value["automationEvents"]?.boolValue,
+			automationProjectHistory: value["automationProjectHistory"]?.boolValue,
+			automationCron: value["automationCron"]?.boolValue,
+			taskOutput: value["taskOutput"]?.boolValue,
+			fileManagement: value["fileManagement"]?.boolValue,
+			messageVersions: value["messageVersions"]?.boolValue,
+			queueEditing: value["queueEditing"]?.boolValue,
+			teamMembers: value["teamMembers"]?.boolValue,
+			batchCreate: value["batchCreate"]?.boolValue,
+			automationManagement: value["automationManagement"]?.boolValue,
+			approvals: value["approvals"]?.boolValue,
+			approvalRevision: value["approvalRevision"]?.numberValue,
+			pushRoute: value["pushRoute"]?.stringValue.flatMap(RemotePush.validRoute),
+			pushEnabled: value["pushEnabled"]?.boolValue,
+			gitDiff: value["gitDiff"]?.boolValue == true,
 			desktopControl: value["desktopControl"]?.boolValue,
 			screen: value["screen"]?.boolValue == true,
 			relayBaseUrl: PairingURI.normalizeRelayBaseUrl(value["relayBaseUrl"]?.stringValue),
 			pluginViews: value["pluginViews"]?.boolValue == true,
 			automations: value["automations"]?.boolValue == true,
-			memory: value["memory"]?.boolValue == true
+			memory: value["memory"]?.boolValue == true,
+			resources: value["resources"]?.boolValue == true,
+			activity: value["activity"]?.boolValue == true,
+			knowledge: value["knowledge"]?.boolValue == true,
+			teams: value["teams"]?.boolValue == true,
+			batchTasks: value["batchTasks"]?.boolValue == true,
+			workspaceAdmin: value["workspaceAdmin"]?.boolValue == true,
+			chunkedUploads: value["chunkedUploads"]?.boolValue == true,
+			sessionSearch: value["sessionSearch"]?.boolValue == true,
+			sessionQueue: value["sessionQueue"]?.boolValue == true
 		)
 	}
 
@@ -711,8 +1008,26 @@ public enum RemoteAPI {
 		}
 	}
 
-	/// Largest attachment one `session.upload` may carry, before base64: one
-	/// sealed frame holds ~1 MB of JSON, so attachments travel one per request.
+	/// Custom workspaces in `project.list`'s `spaces` array; empty for older desktops.
+	public static func readSpaces(_ value: JSONValue?) -> [RemoteSpace] {
+		(value?["spaces"]?.arrayValue ?? []).compactMap { entry -> RemoteSpace? in
+			guard entry.isObject,
+			      let id = nonEmpty(entry["id"]?.stringValue),
+			      let name = nonEmpty(entry["name"]?.stringValue)
+			else { return nil }
+			let icon: RemoteSpaceIcon? = entry["icon"].flatMap { raw in
+				guard raw.isObject,
+				      let kind = nonEmpty(raw["kind"]?.stringValue),
+				      kind == "solar" || kind == "emoji",
+				      let iconVal = nonEmpty(raw["value"]?.stringValue)
+				else { return nil }
+				return RemoteSpaceIcon(kind: kind, value: iconVal)
+			}
+			return RemoteSpace(id: id, name: name, icon: icon)
+		}
+	}
+
+	/// Raw bytes per sealed upload frame, also the whole-file limit on older desktops.
 	public static let maxUploadBytes = 700 * 1024
 
 	public static func readModelOptions(_ value: JSONValue?) -> [RemoteModelOption] {
@@ -742,37 +1057,60 @@ public enum RemoteAPI {
 				alias: nonEmpty(entry["alias"]?.stringValue).flatMap { $0 == name ? nil : $0 },
 				description: entry["description"]?.stringValue ?? "",
 				kind: kind,
-				source: entry["source"]?.stringValue ?? ""
+				source: entry["source"]?.stringValue ?? "",
+				enabled: entry["enabled"]?.boolValue ?? true
 			)
 			return seen.insert(option.id).inserted ? option : nil
 		}
 	}
 
 	/// JS truthiness for strings: empty strings count as missing.
-	public static func readAutomationTask(_ value: JSONValue?) -> RemoteAutomationTask? {
+	public static func readAutomationTask(_ value: JSONValue?, expectingEnabled: Bool? = nil) -> RemoteAutomationTask? {
 		guard let value, value.isObject,
 		      let id = nonEmpty(value["id"]?.stringValue),
 		      let name = nonEmpty(value["name"]?.stringValue)
 		else { return nil }
+		let agentProfileId = nonEmpty(value["agentProfileId"]?.stringValue)
+		if value["agentProfileId"] != nil {
+			guard let agentProfileId, agentProfileId.trimmingCharacters(in: .whitespacesAndNewlines) == agentProfileId else { return nil }
+		}
+		let model = RemoteAutomationModel(value["model"])
+		guard value["model"] == nil || model != nil else { return nil }
+		let policy = RemoteAutomationPolicy(value["policy"])
+		guard value["policy"] == nil || policy != nil else { return nil }
+		let enabled = value["enabled"]?.boolValue
+		if let expectingEnabled, enabled != expectingEnabled { return nil }
 		return RemoteAutomationTask(
 			id: id,
 			name: name,
 			prompt: value["prompt"]?.stringValue ?? "",
-			enabled: value["enabled"]?.boolValue == true,
+			enabled: enabled == true,
 			scheduleKind: value["scheduleKind"]?.stringValue ?? "custom",
 			scheduleSummary: value["scheduleSummary"]?.stringValue ?? "",
 			projectCwd: value["projectCwd"]?.stringValue ?? "",
 			projectName: value["projectName"]?.stringValue ?? "",
 			running: value["running"]?.boolValue == true,
+			runId: nonEmpty(value["runId"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines)),
 			lastRunAt: value["lastRunAt"]?.numberValue,
 			lastStatus: value["lastStatus"]?.stringValue,
 			nextRunAt: value["nextRunAt"]?.numberValue,
-			suspendedReason: value["suspendedReason"]?.stringValue
+			suspendedReason: value["suspendedReason"]?.stringValue,
+			updatedAt: value["updatedAt"]?.numberValue,
+			targetMode: value["targetMode"]?.stringValue,
+			agentProfileId: agentProfileId,
+			agentName: nonEmpty(value["agentName"]?.stringValue),
+			boundSessionId: nonEmpty(value["boundSessionId"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines)),
+			model: model,
+			timing: RemoteAutomationTiming(value["timing"]),
+			policy: policy,
+			createdAt: value["createdAt"]?.numberValue.flatMap { ms in
+				(0...8_640_000_000_000_000).contains(ms) && ms.rounded() == ms ? ms : nil
+			}
 		)
 	}
 
-	public static func readAutomationTasks(_ value: JSONValue?) -> [RemoteAutomationTask] {
-		(value?["tasks"]?.arrayValue ?? []).compactMap(readAutomationTask)
+	public static func readAutomationTasks(_ value: JSONValue?) -> [RemoteAutomationTask]? {
+		value?["tasks"]?.arrayValue?.compactMap { readAutomationTask($0) }
 	}
 
 	private static func readMemoryFile(_ value: JSONValue?) -> RemoteMemoryFile? {
@@ -787,6 +1125,34 @@ public enum RemoteAPI {
 	public static func readMemorySnapshot(_ value: JSONValue?) -> RemoteMemorySnapshot? {
 		guard let value, value.isObject, let user = readMemoryFile(value["user"]) else { return nil }
 		return RemoteMemorySnapshot(user: user, project: readMemoryFile(value["project"]))
+	}
+
+	public static func readResourceItem(_ value: JSONValue?) -> RemoteResourceItem? {
+		guard let value, value.isObject,
+		      let id = nonEmpty(value["id"]?.stringValue),
+		      let sessionId = nonEmpty(value["sessionId"]?.stringValue),
+		      let path = nonEmpty(value["path"]?.stringValue),
+		      let name = nonEmpty(value["name"]?.stringValue)
+		else { return nil }
+		return RemoteResourceItem(
+			id: id,
+			sessionId: sessionId,
+			sessionTitle: value["sessionTitle"]?.stringValue ?? "",
+			projectCwd: value["projectCwd"]?.stringValue ?? "",
+			projectName: value["projectName"]?.stringValue ?? "",
+			path: path,
+			displayPath: value["displayPath"]?.stringValue ?? path,
+			name: name,
+			mimeType: nonEmpty(value["mimeType"]?.stringValue) ?? "application/octet-stream",
+			category: nonEmpty(value["category"]?.stringValue) ?? "other",
+			origin: nonEmpty(value["origin"]?.stringValue) ?? "tool_file",
+			size: value["size"]?.numberValue ?? 0,
+			modifiedAt: value["modifiedAt"]?.numberValue ?? 0
+		)
+	}
+
+	public static func readResourceItems(_ value: JSONValue?) -> [RemoteResourceItem] {
+		(value?["items"]?.arrayValue ?? []).compactMap(readResourceItem)
 	}
 
 	private static func nonEmpty(_ text: String?) -> String? {

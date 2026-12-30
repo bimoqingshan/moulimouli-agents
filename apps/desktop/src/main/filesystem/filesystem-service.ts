@@ -24,6 +24,7 @@ import {
 	encodeEditableText,
 	getFileRevision,
 	MAX_EDITABLE_TEXT_FILE_SIZE,
+	serializeLocalTextSave,
 } from "./editable-text.js";
 import type { PreviewFileSource } from "./preview-file-source.js";
 import {
@@ -78,7 +79,7 @@ const RECURSIVE_IGNORED_DIRS = new Set([
 	".turbo",
 	".cache",
 ]);
-const MAX_RECURSIVE_FILES = 10000;
+export const MAX_RECURSIVE_FILES = 10000;
 const allowedRoots = new Set<string>();
 
 function expandTilde(path: string): string {
@@ -103,7 +104,7 @@ function isWithinAllowedRoots(targetPath: string): boolean {
 	return false;
 }
 
-function isAllowedRoot(targetPath: string): boolean {
+export function isFilesystemProjectRoot(targetPath: string): boolean {
 	const normalizedTarget = normalizePathForComparison(targetPath);
 	for (const root of allowedRoots) {
 		if (normalizePathForComparison(root) === normalizedTarget) return true;
@@ -307,24 +308,26 @@ export async function saveEditableTextFile(
 	if (isSshProjectUri(filePath)) return saveRemoteEditableTextFile(filePath, content, options);
 	assertFilesystemPathWithinProject(filePath);
 	const resolved = resolve(filePath);
-	const current = await readFile(resolved);
-	const currentRevision = getFileRevision(current);
-	if (!options.force && currentRevision !== options.expectedRevision) {
-		return { status: "conflict", revision: currentRevision };
-	}
+	return serializeLocalTextSave(await realpath(resolved), async (): Promise<FsSaveEditableTextResult> => {
+		const current = await readFile(resolved);
+		const currentRevision = getFileRevision(current);
+		if (!options.force && currentRevision !== options.expectedRevision) {
+			return { status: "conflict", revision: currentRevision };
+		}
 
-	const nextBuffer = encodeEditableText(content, options.encoding);
-	if (nextBuffer.byteLength > MAX_EDITABLE_TEXT_FILE_SIZE) {
-		throw new Error(FS_EDITABLE_TEXT_ERROR.TOO_LARGE);
-	}
-	await writeFile(resolved, nextBuffer);
-	const stats = await stat(resolved);
-	return {
-		status: "saved",
-		revision: getFileRevision(nextBuffer),
-		size: nextBuffer.byteLength,
-		modifiedAt: stats.mtimeMs,
-	};
+		const nextBuffer = encodeEditableText(content, options.encoding);
+		if (nextBuffer.byteLength > MAX_EDITABLE_TEXT_FILE_SIZE) {
+			throw new Error(FS_EDITABLE_TEXT_ERROR.TOO_LARGE);
+		}
+		await writeFile(resolved, nextBuffer);
+		const stats = await stat(resolved);
+		return {
+			status: "saved",
+			revision: getFileRevision(nextBuffer),
+			size: nextBuffer.byteLength,
+			modifiedAt: stats.mtimeMs,
+		};
+	});
 }
 
 const BINARY_MIME_BY_EXTENSION: Readonly<Record<string, string>> = {
@@ -391,7 +394,7 @@ export async function statFilesystemPath(filePath: string): Promise<FsStatResult
 	}
 }
 
-export async function renameFilesystemPath(oldPath: string, newPath: string): Promise<void> {
+export async function renameFilesystemPath(oldPath: string, newPath: string, beforeCommit?: () => void): Promise<void> {
 	if (isSshProjectUri(oldPath) || isSshProjectUri(newPath)) return renameRemotePath(oldPath, newPath);
 	assertFilesystemPathWithinProject(oldPath);
 	assertFilesystemPathWithinProject(newPath);
@@ -404,6 +407,7 @@ export async function renameFilesystemPath(oldPath: string, newPath: string): Pr
 	if (await pathTargetExists(target)) {
 		if (!(await isSameFile(source, target))) throw new Error(FILE_EXPLORER_ENTRY_EXISTS_ERROR);
 	}
+	beforeCommit?.();
 	await rename(source, target);
 }
 
@@ -430,7 +434,7 @@ export async function deleteFilesystemPath(targetPath: string): Promise<void> {
 	assertFilesystemPathWithinProject(targetPath);
 	// 文件树可以删除项目内的文件和目录，但项目根只能从项目列表注销。否则任何拿到
 	// 通用文件 IPC 的调用方都能绕过项目菜单，把用户打开的外部仓库整个永久删除。
-	if (isAllowedRoot(targetPath)) throw new Error("Refusing to delete the project root");
+	if (isFilesystemProjectRoot(targetPath)) throw new Error("Refusing to delete the project root");
 	await rm(resolve(targetPath), { recursive: true, force: true });
 }
 

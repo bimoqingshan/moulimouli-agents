@@ -17,6 +17,22 @@ struct FilePreviewScreen: View {
 	@State private var failure: FileViewError?
 	/// The desktop's copy changed after this one was fetched.
 	@State private var changed = false
+	@State private var editor: DesktopFileEditor?
+	@State private var showEditPermission = false
+	@State private var reloadAfterEditing = false
+	@State private var refresh = 0
+	@State private var generation = 0
+
+	private struct Request: Equatable {
+		let desktopKey: String?
+		let sessionId: String
+		let path: String
+		let refresh: Int
+	}
+
+	private var request: Request {
+		Request(desktopKey: model.desktop?.desktopIdentityKey, sessionId: sessionId, path: path, refresh: refresh)
+	}
 
 	private var active: Bool { model.transcript(sessionId).sessionState.status.isActive }
 
@@ -50,6 +66,17 @@ struct FilePreviewScreen: View {
 					}
 				}
 			}
+			if let info, loaded?.editable == true, let canWrite = model.link.desktop?.fileWrite,
+			   DesktopTextFile.permitsEditing(path), DesktopTextFile.permitsEditing(info.path) {
+				ToolbarItem(placement: .topBarTrailing) {
+					Button(L10n.Files.edit, systemImage: canWrite ? "pencil" : "lock") {
+						guard canWrite else { showEditPermission = true; return }
+						editor = DesktopFileEditor(model: model, sessionId: sessionId, path: info.path)
+					}
+					.disabled(!model.online)
+					.accessibilityIdentifier("files.edit")
+				}
+			}
 			if let loaded {
 				ToolbarItem(placement: .topBarTrailing) {
 					ShareLink(item: loaded.url) {
@@ -59,7 +86,29 @@ struct FilePreviewScreen: View {
 				}
 			}
 		}
-		.task { await load() }
+		.task(id: request) {
+			info = nil
+			loaded = nil
+			await load()
+		}
+		.onChange(of: request) { _, _ in
+			editor = nil
+			showEditPermission = false
+			reloadAfterEditing = false
+		}
+		.alert(L10n.Files.edit, isPresented: $showEditPermission) {
+			Button(L10n.Common.close, role: .cancel) {}
+		} message: {
+			Text(L10n.Files.editPermission)
+		}
+		.sheet(item: $editor, onDismiss: {
+			guard reloadAfterEditing else { return }
+			reloadAfterEditing = false
+			loaded = nil
+			refresh += 1
+		}) { active in
+			DesktopFileEditorSheet(editor: active) { reloadAfterEditing = true }
+		}
 		// Only noticed, not reloaded: a preview does not change under the reader.
 		.onChange(of: active) { wasActive, isActive in
 			if wasActive, !isActive { Task { await checkForChanges() } }
@@ -81,6 +130,7 @@ struct FilePreviewScreen: View {
 				HTMLPreview(html: loaded.text ?? "")
 			case .text:
 				TextPreview(text: loaded.text ?? "")
+					.accessibilityIdentifier("files.preview")
 			case .quickLook:
 				QuickLookPreview(url: loaded.url)
 			case .unsupported:
@@ -101,23 +151,29 @@ struct FilePreviewScreen: View {
 	}
 
 	private func load() async {
+		generation += 1
+		let revision = generation
 		failure = nil
 		changed = false
 		do {
 			let described = try await model.statFile(sessionId, path: path)
+			guard revision == generation, !Task.isCancelled else { return }
 			info = described
 			// A link to a folder, or a file past the limit that no scaling can shrink.
 			guard !described.entry.isDirectory else { throw FileViewError.notAFile }
 			let content = try await model.readFile(sessionId, described)
+			guard revision == generation, !Task.isCancelled else { return }
 			loaded = try LoadedFile(info: described, content: content)
 		} catch {
+			guard revision == generation, !Task.isCancelled else { return }
 			loaded = nil
 			failure = FileViewError.from(error)
 		}
 	}
 
 	private func checkForChanges() async {
-		guard let info, let latest = try? await model.statFile(sessionId, path: info.path) else { return }
+		let revision = generation
+		guard let info, let latest = try? await model.statFile(sessionId, path: info.path), revision == generation else { return }
 		changed = latest.entry.modifiedAt != info.entry.modifiedAt || latest.entry.size != info.entry.size
 	}
 }
@@ -128,6 +184,7 @@ private struct LoadedFile {
 	let kind: FilePreviewKind
 	let text: String?
 	let size: Int
+	let editable: Bool
 
 	init(info: RemoteFileInfo, content: FileContent) throws {
 		let folder = FileManager.default.temporaryDirectory
@@ -144,12 +201,88 @@ private struct LoadedFile {
 		kind = FilePreviewKind.of(name: info.name, mimeType: content.mimeType, data: content.data)
 		text = kind == .markdown || kind == .html || kind == .text ? FileText.decode(content.data) : nil
 		size = content.data.count
+		let isText = text != nil || (["csv", "tsv", "svg"].contains(FileNames.extensionOf(name)) && FileText.decode(content.data) != nil)
+		let bomBytes = content.data.starts(with: [0xef, 0xbb, 0xbf]) ? 3 : 0
+		editable = isText && size - bomBytes <= DesktopTextFile.maxBytes && !content.data.contains(0)
+	}
+}
+
+private struct DesktopFileEditorSheet: View {
+	@Bindable var editor: DesktopFileEditor
+	let onSaveAttempt: () -> Void
+	@Environment(\.dismiss) private var dismiss
+	@State private var confirmDiscard = false
+	@State private var confirmReload = false
+
+	var body: some View {
+		NavigationStack {
+			VStack(spacing: 10) {
+				if let error = editor.accessError ?? editor.error {
+					Text(error.message)
+						.font(.callout)
+						.foregroundStyle(Theme.red)
+						.frame(maxWidth: .infinity, alignment: .leading)
+						.accessibilityIdentifier("files.editError")
+					if editor.conflicted && editor.accessError == nil {
+						Button(L10n.Files.reload) { confirmReload = true }
+							.accessibilityIdentifier("files.reload")
+					} else if !editor.loaded && !editor.busy {
+						Button(L10n.Common.retry) { Task { await editor.load() } }
+					}
+				}
+				if editor.loaded {
+					TextEditor(text: $editor.draft)
+						.font(.system(.body, design: .monospaced))
+						.autocorrectionDisabled()
+						.textInputAutocapitalization(.never)
+						.disabled(editor.busy || !editor.isCurrent)
+						.accessibilityIdentifier("files.draft")
+				} else {
+					Spacer()
+				}
+			}
+			.padding(.horizontal, 14)
+			.overlay { if editor.busy { ProgressView() } }
+			.navigationTitle(editor.path)
+			.navigationBarTitleDisplayMode(.inline)
+			.toolbar {
+				ToolbarItem(placement: .cancellationAction) {
+					Button(L10n.Common.cancel) {
+						if editor.hasChanges { confirmDiscard = true } else { dismiss() }
+					}
+					.disabled(editor.busy)
+				}
+				ToolbarItem(placement: .confirmationAction) {
+					Button(L10n.Common.save) {
+						onSaveAttempt()
+						Task {
+							if await editor.save() { dismiss() }
+						}
+					}
+					.disabled(!editor.canSave)
+					.accessibilityIdentifier("files.save")
+				}
+			}
+		}
+		.interactiveDismissDisabled(editor.hasChanges || editor.busy)
+		.task { if !editor.loaded { await editor.load() } }
+		.alert(L10n.Files.discardConfirm, isPresented: $confirmDiscard) {
+			Button(L10n.Common.cancel, role: .cancel) {}
+			Button(L10n.Files.discard, role: .destructive) { dismiss() }
+		}
+		.alert(L10n.Files.reloadConfirm, isPresented: $confirmReload) {
+			Button(L10n.Common.cancel, role: .cancel) {}
+			Button(L10n.Files.reload, role: .destructive) {
+				Task { await editor.load(discardChanges: true) }
+			}
+		}
 	}
 }
 
 /// Read-only text in a UIKit view, which lays out a long file far faster than `Text`.
-private struct TextPreview: UIViewRepresentable {
+struct TextPreview: UIViewRepresentable {
 	let text: String
+	var gitDiff = false
 
 	func makeUIView(context: Context) -> UITextView {
 		let view = UITextView()
@@ -164,7 +297,23 @@ private struct TextPreview: UIViewRepresentable {
 	}
 
 	func updateUIView(_ view: UITextView, context: Context) {
-		if view.text != text { view.text = text }
+		guard view.text != text else { return }
+		guard gitDiff else { view.text = text; return }
+		let patch = NSMutableAttributedString(
+			string: text,
+			attributes: [.font: UIFont.monospacedSystemFont(ofSize: 13, weight: .regular), .foregroundColor: UIColor.label]
+		)
+		patch.beginEditing()
+		RemoteGitDiff.highlight(text) { style, range in
+			let color = switch style {
+			case .addition: Theme.green
+			case .deletion: Theme.red
+			case .hunk: Theme.orange
+			}
+			patch.addAttribute(.foregroundColor, value: UIColor(color), range: range)
+		}
+		patch.endEditing()
+		view.attributedText = patch
 	}
 }
 

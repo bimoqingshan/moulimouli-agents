@@ -4,15 +4,24 @@ import androidx.activity.ComponentActivity
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
@@ -22,10 +31,43 @@ import org.junit.Rule
 import org.junit.runner.RunWith
 import org.astravia.android.app.ThemeMode
 import org.astravia.android.domain.remote.AssistantTurn
+import org.astravia.android.domain.remote.GoalAction
+import org.astravia.android.domain.remote.GoalResult
+import org.astravia.android.domain.remote.GoalSnapshot
+import org.astravia.android.domain.remote.GoalStatus
+import org.astravia.android.domain.remote.SessionGoal
+import org.astravia.android.domain.remote.MessageVersion
+import org.astravia.android.domain.remote.MessageVersions
+import org.astravia.android.domain.remote.MessageVersionAction
+import org.astravia.android.domain.remote.MessageVersionResult
+import org.astravia.android.domain.remote.QueueAction
+import org.astravia.android.domain.remote.QueueRecall
+import org.astravia.android.domain.remote.RemoteQueueEntry
+import org.astravia.android.domain.remote.RemoteSessionQueue
+import org.astravia.android.domain.work.ChatExport
+import org.astravia.android.domain.work.ExportMessage
+import org.astravia.android.domain.work.ToolOutputException
+import org.astravia.android.domain.work.ToolOutputProblem
+import org.astravia.android.domain.remote.TimelineHit
+import org.astravia.android.domain.remote.TimelinePage
+import org.astravia.android.domain.remote.AutomationPreviewResult
+import org.astravia.android.domain.remote.RemoteAutomationCreateRequest
+import org.astravia.android.domain.remote.RemoteProjectSummary
+import org.astravia.android.ui.board.TaskBoardSheet
+import org.astravia.android.ui.home.ProjectScreen
 import org.astravia.android.domain.remote.RemoteDeviceStatus
+import org.astravia.android.domain.remote.RemoteSessionWorktree
 import org.astravia.android.domain.remote.RemoteFileEntry
 import org.astravia.android.domain.remote.RemoteFileInfo
 import org.astravia.android.domain.remote.RemoteModelOption
+import org.astravia.android.domain.remote.AttachmentKind
+import org.astravia.android.domain.remote.TranscriptAttachment
+import org.astravia.android.domain.work.RecalledMaterials
+import org.astravia.android.domain.remote.RemoteBackgroundTask
+import org.astravia.android.domain.remote.RemotePlanSnapshot
+import org.astravia.android.domain.remote.RemoteSessionActivitySnapshot
+import org.astravia.android.domain.remote.RemoteGitStatusEntry
+import org.astravia.android.domain.remote.RemoteGitStatusResponse
 import org.astravia.android.domain.remote.RemoteQuestionAnswer
 import org.astravia.android.domain.remote.RemoteSessionState
 import org.astravia.android.domain.remote.RemoteQuestionRequest
@@ -40,16 +82,30 @@ import org.astravia.android.domain.remote.TranscriptState
 import org.astravia.android.domain.remote.link.LinkSnapshot
 import org.astravia.android.domain.remote.link.LinkStatus
 import org.astravia.android.domain.work.FileContent
+import org.astravia.android.domain.work.GitFileDiff
 import org.astravia.android.domain.work.MirrorState
 import org.astravia.android.domain.work.ModelChoice
+import org.astravia.android.domain.work.ProjectReference
+import org.astravia.android.domain.work.ProjectReferencePage
+import org.astravia.android.domain.work.ProjectReferenceScope
 import org.astravia.android.domain.work.PromptDraft
 import org.astravia.android.resources.Res
+import org.astravia.android.resources.timeline_missing
+import org.astravia.android.resources.timeline_empty
+import org.astravia.android.resources.chat_export_file
+import org.astravia.android.resources.chat_export_share_failed
+import org.astravia.android.resources.chat_export_too_large
 import org.astravia.android.resources.chat_question_title
 import org.astravia.android.resources.chat_model
 import org.astravia.android.resources.chat_resync
 import org.astravia.android.resources.chat_steps_done
+import org.astravia.android.domain.work.ToolOutput
+import org.astravia.android.resources.recalled_add_prompt
 import org.astravia.android.resources.files_empty
 import org.astravia.android.resources.files_title
+import org.astravia.android.resources.panel_plan_approve
+import org.astravia.android.resources.cancel
+import org.astravia.android.resources.session_delete
 import org.astravia.android.resources.session_pin
 import org.astravia.android.resources.session_rename
 import org.astravia.android.ui.str
@@ -75,7 +131,20 @@ class SessionScreenTest {
         return inner.left >= outer.left && inner.right <= outer.right && inner.top >= outer.top && inner.bottom <= outer.bottom
     }
 
-    private class RecordingActions : WorkActions {
+    private class RecordingActions : SessionAutomationActions {
+        val scheduled = mutableListOf<RemoteAutomationCreateRequest>()
+
+        override fun createAutomation(request: RemoteAutomationCreateRequest, onDone: (Boolean) -> Unit) {
+            scheduled.add(request)
+            onDone(true)
+        }
+
+        override fun loadMoreSessions() = error("No more sessions")
+        override suspend fun sessionAgents() = error("This session inherits its expert")
+        override suspend fun automationModels() = error("Model selection is unavailable")
+        override suspend fun automationPreview(request: RemoteAutomationCreateRequest): AutomationPreviewResult =
+            error("The default daily schedule does not ask for a preview")
+
         val calls = mutableListOf<String>()
         var drafts = mapOf<String, PromptDraft>()
 
@@ -158,6 +227,33 @@ class SessionScreenTest {
         )
 
     @Test
+    fun aRemovedWorktreeLinksToManagementAndAsksBeforeDeletingHistory() {
+        val actions = RecordingActions()
+        val base = state(RemoteSessionStatus.Idle, emptyList())
+        var current by mutableStateOf(base.copy(sessions = listOf(base.sessions.single().copy(worktree = RemoteSessionWorktree(removed = true)))))
+        var opened = false
+        composeRule.setContent {
+            AstraviaTheme(ThemeMode.Light) {
+                RemovedWorktreeScreen("s1", current, actions, onOpenHome = {}, onOpenProjects = { opened = true })
+            }
+        }
+        composeRule.onNodeWithTag("removedWorktree.projects").assertDoesNotExist()
+        composeRule.runOnIdle {
+            current = current.copy(link = current.link.copy(
+                desktop = RemoteDeviceStatus("desk", null, emptyList(), false, 0, projectManagement = true),
+            ))
+        }
+        composeRule.onNodeWithTag("removedWorktree.projects").performClick()
+        composeRule.runOnIdle { assertEquals(true, opened) }
+        composeRule.onNodeWithTag("removedWorktree.delete").performClick()
+        composeRule.onNodeWithText(str(Res.string.cancel)).performClick()
+        composeRule.runOnIdle { assertEquals(emptyList(), actions.calls) }
+        composeRule.onNodeWithTag("removedWorktree.delete").performClick()
+        composeRule.onNode(hasAnyAncestor(isDialog()) and hasText(str(Res.string.session_delete))).performClick()
+        composeRule.runOnIdle { assertEquals(listOf("delete s1"), actions.calls) }
+    }
+
+    @Test
     fun showsTheTurnFoldedWithItsCountedStepsAndRepeatedErrors() {
         val actions = RecordingActions()
         composeRule.setContent {
@@ -173,6 +269,743 @@ class SessionScreenTest {
         composeRule.onNodeWithText("web_search: 周报").assertIsDisplayed()
         composeRule.onNodeWithTag("turn.copy").assertIsDisplayed()
         assertEquals(listOf("open s1"), actions.calls)
+    }
+
+    @Test
+    fun schedulesTheCurrentChatAfterReviewWithoutChangingItsComposer() {
+        val base = state(RemoteSessionStatus.Completed, emptyList())
+        val chat = base.sessions.single().copy(canBindAutomation = true)
+        val desk = RemoteDeviceStatus("desk", null, emptyList(), false, 0, automations = true, automationBinding = true)
+        var current by mutableStateOf(base.copy(
+            projects = listOf(RemoteProjectSummary("/conv", "Chat", "conversation", 1)),
+            sessions = listOf(chat),
+            link = base.link.copy(desktop = desk.copy(automationBinding = false)),
+        ))
+        val actions = RecordingActions()
+        composeRule.setContent {
+            AstraviaTheme(ThemeMode.Light) { SessionScreen("s1", current, PromptDraft("Unsent message"), actions, onOpenHome = {}) }
+        }
+        val menu = composeRule.onNodeWithTag("chat.more")
+        menu.assertDoesNotExist()
+        composeRule.runOnIdle { current = current.copy(link = current.link.copy(desktop = desk)) }
+        menu.performClick()
+        composeRule.onNodeWithTag("session.schedule.s1").performClick()
+        composeRule.onNodeWithTag("auto.name").assertTextContains(chat.title)
+        composeRule.onNodeWithTag("auto.enabled").performScrollTo().performClick()
+        composeRule.onNodeWithTag("auto.prompt").performTextInput("Review weekly changes")
+        composeRule.onNodeWithTag("auto.reuse").performScrollTo().assertIsSelected()
+        val create = composeRule.onNodeWithTag("auto.create")
+        create.performClick()
+        composeRule.onNodeWithTag("auto.cancelBind").performClick()
+        composeRule.onNodeWithTag("auto.prompt").assertTextContains("Review weekly changes")
+        composeRule.runOnIdle { assertTrue(actions.scheduled.isEmpty()) }
+        create.performClick()
+        val confirm = composeRule.onNodeWithTag("auto.confirm")
+        composeRule.runOnIdle { current = current.copy(sessions = listOf(chat.copy(canBindAutomation = false))) }
+        confirm.assertIsNotEnabled()
+        composeRule.runOnIdle {
+            assertTrue(actions.scheduled.isEmpty())
+            current = current.copy(sessions = listOf(chat))
+        }
+        confirm.performClick()
+        composeRule.onNodeWithText("Unsent message").assertExists()
+        composeRule.runOnIdle {
+            val sent = actions.scheduled.single()
+            assertEquals(chat.title, sent.name)
+            assertEquals("s1", sent.boundSessionId)
+            assertEquals("/conv", sent.projectCwd)
+            assertEquals("Review weekly changes", sent.prompt)
+            assertEquals(false, sent.enabled)
+        }
+    }
+
+    @Test
+    fun schedulesFromTheTaskBoardWithoutOpeningOrStoppingTheRunningSession() {
+        val base = state(RemoteSessionStatus.Running, emptyList())
+        val desk = RemoteDeviceStatus("desk", null, emptyList(), false, 0, automations = true, automationBinding = true)
+        val current = base.copy(
+            projects = listOf(RemoteProjectSummary("/conv", "Chat", "conversation", 1)),
+            sessions = listOf(base.sessions.single().copy(canBindAutomation = true)),
+            link = base.link.copy(desktop = desk),
+        )
+        val actions = RecordingActions()
+        composeRule.setContent {
+            AstraviaTheme(ThemeMode.Light) {
+                TaskBoardSheet(
+                    current, actions, onOpenSession = { error("Stay on the board") }, onNewSession = {},
+                    onShowAllSessions = {}, onRefresh = {}, onDismiss = {},
+                )
+            }
+        }
+        composeRule.onNodeWithTag("session.s1").performScrollTo().performTouchInput { longClick() }
+        composeRule.onNodeWithTag("session.schedule.s1").performClick()
+        composeRule.onNodeWithTag("auto.name").assertTextContains(current.sessions.single().title)
+        composeRule.onNodeWithTag("auto.prompt").performTextInput("Review")
+        composeRule.onNodeWithTag("auto.create").performClick()
+        composeRule.onNodeWithTag("auto.confirm").performClick()
+        composeRule.onNodeWithTag("session.s1").assertExists()
+        composeRule.runOnIdle {
+            assertTrue(actions.calls.isEmpty())
+            assertEquals("s1", actions.scheduled.single().boundSessionId)
+        }
+    }
+
+    @Test
+    fun schedulesFromTheProjectSessionMenuWithoutGuessingByTitleOrReusingAStaleChoice() {
+        val base = state(RemoteSessionStatus.Completed, emptyList())
+        val chat = base.sessions.first().copy(projectCwd = "/a", projectName = "Docs", canBindAutomation = true)
+        val desk = RemoteDeviceStatus("desk", null, emptyList(), false, 0, automations = true, automationBinding = true)
+        val current = base.copy(
+            projects = listOf(RemoteProjectSummary("/a", "Docs", "project", 1), RemoteProjectSummary("/b", "Docs", "project", 1)),
+            sessions = listOf(chat.copy(id = "other", projectCwd = "/b"), chat),
+            link = base.link.copy(desktop = desk),
+        )
+        val actions = RecordingActions()
+        composeRule.setContent {
+            AstraviaTheme(ThemeMode.Light) {
+                ProjectScreen(
+                    "/a", current, actions, onBack = {}, onOpenSession = { error("Stay on the project") }, onNewSession = {},
+                    onRefresh = {}, onRefreshAutomations = {}, onOpenAutomations = { _, _ -> },
+                )
+            }
+        }
+        composeRule.onNodeWithTag("session.s1.more").performClick()
+        composeRule.onNodeWithTag("session.schedule.s1").performClick()
+        composeRule.onNodeWithTag("auto.project").performScrollTo().assertTextContains("Docs · /a")
+        composeRule.onNodeWithTag("auto.prompt").performScrollTo().performTextInput("Weekly")
+        val save = composeRule.onNodeWithTag("auto.create")
+        save.performClick()
+        composeRule.onNodeWithText("Docs · /a").assertExists()
+        composeRule.onNodeWithTag("auto.cancelBind").performClick()
+        composeRule.onNodeWithTag("auto.fresh").performScrollTo().performClick()
+        composeRule.onNodeWithTag("auto.reuse").performScrollTo().performClick()
+        save.assertIsNotEnabled()
+        composeRule.onNodeWithTag("auto.select").performScrollTo().performClick()
+        composeRule.onNodeWithTag("auto.target.other").assertDoesNotExist()
+        composeRule.onNodeWithTag("auto.target.s1").performClick()
+        save.performClick()
+        composeRule.onNodeWithTag("auto.confirm").performClick()
+        composeRule.onNodeWithTag("session.s1").assertExists()
+        composeRule.runOnIdle {
+            val sent = actions.scheduled.single()
+            assertEquals("/a", sent.projectCwd)
+            assertEquals("s1", sent.boundSessionId)
+        }
+    }
+
+    @Test
+    fun opensExportFromTheChatAndReviewsOlderTextBeforeSharing() {
+        val current = state(RemoteSessionStatus.Completed, listOf(TranscriptItem.User("new", "Newest", 100))).copy(
+            link = LinkSnapshot(LinkStatus.Online, peerOnline = true,
+                desktop = RemoteDeviceStatus("desk", null, emptyList(), false, 0, sessionExport = true)),
+        )
+        var fail = true
+        val actions = object : WorkActions by RecordingActions() {
+            override suspend fun exportChat(sessionId: String): ChatExport {
+                assertEquals("s1", sessionId)
+                if (fail) throw ToolOutputException(ToolOutputProblem.TooLarge)
+                return ChatExport(listOf(ExportMessage(ExportMessage.Kind.User, "Oldest"), ExportMessage(ExportMessage.Kind.Assistant, "Full reply")))
+            }
+        }
+        composeRule.setContent {
+            AstraviaTheme(ThemeMode.Light) {
+                SessionScreen("s1", current, PromptDraft("draft"), actions, onOpenHome = {})
+            }
+        }
+        composeRule.onNodeWithTag("chat.more").performClick()
+        composeRule.onNodeWithTag("chat.export").performClick()
+        composeRule.onNodeWithText(str(Res.string.chat_export_too_large)).assertIsDisplayed()
+        composeRule.onNodeWithTag("export.share").assertDoesNotExist()
+        composeRule.runOnIdle { fail = false }
+        composeRule.onNodeWithTag("export.retry").performClick()
+        composeRule.waitUntil(5_000) { composeRule.onNodeWithTag("export.preview").isDisplayed() }
+        composeRule.onNodeWithText("Oldest", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Full reply", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("export.share").assertIsDisplayed()
+        composeRule.onNodeWithTag("export.close").performClick()
+        composeRule.onNodeWithText("draft").assertExists()
+    }
+
+    @Test
+    fun sharesExactlyThePreviewedMarkdownAndLetsTheUserRetryAFailedHandoff() {
+        val chat = ChatExport(listOf(ExportMessage(ExportMessage.Kind.Assistant, "One 🦉\nTwo  ")))
+        val actions = object : WorkActions by RecordingActions() {
+            override suspend fun exportChat(sessionId: String) = chat
+        }
+        val handedOff = mutableListOf<String>()
+        val fileName = str(Res.string.chat_export_file)
+        val export = object : FileExport {
+            override suspend fun share(name: String, mimeType: String, data: ByteArray): Boolean {
+                assertEquals(fileName, name)
+                assertEquals("text/markdown", mimeType)
+                handedOff += data.decodeToString()
+                return handedOff.size > 1
+            }
+            override suspend fun open(name: String, mimeType: String, data: ByteArray): Boolean = error("Unexpected open")
+        }
+        composeRule.setContent {
+            AstraviaTheme(ThemeMode.Light) {
+                ChatExportDialog("s1", "Project", actions, onDismiss = {}, export = export)
+            }
+        }
+        val share = composeRule.onNodeWithTag("export.share")
+        composeRule.waitUntil(5_000) { share.isDisplayed() }
+        assertTrue(handedOff.isEmpty())
+        share.performClick()
+        composeRule.waitUntil(5_000) { composeRule.onNodeWithTag("export.problem").isDisplayed() }
+        composeRule.onNodeWithText(str(Res.string.chat_export_share_failed)).assertIsDisplayed()
+        composeRule.onNodeWithText(handedOff.single()).assertIsDisplayed()
+        share.performClick()
+        composeRule.waitUntil(5_000) { handedOff.size == 2 }
+        assertEquals(handedOff.first(), handedOff.last())
+        assertTrue(handedOff.last().endsWith("One 🦉\nTwo  \n"))
+        composeRule.onNodeWithTag("export.problem").assertDoesNotExist()
+    }
+
+    @Test
+    fun pagesRecentMessagesAndRefreshesAResultThatNoLongerExists() {
+        val current = state(RemoteSessionStatus.Completed, listOf(TranscriptItem.User("latest", "Newest", 100))).copy(
+            link = LinkSnapshot(LinkStatus.Online, peerOnline = true,
+                desktop = RemoteDeviceStatus("desk", null, emptyList(), false, 0, sessionTimeline = true)),
+        )
+        val newest = TimelineHit("latest", TimelineHit.Kind.User, "Newest")
+        val old = TimelineHit("old", TimelineHit.Kind.User, "Past question")
+        var removed = false
+        val actions = object : WorkActions by RecordingActions() {
+            override suspend fun timeline(sessionId: String, query: String, after: TimelinePage?): TimelinePage {
+                if (query.isNotEmpty()) return TimelinePage(query, emptyList(), false)
+                if (after == null) return TimelinePage(query, listOf(newest), !removed)
+                return TimelinePage(query, after.hits + old, false)
+            }
+
+            override suspend fun locateMessage(sessionId: String, hit: TimelineHit): Boolean {
+                assertEquals(old, hit)
+                removed = true
+                return false
+            }
+        }
+        composeRule.setContent {
+            AstraviaTheme(ThemeMode.Light) {
+                SessionScreen("s1", current, PromptDraft(), actions, onOpenHome = {})
+            }
+        }
+        composeRule.onNodeWithTag("chat.more").performClick()
+        composeRule.onNodeWithTag("chat.timeline").performClick()
+        composeRule.onNodeWithTag("timeline.hit.latest").assertIsDisplayed()
+        composeRule.onNodeWithTag("timeline.more").performClick()
+        composeRule.onNodeWithTag("timeline.hit.old").performClick()
+        composeRule.onNodeWithText(str(Res.string.timeline_missing)).assertIsDisplayed()
+        composeRule.onNodeWithTag("timeline.retry").performClick()
+        composeRule.onNodeWithTag("timeline.hit.old").assertDoesNotExist()
+        composeRule.onNodeWithTag("timeline.more").assertDoesNotExist()
+        composeRule.onNodeWithTag("timeline.query").performTextInput("no match")
+        composeRule.mainClock.advanceTimeBy(400)
+        composeRule.onNodeWithText(str(Res.string.timeline_empty)).assertIsDisplayed()
+        composeRule.onNodeWithTag("timeline.hit.latest").assertDoesNotExist()
+    }
+
+    @Test
+    fun findsAnOlderReplyAndReturnsToTheLatestWithoutChangingTheDraft() {
+        val newest = TranscriptItem.User("new", "Current message", 100)
+        val base = state(RemoteSessionStatus.Completed, listOf(newest)).copy(
+            link = LinkSnapshot(LinkStatus.Online, peerOnline = true,
+                desktop = RemoteDeviceStatus("desk", null, emptyList(), false, 0, sessionTimeline = true)),
+        )
+        val first = base.transcript("s1").copy(olderBefore = "new")
+        var current by mutableStateOf(base.copy(transcripts = mapOf("s1" to first)))
+        val target = TimelineHit("a2", TimelineHit.Kind.Assistant, "Needle reply")
+        val actions = object : WorkActions by RecordingActions() {
+            override suspend fun timeline(sessionId: String, query: String, after: TimelinePage?) =
+                TimelinePage(query, if (query == "needle") listOf(target) else emptyList(), false)
+
+            override suspend fun locateMessage(sessionId: String, hit: TimelineHit): Boolean {
+                assertEquals(target, hit)
+                val older = listOf(
+                    TranscriptItem.User("u0", "First", 0),
+                    TranscriptItem.Assistant(AssistantTurn("a1", "Another answer\n\n".repeat(35), "", emptyList(), false, 1)),
+                    TranscriptItem.Assistant(AssistantTurn("a2", "Needle reply", "", emptyList(), false, 2)),
+                ) + (3..30).map { TranscriptItem.User("u$it", "Earlier $it", it.toLong()) }
+                current = base.copy(transcripts = mapOf(sessionId to first.copy(items = older + newest, olderBefore = null)))
+                return true
+            }
+        }
+        composeRule.setContent {
+            AstraviaTheme(ThemeMode.Light) {
+                SessionScreen("s1", current, PromptDraft("unsent"), actions, onOpenHome = {})
+            }
+        }
+        composeRule.onNodeWithTag("chat.more").performClick()
+        composeRule.onNodeWithTag("chat.timeline").performClick()
+        composeRule.onNodeWithTag("timeline.query").performTextInput("needle")
+        composeRule.mainClock.advanceTimeBy(400)
+        composeRule.onNodeWithTag("timeline.hit.a2").performClick()
+        composeRule.waitUntil(5_000) { composeRule.onNodeWithText("Needle reply").isDisplayed() }
+        composeRule.onNodeWithTag("timeline.focus.a2").assertIsDisplayed()
+        composeRule.onNodeWithTag("chat.toBottom").performClick()
+        composeRule.onNodeWithText("Current message").assertIsDisplayed()
+        composeRule.onNodeWithText("unsent").assertExists()
+    }
+
+    @Test
+    fun loadingEarlierMessagesKeepsThePreviouslyVisibleBubbleOnScreen() {
+        val newest = TranscriptItem.User("u15", "Current message", 100)
+        val base = state(RemoteSessionStatus.Completed, listOf(newest))
+        val first = base.transcript("s1").copy(olderBefore = "u15")
+        var current by mutableStateOf(base.copy(transcripts = mapOf("s1" to first)))
+        val actions = object : WorkActions by RecordingActions() {
+            override fun loadOlderHistory(sessionId: String) {
+                val older = (1..14).map { TranscriptItem.User("u$it", "Earlier $it", it.toLong()) }
+                current = base.copy(transcripts = mapOf(sessionId to first.copy(items = older + newest, olderBefore = null)))
+            }
+        }
+        composeRule.setContent {
+            AstraviaTheme(ThemeMode.Light) {
+                SessionScreen("s1", current, PromptDraft(), actions, onOpenHome = {})
+            }
+        }
+        composeRule.onNodeWithTag("chat.older").performClick()
+        composeRule.onNodeWithText("Current message").assertIsDisplayed()
+        composeRule.onNodeWithTag("chat.list").performScrollToNode(hasText("Earlier 1"))
+        composeRule.onNodeWithText("Earlier 1").assertIsDisplayed()
+        composeRule.onNodeWithTag("chat.older").assertDoesNotExist()
+    }
+
+    @Test
+    fun aGitOnlyComputerOpensReviewWithoutReadingFilesOrLoadingActivity() {
+        val calls = mutableListOf<String>()
+        val actions = object : WorkActions by RecordingActions(), SessionActivityActions {
+            override fun files(sessionId: String) = object : FileSource {
+                override suspend fun list(path: String): List<RemoteFileEntry> = error("no file access")
+                override suspend fun stat(href: String): RemoteFileInfo = error("no file access")
+                override suspend fun read(info: RemoteFileInfo): FileContent = error("no file access")
+                override suspend fun diff(path: String): GitFileDiff {
+                    calls += "diff $sessionId $path"
+                    return GitFileDiff(path, "", "+added", binary = false, truncated = false)
+                }
+            }
+
+            override suspend fun fetchSessionActivity(sessionId: String): RemoteSessionActivitySnapshot = error("no activity")
+            override suspend fun respondToPlanReview(sessionId: String, requestId: String, decision: String, feedback: String?) = false
+            override suspend fun runSessionActivityAction(sessionId: String, action: String, taskId: String?, permissionMode: String?) = false
+            override suspend fun fetchGitStatus(sessionId: String): RemoteGitStatusResponse {
+                calls += "status $sessionId"
+                return RemoteGitStatusResponse(isRepo = true, entries = listOf(RemoteGitStatusEntry("a.txt", "??")))
+            }
+        }
+        val current = state(RemoteSessionStatus.Completed, finishedTurn).copy(
+            link = LinkSnapshot(
+                LinkStatus.Online,
+                peerOnline = true,
+                desktop = RemoteDeviceStatus("desk", null, emptyList(), false, 0, gitDiff = true),
+            ),
+        )
+        composeRule.setContent {
+            AstraviaTheme(ThemeMode.Light) { SessionScreen("s1", current, PromptDraft(), actions, onOpenHome = {}) }
+        }
+        composeRule.onNodeWithTag("chat.files").performClick()
+        composeRule.onNodeWithTag("panel.git").assertIsDisplayed()
+        composeRule.onNodeWithTag("panel.files").assertDoesNotExist()
+        composeRule.onNodeWithTag("panel.plan").assertDoesNotExist()
+        composeRule.onNodeWithText("a.txt").performClick()
+        composeRule.onNodeWithText("+added").assertIsDisplayed()
+        composeRule.onNodeWithTag("git.diff.open").assertDoesNotExist()
+        composeRule.runOnIdle { assertEquals(listOf("status s1", "diff s1 a.txt"), calls) }
+    }
+
+    @Test
+    fun opensCommandLogFromTasksRefreshesSearchAndReturnsToTasks() {
+        val reads = mutableListOf<String>()
+        val actions = object : WorkActions by RecordingActions(), SessionActivityActions {
+            override fun files(sessionId: String) = object : FileSource {
+                override suspend fun list(path: String): List<RemoteFileEntry> = emptyList()
+                override suspend fun stat(href: String): RemoteFileInfo = error("not used")
+                override suspend fun read(info: RemoteFileInfo): FileContent = error("not used")
+            }
+
+            override suspend fun fetchSessionActivity(sessionId: String) = RemoteSessionActivitySnapshot(
+                backgroundTasks = listOf(
+                    RemoteBackgroundTask("build", title = "make", detail = "preview"),
+                    RemoteBackgroundTask("agent", kind = "subagent", title = "review"),
+                ),
+            )
+
+            override suspend fun taskOutput(sessionId: String, taskId: String): ToolOutput {
+                reads += "$sessionId/$taskId"
+                return ToolOutput("first line\nresult ${reads.size}\n", false)
+            }
+
+            override suspend fun respondToPlanReview(sessionId: String, requestId: String, decision: String, feedback: String?) = false
+            override suspend fun runSessionActivityAction(sessionId: String, action: String, taskId: String?, permissionMode: String?) = false
+            override suspend fun fetchGitStatus(sessionId: String) = RemoteGitStatusResponse()
+        }
+        val current = state(RemoteSessionStatus.Completed, finishedTurn).copy(
+            link = LinkSnapshot(LinkStatus.Online, peerOnline = true,
+                desktop = RemoteDeviceStatus("desk", null, emptyList(), false, 0, activity = true, fileRead = true, taskOutput = true)),
+        )
+        composeRule.setContent {
+            AstraviaTheme(ThemeMode.Light) { SessionScreen("s1", current, PromptDraft(), actions, onOpenHome = {}) }
+        }
+        composeRule.onNodeWithTag("chat.files").performClick()
+        composeRule.onNodeWithTag("panel.tasks").performClick()
+        composeRule.onNodeWithText("preview").assertIsDisplayed()
+        composeRule.onNodeWithTag("task.output.open.agent").assertDoesNotExist()
+        composeRule.runOnIdle { assertEquals(emptyList<String>(), reads) }
+        composeRule.onNodeWithTag("task.output.open.build").performClick()
+        composeRule.onNodeWithTag("tool.output.search").performTextInput("result")
+        composeRule.waitUntil(5_000) { composeRule.onAllNodesWithText("result 1").fetchSemanticsNodes().isNotEmpty() }
+        composeRule.onNodeWithTag("task.output.refresh").performClick()
+        composeRule.waitUntil(5_000) { composeRule.onAllNodesWithText("result 2").fetchSemanticsNodes().isNotEmpty() }
+        composeRule.onNodeWithTag("tool.output.copy").performClick()
+        composeRule.onNodeWithTag("tool.output.close").performClick()
+        composeRule.onNodeWithText("preview").assertIsDisplayed()
+        composeRule.runOnIdle { assertEquals(listOf("s1/build", "s1/build"), reads) }
+    }
+
+    @Test
+    fun openingAWaitingPlanLoadsTheReviewAndSubmitsTheDisplayedRequest() {
+        val decisions = mutableListOf<String>()
+        val actions = object : WorkActions by RecordingActions(), SessionActivityActions {
+            override fun files(sessionId: String) = object : FileSource {
+                override suspend fun list(path: String): List<RemoteFileEntry> = emptyList()
+                override suspend fun stat(href: String): RemoteFileInfo = error("not used")
+                override suspend fun read(info: RemoteFileInfo): FileContent = error("not used")
+            }
+
+            override suspend fun fetchSessionActivity(sessionId: String) =
+                RemoteSessionActivitySnapshot(plan = RemotePlanSnapshot("Check the change", pendingRequestId = "review-7"))
+
+            override suspend fun respondToPlanReview(sessionId: String, requestId: String, decision: String, feedback: String?): Boolean {
+                decisions += "$sessionId/$requestId/$decision"
+                return true
+            }
+
+            override suspend fun runSessionActivityAction(sessionId: String, action: String, taskId: String?, permissionMode: String?) = false
+            override suspend fun fetchGitStatus(sessionId: String) = RemoteGitStatusResponse()
+        }
+        val waiting = state(RemoteSessionStatus.WaitingInput, finishedTurn)
+        val current = waiting.copy(
+            link = LinkSnapshot(
+                LinkStatus.Online,
+                peerOnline = true,
+                desktop = RemoteDeviceStatus("desk", null, emptyList(), false, 0, activity = true),
+            ),
+            sessions = waiting.sessions.map { it.copy(pendingPlanReview = true) },
+        )
+        composeRule.setContent {
+            AstraviaTheme(ThemeMode.Light) {
+                SessionScreen("s1", current, PromptDraft(), actions, onOpenHome = {})
+            }
+        }
+        composeRule.onNodeWithText(str(Res.string.panel_plan_approve)).assertIsDisplayed().performClick()
+        composeRule.runOnIdle { assertEquals(listOf("s1/review-7/approve"), decisions) }
+    }
+
+    @Test
+    fun keepsARejectedGoalThenStartsPausesResumesAndConfirmsClearing() {
+        var current by mutableStateOf(state(RemoteSessionStatus.Completed, finishedTurn).copy(
+            link = LinkSnapshot(LinkStatus.Online, peerOnline = true,
+                desktop = RemoteDeviceStatus("desk", null, emptyList(), false, 0, goalMode = true)),
+        ))
+        var editor by mutableStateOf(PromptDraft("Ship docs"))
+        var reject = true
+        var cleared = false
+        val actions = object : WorkActions by RecordingActions() {
+            override fun setDraft(sessionId: String, draft: PromptDraft) { editor = draft }
+            override suspend fun sessionGoal(sessionId: String, action: GoalAction): GoalResult {
+                assertEquals("s1", sessionId)
+                val next = when (action) {
+                    GoalAction.Read -> null
+                    is GoalAction.Start -> {
+                        if (reject) {
+                            reject = false
+                            return GoalResult.Busy
+                        }
+                        SessionGoal("g", action.objective, GoalStatus.Active, 15, 2.5, 1)
+                    }
+                    is GoalAction.Pause -> action.goal.copy(status = GoalStatus.Paused)
+                    is GoalAction.Resume -> action.goal.copy(status = GoalStatus.Active)
+                    is GoalAction.Clear -> { cleared = true; null }
+                }
+                current = current.copy(transcripts = mapOf(sessionId to current.transcript(sessionId).copy(goalSnapshot = GoalSnapshot(next))))
+                return GoalResult.Ok
+            }
+        }
+        composeRule.setContent {
+            AstraviaTheme(ThemeMode.Light) { SessionScreen("s1", current, editor, actions, onOpenHome = {}) }
+        }
+        composeRule.onNodeWithTag("chat.goal").performClick()
+        composeRule.onNodeWithTag("goal.start").performScrollTo().performClick()
+        composeRule.onNodeWithTag("goal.error").assertIsDisplayed()
+        composeRule.runOnIdle { assertEquals("Ship docs", editor.text) }
+        composeRule.onNodeWithTag("goal.start").performScrollTo().performClick()
+        composeRule.onNodeWithText("Ship docs").assertExists()
+        composeRule.runOnIdle { assertEquals(PromptDraft(), editor) }
+        composeRule.onNodeWithTag("goal.pause").performScrollTo().performClick()
+        composeRule.onNodeWithTag("goal.resume").performScrollTo().performClick()
+        composeRule.onNodeWithTag("goal.pause").assertExists()
+        composeRule.onNodeWithTag("goal.clear").performScrollTo().performClick()
+        composeRule.onNodeWithTag("goal.cancel").performClick()
+        composeRule.runOnIdle { assertEquals(false, cleared) }
+        composeRule.onNodeWithTag("goal.clear").performScrollTo().performClick()
+        composeRule.onNodeWithTag("goal.confirm").performClick()
+        composeRule.onNodeWithTag("goal.start").assertIsNotEnabled()
+        composeRule.runOnIdle { assertEquals(true, cleared) }
+    }
+
+    @Test
+    fun selectsAndRemovesProjectReferencesBeforeSending() {
+        val current = state(RemoteSessionStatus.Completed, finishedTurn).copy(
+            link = LinkSnapshot(LinkStatus.Online, peerOnline = true,
+                desktop = RemoteDeviceStatus("desk", null, emptyList(), false, 0, fileReferences = true)),
+        )
+        val folder = ProjectReference("folder", "docs", true)
+        val file = ProjectReference("file", "docs/Read me.md", false)
+        var editor by mutableStateOf(PromptDraft("Please review"))
+        var sent: PromptDraft? = null
+        val actions = object : WorkActions by RecordingActions() {
+            override suspend fun fileReferences(scope: ProjectReferenceScope, query: String): ProjectReferencePage {
+                assertEquals(ProjectReferenceScope.Session("s1"), scope)
+                return ProjectReferencePage(listOf(folder, file).filter { query in it.path }, false)
+            }
+            override fun setDraft(sessionId: String, draft: PromptDraft) { editor = draft }
+            override fun send(sessionId: String, draft: PromptDraft) { sent = draft }
+        }
+        composeRule.setContent {
+            AstraviaTheme(ThemeMode.Light) { SessionScreen("s1", current, editor, actions, onOpenHome = {}) }
+        }
+        composeRule.onNodeWithTag("composer.attach").performClick()
+        composeRule.onNodeWithTag("attach.references").performClick()
+        composeRule.onNodeWithText(folder.path).performClick()
+        composeRule.onNodeWithTag("references.search").performTextInput("Read")
+        composeRule.mainClock.advanceTimeBy(400)
+        composeRule.onNodeWithText(file.path).performClick()
+        composeRule.onNodeWithTag("references.done").performClick()
+        composeRule.onNodeWithTag("references.remove.folder").performClick()
+        composeRule.onNodeWithTag("composer.send").performClick()
+        composeRule.runOnIdle { assertEquals(PromptDraft("Please review", references = listOf(file)), sent) }
+    }
+
+    @Test
+    fun editsASeparateDraftKeepsItOnFailureAndOpensAFork() {
+        val current = state(RemoteSessionStatus.Completed, finishedTurn).copy(
+            link = LinkSnapshot(LinkStatus.Online, peerOnline = true,
+                desktop = RemoteDeviceStatus("desk", null, emptyList(), false, 0, messageVersions = true)),
+        )
+        val old = MessageVersion("u1", "first", true, 0, 1)
+        var saved = old
+        var first = true
+        var opened: String? = null
+        val actions = object : WorkActions by RecordingActions() {
+            override suspend fun messageVersions(sessionId: String, after: MessageVersions?) =
+                MessageVersionResult.Ready(MessageVersions("v", listOf(saved), false))
+
+            override suspend fun changeMessageVersion(
+                sessionId: String,
+                page: MessageVersions,
+                item: MessageVersion,
+                action: MessageVersionAction,
+            ): MessageVersionResult {
+                assertEquals("s1", sessionId)
+                when (action) {
+                    is MessageVersionAction.Edit -> {
+                        if (first) {
+                            first = false
+                            return MessageVersionResult.Busy
+                        }
+                        saved = MessageVersion("u2", action.text, true, 1, 2)
+                    }
+                    MessageVersionAction.Previous -> saved = old.copy(count = 2)
+                    MessageVersionAction.Fork -> return MessageVersionResult.Forked(current.sessions.first().copy(id = "fork"))
+                    else -> error("Unexpected version action")
+                }
+                return MessageVersionResult.Changed
+            }
+        }
+        composeRule.setContent {
+            AstraviaTheme(ThemeMode.Light) {
+                SessionScreen("s1", current, PromptDraft("unsent"), actions, onOpenHome = {}, onOpenSession = { opened = it })
+            }
+        }
+        fun show() {
+            composeRule.onNodeWithTag("chat.more").performClick()
+            composeRule.onNodeWithTag("chat.versions").performClick()
+        }
+        show()
+        composeRule.onNodeWithTag("versions.delete.u1").assertDoesNotExist()
+        composeRule.onNodeWithTag("versions.edit.u1").performClick()
+        composeRule.onNodeWithTag("versions.send").assertIsNotEnabled()
+        composeRule.onNodeWithTag("versions.draft").performTextInput("corrected")
+        composeRule.onNodeWithTag("versions.send").performClick()
+        composeRule.onNodeWithText("corrected", substring = true).assertExists()
+        composeRule.onNodeWithTag("versions.send").performClick()
+        composeRule.onNodeWithText("unsent").assertExists()
+        show()
+        composeRule.onNodeWithTag("versions.next.u2").assertIsNotEnabled()
+        composeRule.onNodeWithTag("versions.previous.u2").performClick()
+        show()
+        composeRule.onNodeWithTag("versions.fork.u1").performClick()
+        composeRule.runOnIdle { assertEquals("fork", opened) }
+    }
+
+    @Test
+    fun checksTheWholeMessageAndRequiresASecondReviewAfterAConflict() {
+        var current by mutableStateOf(state(RemoteSessionStatus.Completed, finishedTurn).copy(
+            link = LinkSnapshot(LinkStatus.Online, peerOnline = true,
+                desktop = RemoteDeviceStatus("desk", null, emptyList(), false, 0, messageVersions = true, messageDeletion = true)),
+        ))
+        val first = MessageVersion("saved", "first\\nsecond\\nthird\\nfourth\\nfifth\\nsixth\\nlast line", true, 0, 1)
+        val rich = MessageVersion("protected", "with attachment", false, 0, 1)
+        val attempts = mutableListOf<String>()
+        val actions = object : WorkActions by RecordingActions() {
+            override suspend fun messageVersions(sessionId: String, after: MessageVersions?): MessageVersionResult {
+                val page = if (attempts.isEmpty()) MessageVersions("old", listOf(first, rich), false)
+                else MessageVersions("current", listOf(first.copy(text = "updated")), false)
+                return MessageVersionResult.Ready(page)
+            }
+
+            override suspend fun changeMessageVersion(
+                sessionId: String,
+                page: MessageVersions,
+                item: MessageVersion,
+                action: MessageVersionAction,
+            ): MessageVersionResult {
+                assertEquals("s1", sessionId)
+                assertEquals("saved", item.id)
+                assertEquals(MessageVersionAction.Delete, action)
+                attempts.add(page.version)
+                if (page.version == "old") return MessageVersionResult.Conflict
+                current = current.copy(transcripts = mapOf("s1" to current.transcript("s1").copy(items = finishedTurn.drop(1))))
+                return MessageVersionResult.Changed
+            }
+        }
+        composeRule.setContent {
+            AstraviaTheme(ThemeMode.Light) {
+                SessionScreen("s1", current, PromptDraft("unsent"), actions, onOpenHome = {}, onOpenSession = {})
+            }
+        }
+        composeRule.onNodeWithTag("chat.more").performClick()
+        composeRule.onNodeWithTag("chat.versions").performClick()
+        composeRule.onNodeWithTag("versions.delete.protected").assertDoesNotExist()
+        val remove = composeRule.onNodeWithTag("versions.delete.saved")
+        val confirm = composeRule.onNodeWithTag("versions.delete.confirm")
+        remove.performClick()
+        composeRule.onNodeWithText(first.text).assertExists()
+        composeRule.onNodeWithText(str(Res.string.cancel)).performClick()
+        composeRule.runOnIdle { assertTrue(attempts.isEmpty()) }
+        remove.performClick()
+        confirm.performClick()
+        remove.assertDoesNotExist()
+        confirm.assertDoesNotExist()
+        composeRule.onNodeWithTag("versions.refresh").performClick()
+        remove.performClick()
+        composeRule.onNodeWithText("updated").assertIsDisplayed()
+        confirm.performClick()
+        composeRule.onNodeWithText("unsent").assertExists()
+        composeRule.onNodeWithText("帮我整理周报").assertDoesNotExist()
+        composeRule.runOnIdle { assertEquals(listOf("old", "current"), attempts) }
+    }
+
+    @Test
+    fun movesAFollowUpAndTakesItBackIntoTheComposer() {
+        val a = RemoteQueueEntry("a", "first", RemoteQueueEntry.Behavior.FollowUp, RemoteQueueEntry.Kind.Message)
+        val b = a.copy(id = "b", displayText = "second")
+        var current by mutableStateOf(state(RemoteSessionStatus.Running, finishedTurn).copy(
+            link = LinkSnapshot(LinkStatus.Online, peerOnline = true,
+                desktop = RemoteDeviceStatus("desk", null, emptyList(), false, 0, sessionQueue = true, queueEditing = true)),
+        ))
+        var draft by mutableStateOf(PromptDraft())
+        fun publish(entries: List<RemoteQueueEntry>) {
+            val chat = current.transcript("s1")
+            val updated = chat.copy(sessionState = chat.sessionState.copy(queue = RemoteSessionQueue(false, entries)))
+            current = current.copy(transcripts = mapOf("s1" to updated))
+        }
+        fun updateEditor(next: PromptDraft) { draft = next }
+        publish(listOf(a, b))
+        val actions = object : WorkActions by RecordingActions() {
+            override fun setDraft(sessionId: String, draft: PromptDraft) { updateEditor(draft) }
+            override suspend fun swapQueued(sessionId: String, first: String, second: String): Boolean {
+                assertEquals("a", first)
+                assertEquals("b", second)
+                publish(listOf(b, a))
+                return true
+            }
+            override suspend fun recallFollowUp(sessionId: String, itemId: String): QueueRecall {
+                assertEquals("b", itemId)
+                draft = PromptDraft(
+                    "",
+                    materials = RecalledMaterials("original", listOf(TranscriptAttachment(AttachmentKind.File, "report.md")), 1, 2, 0),
+                )
+                publish(listOf(a))
+                return QueueRecall.Restored
+            }
+        }
+        composeRule.setContent {
+            AstraviaTheme(ThemeMode.Light) { SessionScreen("s1", current, draft, actions, onOpenHome = {}) }
+        }
+        composeRule.onNodeWithTag("chat.queue").performClick()
+        composeRule.onNodeWithTag("queue.down.a").performClick()
+        composeRule.onNodeWithTag("queue.down.b").assertExists()
+        composeRule.onNodeWithTag("queue.up.b").assertDoesNotExist()
+        composeRule.onNodeWithTag("queue.recall.b").performClick()
+        composeRule.onNodeWithTag("composer.field").assertContentDescriptionEquals(str(Res.string.recalled_add_prompt))
+        composeRule.onNodeWithTag("composer.field").performTextInput("second restored")
+        composeRule.onNodeWithText("second restored").assertExists()
+        composeRule.onNodeWithTag("composer.materials").performClick()
+        composeRule.onNodeWithText("2").assertIsDisplayed()
+        composeRule.onNodeWithTag("materials.cancel").performClick()
+        composeRule.onNodeWithTag("composer.materials").performClick()
+        composeRule.onNodeWithTag("materials.remove").performClick()
+        composeRule.onNodeWithTag("composer.materials").assertDoesNotExist()
+        composeRule.onNodeWithText("second restored").assertExists()
+    }
+
+    @Test
+    fun followUpAndStopRemainSeparateAndTheQueueOnlyOffersValidActions() {
+        val entry = RemoteQueueEntry("item", "Add a summary", RemoteQueueEntry.Behavior.FollowUp, RemoteQueueEntry.Kind.Message)
+        val initial = state(RemoteSessionStatus.Running, finishedTurn)
+        var current by mutableStateOf(initial.copy(
+            link = LinkSnapshot(LinkStatus.Online, peerOnline = true,
+                desktop = RemoteDeviceStatus("desk", null, emptyList(), false, 0, sessionQueue = true)),
+        ))
+        var draft by mutableStateOf(PromptDraft())
+        val updates = mutableListOf<QueueAction>()
+        fun publish(queue: RemoteSessionQueue) {
+            val chat = current.transcript("s1")
+            current = current.copy(transcripts = mapOf("s1" to chat.copy(sessionState = chat.sessionState.copy(queue = queue))))
+        }
+        val actions = object : WorkActions by RecordingActions() {
+            override fun followUp(sessionId: String, draft: PromptDraft) {
+                assertEquals("s1", sessionId)
+                assertEquals(entry.displayText, draft.text)
+                publish(RemoteSessionQueue(false, listOf(entry)))
+            }
+            override fun changeQueue(sessionId: String, action: QueueAction, itemId: String?) {
+                updates += action
+                when (action) {
+                    QueueAction.Guide -> {
+                        assertEquals("item", itemId)
+                        publish(RemoteSessionQueue(false, listOf(entry.copy(behavior = RemoteQueueEntry.Behavior.Steer))))
+                    }
+                    QueueAction.Remove -> publish(RemoteSessionQueue(false, emptyList()))
+                    else -> error("Unexpected queue action")
+                }
+            }
+        }
+        composeRule.setContent {
+            AstraviaTheme(ThemeMode.Light) {
+                SessionScreen("s1", current, draft, actions, onOpenHome = {})
+            }
+        }
+        composeRule.onNodeWithTag("chat.followUp").assertIsNotEnabled()
+        composeRule.runOnIdle { draft = PromptDraft(entry.displayText) }
+        composeRule.onNodeWithTag("composer.stop").assertIsDisplayed()
+        composeRule.onNodeWithTag("chat.followUp").performClick()
+        composeRule.onNodeWithTag("chat.queue").performClick()
+        composeRule.onNodeWithTag("queue.guide.item").performClick()
+        composeRule.onNodeWithTag("queue.guide.item").assertDoesNotExist()
+        composeRule.onNodeWithTag("queue.remove.item").performClick()
+        composeRule.onNodeWithTag("queue.remove.item").assertDoesNotExist()
+        composeRule.runOnIdle { assertEquals(listOf(QueueAction.Guide, QueueAction.Remove), updates) }
     }
 
     @Test
@@ -208,6 +1041,7 @@ class SessionScreenTest {
         assertTrue(buttonIsInside("composer.attach", "composer.box"), "attach stays inside the field")
         assertTrue(buttonIsInside("composer.voice", "composer.box"), "voice stays inside the field")
         assertTrue(buttonIsLeftOf("composer.box", "composer.stop"), "stop sits to the right of the field")
+        composeRule.onNodeWithTag("chat.followUp").assertDoesNotExist()
         composeRule.onNodeWithTag("composer.stop").performClick()
         assertEquals("stop s1", actions.calls.last())
         composeRule.onNodeWithTag("turn.status").assertIsDisplayed()
@@ -295,7 +1129,7 @@ class SessionScreenTest {
     }
 
     @Test
-    fun headerOpensFilesAndNoLongerOffersPinRenameOrRefresh() {
+    fun headerHidesDesktopActionsWithoutALink() {
         val actions = RecordingActions()
         composeRule.setContent {
             AstraviaTheme(ThemeMode.Light) {
@@ -307,7 +1141,11 @@ class SessionScreenTest {
         composeRule.onNodeWithText(str(Res.string.session_pin)).assertDoesNotExist()
         composeRule.onNodeWithText(str(Res.string.session_rename)).assertDoesNotExist()
         composeRule.onNodeWithText(str(Res.string.chat_resync)).assertDoesNotExist()
+    }
 
+    @Test
+    fun headerOpensFilesAndNoLongerOffersPinRenameOrRefresh() {
+        val actions = RecordingActions()
         val reading =
             object : WorkActions by actions {
                 override fun files(sessionId: String): FileSource =

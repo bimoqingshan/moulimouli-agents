@@ -9,7 +9,7 @@ sealed interface SessionAlert {
     val title: String
 
     /** The session stopped to ask the user something. */
-    data class NeedsYou(override val sessionId: String, override val title: String) : SessionAlert
+    data class NeedsYou(override val sessionId: String, override val title: String, val planReview: Boolean = false) : SessionAlert
 
     /** A turn that was running came to an end. */
     data class Finished(override val sessionId: String, override val title: String) : SessionAlert
@@ -28,12 +28,13 @@ object SessionAlerts {
     fun between(before: List<RemoteSessionSummary>, after: List<RemoteSessionSummary>): List<SessionAlert> {
         val previous = before.associateBy { it.id }
         return after.mapNotNull { session ->
-            val was = previous[session.id]?.status ?: return@mapNotNull null
+            val previousSession = previous[session.id] ?: return@mapNotNull null
+            val was = previousSession.status
             val now = session.status
-            if (was == now) return@mapNotNull null
+            if (was == now && previousSession.pendingPlanReview == session.pendingPlanReview) return@mapNotNull null
             val title = session.title.trim()
             when {
-                now == RemoteSessionStatus.WaitingInput -> SessionAlert.NeedsYou(session.id, title)
+                now == RemoteSessionStatus.WaitingInput -> SessionAlert.NeedsYou(session.id, title, session.pendingPlanReview)
                 !was.running() -> null
                 now == RemoteSessionStatus.Error -> SessionAlert.Failed(session.id, title)
                 now == RemoteSessionStatus.Completed || now == RemoteSessionStatus.Idle -> SessionAlert.Finished(session.id, title)
@@ -61,7 +62,9 @@ object SessionAlerts {
             .values
             .map { it.alert }
             .filter { alert ->
-                alert !is SessionAlert.NeedsYou || sessions.firstOrNull { it.id == alert.sessionId }?.status == RemoteSessionStatus.WaitingInput
+                alert !is SessionAlert.NeedsYou || sessions.any {
+                    it.id == alert.sessionId && it.status == RemoteSessionStatus.WaitingInput && it.pendingPlanReview == alert.planReview
+                }
             }
 
     private fun RemoteSessionStatus.running(): Boolean =

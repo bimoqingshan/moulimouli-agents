@@ -8,6 +8,7 @@ struct CloudAuthView: View {
 	private enum AuthTab: Hashable { case login, register }
 	private enum AuthStage: Hashable { case hero, credentials }
 
+	@Environment(\.openURL) private var openURL
 	@State private var stage: AuthStage = .hero
 	@State private var tab: AuthTab = .login
 	@State private var username = ""
@@ -15,7 +16,7 @@ struct CloudAuthView: View {
 	@State private var nickname = ""
 	@State private var serverUrl = ""
 	@State private var showServer = false
-	@State private var agreedTerms = true
+	@State private var agreedTerms = false
 	@State private var twoFactorChallenge: String?
 	@State private var twoFactorCode = ""
 	@State private var busy = false
@@ -76,13 +77,13 @@ struct CloudAuthView: View {
 
 			// Bottom terms & server help footer
 			VStack(spacing: 6) {
-				Button {
-					agreedTerms.toggle()
-					if agreedTerms && errorMessage == L10n.MouliUI.authTermsRequired {
-						errorMessage = nil
-					}
-				} label: {
-					HStack(spacing: 8) {
+				HStack(spacing: 6) {
+					Button {
+						agreedTerms.toggle()
+						if agreedTerms && errorMessage == L10n.MouliUI.authTermsRequired {
+							errorMessage = nil
+						}
+					} label: {
 						ZStack {
 							Circle()
 								.fill(agreedTerms ? Theme.ink : Theme.card2)
@@ -93,17 +94,30 @@ struct CloudAuthView: View {
 									.foregroundStyle(Theme.page)
 							}
 						}
-						HStack(spacing: 0) {
-							Text(L10n.MouliUI.authTermsPrefix)
-								.foregroundStyle(Theme.dim)
-							Text(L10n.MouliUI.authTermsLinks)
-								.foregroundStyle(Theme.ink)
-								.fontWeight(.medium)
-						}
-						.font(.caption)
 					}
+					.buttonStyle(.plain)
+					.accessibilityLabel(L10n.MouliUI.authTermsPrefix)
+
+					HStack(spacing: 0) {
+						Text(L10n.MouliUI.authTermsPrefix)
+							.foregroundStyle(Theme.dim)
+						Button(L10n.MouliUI.authTermsUserAgreement) {
+							openLegalPage("/user-agreement")
+						}
+						.buttonStyle(.plain)
+						.foregroundStyle(Theme.blue)
+						.fontWeight(.medium)
+						Text(L10n.MouliUI.authTermsAnd)
+							.foregroundStyle(Theme.dim)
+						Button(L10n.MouliUI.authTermsPrivacyPolicy) {
+							openLegalPage("/privacy-policy")
+						}
+						.buttonStyle(.plain)
+						.foregroundStyle(Theme.blue)
+						.fontWeight(.medium)
+					}
+					.font(.caption)
 				}
-				.buttonStyle(.plain)
 
 				Button {
 					showServer.toggle()
@@ -286,6 +300,13 @@ struct CloudAuthView: View {
 	private var submitTitle: String {
 		if twoFactorChallenge != nil { return L10n.Cloud.authSubmitVerify }
 		return tab == .register ? L10n.Cloud.authSubmitRegister : L10n.Cloud.authSubmitLogin
+	}
+
+	private func openLegalPage(_ path: String) {
+		let base = CloudOAuthPKCE.normalizeServerURL(showServer && !serverUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? serverUrl : cloud.serverUrl)
+		if let url = URL(string: "\(base)\(path)") {
+			openURL(url)
+		}
 	}
 
 	private func startQuickAuth() {

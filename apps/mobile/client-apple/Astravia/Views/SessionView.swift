@@ -1,9 +1,12 @@
+import CoreTransferable
+import UniformTypeIdentifiers
 import SwiftUI
 import AstraviaKit
 
 struct SessionView: View {
 	let sessionId: String
 	@Environment(AppModel.self) private var model
+	@Environment(CloudChatModel.self) private var cloud
 	@Environment(Router.self) private var router
 	@Environment(\.slotWidth) private var slotWidth
 	@State private var composer = ComposerController()
@@ -14,6 +17,14 @@ struct SessionView: View {
 	@State private var scrollToBottomPending = false
 	/// The panel the More menu opened.
 	@State private var panel: SessionPanel?
+	@State private var showGoal = false
+	@State private var showQueue = false
+	@State private var showVersions = false
+	@State private var showTimeline = false
+	@State private var showExport = false
+	@State private var scheduling: RemoteSessionSummary?
+	@State private var timelineTarget: String?
+	@State private var submittingFollowUp = false
 	/// A desktop file a reply linked to, being previewed, and the link action that opens it.
 	@State private var links = ReplyLinks()
 	/// Caches `ChatLines` + block-expanded `ChatDisplayRow`s across unrelated view updates.
@@ -44,9 +55,33 @@ struct SessionView: View {
 		guard let cwd = model.session(id)?.projectCwd, cwd != model.conversationCwd else { return nil }
 		return cwd
 	}
-	/// Tool names the desktop draws with a plugin view. The plugin view host is not wired
-	/// into this client yet, so tool calls stay folded into the regular work group.
-	private var viewTools: Set<String> { [] }
+	/// Tool names the desktop draws with a plugin view (ADR-0173).
+	private var viewTools: Set<String> { model.canShowPluginViews ? model.pluginViews.toolNames : [] }
+
+	private var pendingReview: Bool {
+		let pending = model.session(id).map { $0.pendingPlanReview == true } ?? (box.state.sessionState.pendingPlanReview == true)
+		return pending && model.online && model.isAvailable(.plan) && !starting
+	}
+
+	private var queueAvailable: Bool {
+		!starting && model.isSessionQueueAvailable(id)
+	}
+
+	private func openPendingReview() {
+		guard pendingReview, box.state.pendingQuestion == nil, panel == nil, links.file == nil, !showGoal, !showVersions, !showTimeline, !showExport, !showQueue, scheduling == nil else { return }
+		panel = .plan
+	}
+
+	private func sendFollowUp(_ draft: PromptDraft) {
+		guard !submittingFollowUp else { return }
+		submittingFollowUp = true
+		let target = id
+		dismissKeyboard()
+		Task {
+			defer { submittingFollowUp = false }
+			if await model.queueFollowUp(target, draft: draft) { composer.accepted(draft) }
+		}
+	}
 
 	var body: some View {
 		let transcript = box.state
@@ -85,6 +120,7 @@ struct SessionView: View {
 					horizontalInset: horizontalInset,
 					links: links,
 					scrollToBottomPending: $scrollToBottomPending,
+					timelineTarget: $timelineTarget,
 					fetchOlder: { await model.fetchOlder(id) },
 					insertOlder: { page, currentTop in
 						insertOlder(page, currentTop: currentTop, transcript: transcript, active: active, viewTools: viewTools)
@@ -92,6 +128,7 @@ struct SessionView: View {
 				)
 			}
 		}
+		.environment(\.toolOutputSession, model.online && model.link.desktop?.toolResult == true && !starting ? id : nil)
 		.background(Theme.page)
 		.onGeometryChange(for: CGFloat.self, of: \.size.width) { pageWidth = $0 }
 		// A bar, not a plain inset: the conversation fades out under the composer like it
@@ -106,47 +143,29 @@ struct SessionView: View {
 						onCancel: { Task { await model.respond(id, requestId: request.requestId, answers: [], cancelled: true) } }
 					)
 					.id(request.requestId)
+				} else if pendingReview {
+					Button(L10n.MouliUI.reviewPlan, systemImage: "list.clipboard", action: openPendingReview)
+						.buttonStyle(.borderedProminent)
+						.accessibilityIdentifier("chat.reviewPlan")
+						.padding(.vertical, 8)
 				} else {
-					VStack(spacing: 6) {
-						ScrollView(.horizontal, showsIndicators: false) {
-							HStack(spacing: 8) {
-								sessionQuickChip("photo.badge.plus", L10n.Chat.quickImage, L10n.Chat.quickImageDraft)
-								sessionQuickChip("film", L10n.Chat.quickVideo, L10n.Chat.quickVideoDraft)
-								sessionQuickChip("rectangle.stack", L10n.Chat.quickPpt, L10n.Chat.quickPptDraft)
-							}
-							.padding(.horizontal, 14)
-						}
-						ChatInputBar(
-						composer: composer,
-						placeholder: L10n.Chat.composerPlaceholder,
-						skillScope: model.session(id)?.projectCwd,
-						sendDisabled: !model.online || starting,
-						busy: active,
-						onStop: { if !starting { Task { await model.abort(id) } } },
-						onSend: { sent in
-							dismissKeyboard()
-							scrollToBottomPending = true
-							Task {
-								// Keep what was typed so a failed send is not lost.
-								if await model.sendPrompt(id, sent.promptText, attachments: sent.attachments) == nil {
-									composer.restoreIfEmpty(sent)
-									scrollToBottomPending = false
-								}
-							}
-						}
-					)
-					}
+					composerArea(active: active)
 				}
 			}
 			.frame(maxWidth: CGFloat(AdaptiveLayout.contentMaxWidth))
 			.frame(maxWidth: .infinity)
 		}
 		.animation(.snappy, value: transcript.pendingQuestion?.requestId)
+		.onChange(of: queueAvailable) { _, available in
+			if !available { showQueue = false }
+		}
+		.onChange(of: pendingReview, initial: true) { _, _ in openPendingReview() }
+		.onChange(of: router.sessionRequest) { _, _ in openPendingReview() }
 		// The feed moves on even with reading off, so turning it on does not read out a backlog.
 		.onChange(of: speechSource, initial: true) { _, source in
 			guard let source else { return }
 			let lines = speechFeed.next(source)
-			if autoRead { ReadAloud.shared.enqueue(lines, turnId: source.turnId) }
+			if autoRead { ReadAloud.shared.enqueue(lines, turnId: source.turnId, rate: cloud.voiceRate) }
 		}
 		.onChange(of: autoRead) { _, on in
 			if !on { ReadAloud.shared.stop() }
@@ -170,7 +189,7 @@ struct SessionView: View {
 				Menu {
 					// The desktop's activity panel tabs, one entry each as the phone gains them.
 					Section(L10n.Files.panels) {
-						ForEach(SessionPanel.allCases) { item in
+						ForEach(SessionPanel.allCases.filter { $0 != .git || model.isAvailable(.git) }) { item in
 							let available = model.isAvailable(item)
 							Button { panel = item } label: {
 								Label(item.title, systemImage: item.systemImage)
@@ -178,10 +197,41 @@ struct SessionView: View {
 								if !available, model.link.desktop != nil { Text(L10n.Files.needsDesktopUpdate) }
 							}
 							.disabled(!available || !model.online)
+							.accessibilityIdentifier("chat.panel.\(item.id)")
 						}
+					}
+					if !starting, let chat = model.session(id) {
+						SessionAutomationButton(chat: chat, selection: $scheduling)
+					}
+					if !starting, model.link.desktop?.sessionTimeline == true {
+						Button(L10n.Timeline.title, systemImage: "magnifyingglass") { showTimeline = true }
+							.disabled(!model.online)
+							.accessibilityIdentifier("chat.timeline")
+					}
+					if !starting, model.link.desktop?.sessionExport == true {
+						Button(L10n.ChatExport.title, systemImage: "square.and.arrow.up") { showExport = true }
+							.disabled(!model.online)
+							.accessibilityIdentifier("chat.export")
+					}
+					if model.link.desktop?.messageVersions == true {
+						Button(L10n.Versions.title, systemImage: "clock.arrow.circlepath") { showVersions = true }
+							.disabled(!model.online)
+							.accessibilityIdentifier("chat.versions")
+					}
+					if queueAvailable {
+						Button(L10n.MouliUI.queueTitle, systemImage: "list.bullet") { showQueue = true }
+							.accessibilityIdentifier("chat.queueMenu")
 					}
 					Toggle(L10n.Chat.autoRead, systemImage: "speaker.wave.2", isOn: $autoRead)
 					Button(L10n.Chat.resync, systemImage: "arrow.clockwise") { Task { await model.resync(id) } }
+					Button(L10n.MouliUI.sessionRetry, systemImage: "arrow.counterclockwise") {
+						Task { _ = await model.retrySession(id) }
+					}
+					.disabled(!model.online || active)
+					Button(L10n.MouliUI.sessionCompact, systemImage: "arrow.down.right.and.arrow.up.left") {
+						Task { _ = await model.compactSession(id) }
+					}
+					.disabled(!model.online)
 					// The desktop's own sidebar actions, so it shows the same title and pin.
 					Button(L10n.Session.rename, systemImage: "pencil") {
 						newTitle = model.session(id)?.title ?? ""
@@ -202,6 +252,22 @@ struct SessionView: View {
 				.disabled(starting)
 			}
 		}
+		.sheet(isPresented: $showGoal, onDismiss: openPendingReview) {
+			GoalModeSheet(composer: composer, target: .session(id))
+		}
+		.sessionAutomationEditor($scheduling, model: model, onDismiss: openPendingReview)
+		.sheet(isPresented: $showExport, onDismiss: openPendingReview) {
+			ChatExportSheet(sessionId: id)
+		}
+		.sheet(isPresented: $showTimeline, onDismiss: openPendingReview) {
+			SessionTimelineSheet(sessionId: id, viewTools: viewTools) { timelineTarget = $0 }
+		}
+		.sheet(isPresented: $showVersions, onDismiss: openPendingReview) {
+			MessageVersionsView(sessionId: id) { router.show($0) }
+		}
+		.sheet(isPresented: $showQueue, onDismiss: openPendingReview) {
+			SessionQueuePanel(sessionId: id, composer: composer)
+		}
 		.sheet(item: $panel) { panel in
 			SessionPanelSheet(panel: panel, sessionId: id)
 		}
@@ -219,14 +285,15 @@ struct SessionView: View {
 				.disabled(newTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 		}
 		// A new session is opened once its prompt is out; `openSession` then skips the history, which may still lack it.
-		.task(id: "\(id) \(starting)") {
+		.task(id: "\(id) \(starting) \(model.online)") {
 			guard !starting else { return }
 			await model.openSession(id)
+			guard !Task.isCancelled, model.online else { return }
 			await model.loadModels(id)
 		}
-		// A resync (the desktop restarted) empties every transcript; refetch the one on screen.
-		.onChange(of: transcript.stale) { _, stale in
-			if stale, !starting { Task { await model.openSession(id) } }
+		// A branch can change again before its first page returns.
+		.onChange(of: box.historyRevision) { _, _ in
+			if !starting, model.online { Task { await model.openSession(id) } }
 		}
 	}
 
@@ -257,6 +324,64 @@ struct SessionView: View {
 		return anchor
 	}
 
+	private func composerArea(active: Bool) -> some View {
+		let canFollowUp = queueAvailable && model.canQueueFollowUp(id)
+		return VStack(spacing: 6) {
+			if submittingFollowUp {
+				ProgressView(L10n.MouliUI.queueLoading).controlSize(.small)
+			}
+			ScrollView(.horizontal, showsIndicators: false) {
+				HStack(spacing: 8) {
+					if queueAvailable, let queue = box.state.sessionState.queue, !queue.entries.isEmpty || queue.paused || queue.hasMore {
+						Button(queue.paused ? L10n.MouliUI.queuePaused : L10n.MouliUI.queueCount(queue.entries.count), systemImage: "list.bullet") {
+							showQueue = true
+						}
+						.font(.caption.weight(.semibold))
+						.buttonStyle(.bordered)
+						.accessibilityIdentifier("chat.queue")
+					}
+					if model.link.desktop?.goalMode == true, !starting {
+						GoalModeButton(goal: box.goalSnapshot?.goal) { showGoal = true }
+							.disabled(!model.online || submittingFollowUp)
+					}
+					sessionQuickChip("photo.badge.plus", L10n.Chat.quickImage, L10n.Chat.quickImageDraft)
+					sessionQuickChip("film", L10n.Chat.quickVideo, L10n.Chat.quickVideoDraft)
+					sessionQuickChip("rectangle.stack", L10n.Chat.quickPpt, L10n.Chat.quickPptDraft)
+				}
+				.padding(.horizontal, 14)
+			}
+			ChatInputBar(
+				composer: composer,
+				placeholder: canFollowUp ? L10n.MouliUI.queuePlaceholder : L10n.Chat.composerPlaceholder,
+				skillScope: model.session(id)?.projectCwd,
+				referenceScope: starting ? nil : .session(id),
+				sendDisabled: !model.online || starting || submittingFollowUp,
+				busy: active,
+				allowsFollowUp: canFollowUp,
+				onStop: { if !starting { Task { await model.abort(id) } } },
+				onSend: { sent in
+					if canFollowUp {
+						sendFollowUp(sent)
+						return
+					}
+					dismissKeyboard()
+					scrollToBottomPending = true
+					if sent.materials != nil { submittingFollowUp = true }
+					Task {
+						defer { if sent.materials != nil { submittingFollowUp = false } }
+						let accepted = await model.sendPrompt(id, sent.promptText, attachments: sent.attachments, references: sent.references, materials: sent.materials)
+						if accepted == nil {
+							if sent.materials == nil { composer.restoreIfEmpty(sent) }
+							scrollToBottomPending = false
+						} else if sent.materials != nil {
+							composer.accepted(sent)
+						}
+					}
+				}
+			)
+		}
+	}
+
 	private func sessionQuickChip(_ symbol: String, _ title: String, _ prefix: String) -> some View {
 		Button {
 			let current = composer.draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -277,6 +402,127 @@ struct SessionView: View {
 	}
 }
 
+private struct SessionQueuePanel: View {
+	let sessionId: String
+	let composer: ComposerController
+	@State private var hint: String?
+	@Environment(AppModel.self) private var model
+	@Environment(\.dismiss) private var dismiss
+	@State private var updating = false
+	@State private var failed = false
+
+	var body: some View {
+		let queue = model.transcriptBox(sessionId).state.sessionState.queue
+		NavigationStack {
+			List {
+				if let hint { Text(hint).foregroundStyle(Theme.dim) }
+				if failed {
+					Text(L10n.MouliUI.queueFailed).foregroundStyle(Theme.red)
+					Button(L10n.Common.retry) { Task { await update(.list) } }
+				}
+				if let queue {
+					if queue.paused {
+						Section(L10n.MouliUI.queuePaused) {
+							Button(L10n.MouliUI.queueResume, systemImage: "play.fill") { Task { await update(.resume) } }
+								.accessibilityIdentifier("queue.resume")
+						}
+					}
+					ForEach(Array(queue.entries.enumerated()), id: \.element.id) { index, entry in
+						VStack(alignment: .leading, spacing: 8) {
+							if entry.behavior == .steer {
+								Label(L10n.MouliUI.queueSteering, systemImage: "arrow.turn.up.right").font(.caption).foregroundStyle(Theme.blue)
+							}
+							Text(entry.kind == .contextCompaction ? L10n.MouliUI.queueCompaction : entry.displayText)
+								.lineLimit(5)
+							if model.link.desktop?.queueEditing == true && entry.kind == .message {
+								HStack {
+									if index > 0, queue.canSwap(queue.entries[index - 1].id, entry.id) {
+										let previous = queue.entries[index - 1].id
+										Button(L10n.FollowUp.earlier, systemImage: "arrow.up") {
+											Task { await update(.swap(previous, entry.id)) }
+										}
+										.accessibilityIdentifier("queue.up.\(entry.id)")
+									}
+									if index + 1 < queue.entries.count, queue.canSwap(entry.id, queue.entries[index + 1].id) {
+										let next = queue.entries[index + 1].id
+										Button(L10n.FollowUp.later, systemImage: "arrow.down") {
+											Task { await update(.swap(entry.id, next)) }
+										}
+										.accessibilityIdentifier("queue.down.\(entry.id)")
+									}
+									Spacer()
+									Button(L10n.FollowUp.recall) { Task { await recall(entry.id) } }
+										.accessibilityIdentifier("queue.recall.\(entry.id)")
+								}
+								.buttonStyle(.borderless)
+								.font(.subheadline)
+							}
+							HStack {
+								if entry.canGuide && !queue.paused {
+									Button(L10n.MouliUI.queueGuide) { Task { await update(.guide(entry.id)) } }
+										.accessibilityIdentifier("queue.guide.\(entry.id)")
+								}
+								Spacer()
+								Button(L10n.MouliUI.queueRemove, role: .destructive) { Task { await update(.remove(entry.id)) } }
+									.accessibilityIdentifier("queue.remove.\(entry.id)")
+							}
+							.buttonStyle(.borderless)
+							.font(.subheadline)
+						}
+					}
+					if queue.hasMore { Text(L10n.MouliUI.queueMore).foregroundStyle(Theme.dim) }
+					else if queue.entries.isEmpty && !failed { Text(L10n.MouliUI.queueEmpty).foregroundStyle(Theme.dim) }
+				}
+			}
+			.disabled(updating)
+			.interactiveDismissDisabled(updating)
+			.overlay { if updating { ProgressView() } }
+			.refreshable { await update(.list) }
+			.task { await update(.list) }
+			.navigationTitle(L10n.MouliUI.queueTitle)
+			.navigationBarTitleDisplayMode(.inline)
+			.toolbar {
+				ToolbarItem(placement: .topBarTrailing) {
+					Button(L10n.Common.close, systemImage: "xmark") { dismiss() }
+						.disabled(updating)
+						.accessibilityIdentifier("queue.close")
+				}
+			}
+		}
+		.presentationDetents([.medium, .large])
+		.presentationDragIndicator(.visible)
+	}
+
+	private func recall(_ id: String) async {
+		guard !updating else { return }
+		guard composer.draft == PromptDraft() else { hint = L10n.FollowUp.occupied; return }
+		updating = true
+		defer { updating = false }
+		failed = false
+		hint = nil
+		let outcome = await model.recallFollowUp(sessionId, itemId: id) { draft in
+			guard composer.draft == PromptDraft() else { return false }
+			composer.draft = draft
+			return true
+		}
+		switch outcome {
+		case .restored: dismiss()
+		case .occupied: hint = L10n.FollowUp.occupied
+		case .desktopOnly: hint = L10n.FollowUp.desktop
+		case .uncertain: hint = L10n.FollowUp.uncertain
+		case .failed: failed = true
+		}
+	}
+
+	private func update(_ action: SessionQueueAction) async {
+		guard !updating else { return }
+		updating = true
+		defer { updating = false }
+		hint = nil
+		failed = await !model.updateSessionQueue(sessionId, action: action)
+	}
+}
+
 /// Isolated scrollable transcript view so scroll position writes and scroll-phase transitions
 /// never re-evaluate `SessionView`, `ChatInputBar`, `ModelMenu`, or `ChatDisplayRows.build`.
 private struct ChatTranscriptView: View {
@@ -290,6 +536,8 @@ private struct ChatTranscriptView: View {
 	let horizontalInset: CGFloat
 	let links: ReplyLinks
 	@Binding var scrollToBottomPending: Bool
+	@Binding var timelineTarget: String?
+	@State private var highlighted: String?
 	let fetchOlder: () async -> OlderPage?
 	let insertOlder: (OlderPage, String?) -> String?
 
@@ -322,6 +570,7 @@ private struct ChatTranscriptView: View {
 				ForEach(rows) { row in
 					chatRow(row)
 						.padding(.horizontal, horizontalInset)
+						.background(highlighted == row.id ? Theme.blue.opacity(0.12) : Color.clear)
 						.onAppear {
 							if row.id == prefetch, userScrolled { loadOlder() }
 						}
@@ -359,7 +608,10 @@ private struct ChatTranscriptView: View {
 			if scrollActivity.scrolling != activeScroll {
 				scrollActivity.scrolling = activeScroll
 			}
-			if phase == .interacting, !userScrolled { userScrolled = true }
+			if phase == .interacting {
+				userScrolled = true
+				highlighted = nil
+			}
 			if !activeScroll, let page = heldPage {
 				heldPage = nil
 				applyOlder(page)
@@ -368,8 +620,10 @@ private struct ChatTranscriptView: View {
 		.scrollDismissesKeyboard(.interactively)
 		// Floats just above the composer, which the safe area already keeps clear.
 		.overlay(alignment: .bottom) {
-			if farFromEnd {
+			if farFromEnd || highlighted != nil {
 				Button {
+					highlighted = nil
+					userScrolled = false
 					withAnimation(.smooth(duration: 0.3)) { scrollPosition.scrollTo(edge: .bottom) }
 				} label: {
 					Image(systemName: "arrow.down")
@@ -384,6 +638,13 @@ private struct ChatTranscriptView: View {
 				.transition(.scale(scale: 0.6).combined(with: .opacity))
 			}
 		}
+		.onChange(of: timelineTarget, initial: true) { _, id in
+			guard let id else { return }
+			timelineTarget = nil
+			userScrolled = true
+			highlighted = id
+			scrollPosition.scrollTo(id: id, anchor: .top)
+		}
 		// When live history replaces a cached snapshot before the user has scrolled away,
 		// keep the viewport anchored to the bottom instead of stranding it on stale offsets.
 		.onChange(of: historyGeneration) { _, _ in
@@ -395,6 +656,7 @@ private struct ChatTranscriptView: View {
 			guard scrollToBottomPending else { return }
 			scrollToBottomPending = false
 			userScrolled = false
+			highlighted = nil
 			withAnimation(.smooth(duration: 0.25)) {
 				scrollPosition.scrollTo(edge: .bottom)
 			}
@@ -450,8 +712,7 @@ private struct ChatTranscriptView: View {
 				.padding(.bottom, ends ? 20 : 10)
 				.frame(maxWidth: .infinity, alignment: .leading)
 		case let .pluginView(card, ends):
-			// 插件自定义视图宿主尚未接入本客户端，与 ChatViews 的降级保持一致。
-			ToolCardView(tool: card)
+			PluginViewCard(tool: card, sessionId: sessionId)
 				.padding(.bottom, ends ? 20 : 10)
 				.frame(maxWidth: .infinity, alignment: .leading)
 		case let .liveText(_, text, ends):
@@ -645,8 +906,191 @@ private struct ModelMenu: View {
 	}
 
 	private func detail(state: RemoteSessionState, current: RemoteModelOption?) -> String {
-		let name = current?.name ?? state.model ?? model.desktop?.desktopName ?? ""
+		let modelName = current?.name ?? state.model ?? model.desktop?.desktopName ?? ""
+		let name = [model.session(sessionId)?.worktreeLabel, modelName].compactMap { $0 }.joined(separator: " · ")
 		guard let level = state.thinkingLevel, let current, !current.thinkingLevels.isEmpty else { return name }
 		return "\(name) · \(L10n.Chat.level(level))"
+	}
+}
+
+private nonisolated struct MarkdownShare: Transferable {
+	let markdown: String
+	let name: String
+
+	static var transferRepresentation: some TransferRepresentation {
+		DataRepresentation(exportedContentType: UTType(filenameExtension: "md") ?? .plainText) { item in
+			Data(item.markdown.utf8)
+		}
+		.suggestedFileName { $0.name }
+	}
+}
+
+private struct ChatExportSheet: View {
+	let sessionId: String
+	@Environment(AppModel.self) private var model
+	@Environment(\.dismiss) private var dismiss
+	@State private var document: ChatMarkdown?
+	@State private var problem: String?
+	@State private var attempt = 0
+
+	var body: some View {
+		NavigationStack {
+			VStack(alignment: .leading, spacing: 16) {
+				Text(L10n.ChatExport.description).font(.footnote).foregroundStyle(Theme.dim)
+				if let document, !document.markdown.isEmpty {
+					ScrollView {
+						LazyVStack(alignment: .leading, spacing: 0) {
+							ForEach(document.preview.indices, id: \.self) { index in
+								Text(verbatim: document.preview[index])
+									.font(.system(.footnote, design: .monospaced))
+									.frame(maxWidth: .infinity, alignment: .leading)
+							}
+						}
+					}
+					.accessibilityIdentifier("export.preview")
+					ShareLink(
+						item: MarkdownShare(markdown: document.markdown, name: L10n.ChatExport.file),
+						preview: SharePreview(L10n.ChatExport.file)
+					) {
+						Label(L10n.ChatExport.share, systemImage: "square.and.arrow.up").frame(maxWidth: .infinity)
+					}
+					.buttonStyle(.borderedProminent)
+					.accessibilityIdentifier("export.share")
+				} else if let problem {
+					Text(problem).foregroundStyle(Theme.red)
+					Button(L10n.Common.retry) { attempt += 1 }
+				} else if document != nil {
+					Text(L10n.ChatExport.empty).foregroundStyle(Theme.dim)
+				} else {
+					ProgressView(L10n.ChatExport.loading).frame(maxWidth: .infinity)
+				}
+			}
+			.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+			.padding()
+			.navigationTitle(L10n.ChatExport.title)
+			.navigationBarTitleDisplayMode(.inline)
+			.toolbar {
+				ToolbarItem(placement: .cancellationAction) {
+					Button(L10n.Common.close) { dismiss() }
+				}
+			}
+			.task(id: attempt) {
+				problem = nil
+				do {
+					let chat = try await model.exportChat(sessionId)
+					if !Task.isCancelled { document = chat }
+				} catch {
+					if !Task.isCancelled {
+						problem = (error as? ToolOutputProblem) == .tooLarge ? L10n.ChatExport.tooLarge : L10n.ChatExport.failed
+					}
+				}
+			}
+			.onChange(of: model.desktop?.pairingId) { _, _ in dismiss() }
+		}
+	}
+}
+
+private struct SessionTimelineSheet: View {
+	let sessionId: String
+	let viewTools: Set<String>
+	let jump: (String) -> Void
+	@Environment(AppModel.self) private var model
+	@Environment(\.dismiss) private var dismiss
+	@State private var query = ""
+	@State private var page: TimelinePage?
+	@State private var next: TimelinePage?
+	@State private var refresh = 0
+	@State private var selected: TimelineHit?
+	@State private var loading = false
+	@State private var problem: String?
+
+	private var term: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+	var body: some View {
+		NavigationStack {
+			List {
+				if term.utf16.count > 200 {
+					Text(L10n.Timeline.limit).foregroundStyle(Theme.red)
+				} else if let problem {
+					Text(problem).foregroundStyle(Theme.red)
+					Button(L10n.Common.retry) { refresh += 1 }
+				}
+				if selected != nil {
+					ProgressView(L10n.Timeline.locating)
+				} else if loading {
+					ProgressView()
+				}
+				if let page, page.query == term {
+					if page.hits.isEmpty { Text(L10n.Timeline.empty) }
+					if term.isEmpty && !page.hits.isEmpty { Text(L10n.Timeline.recent).font(.caption).foregroundStyle(Theme.dim) }
+					ForEach(page.hits) { hit in
+						Button { selected = hit } label: {
+							VStack(alignment: .leading, spacing: 6) {
+								HStack {
+									Text(hit.kind == .user ? L10n.Timeline.question : L10n.Timeline.answer)
+									Spacer()
+									if let at = hit.at { Text(TimeFormat.relative(at)) }
+								}
+								.font(.caption).foregroundStyle(Theme.dim)
+								Text(verbatim: hit.snippet).lineLimit(4).foregroundStyle(.primary)
+							}
+						}
+						.accessibilityIdentifier("timeline.hit.\(hit.id)")
+					}
+					if page.hasMore {
+						Button(L10n.Timeline.more) { next = page }
+							.accessibilityIdentifier("timeline.more")
+					}
+				}
+			}
+			.disabled(loading || selected != nil)
+			.navigationTitle(L10n.Timeline.title)
+			.navigationBarTitleDisplayMode(.inline)
+			.searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: L10n.Timeline.placeholder)
+			.toolbar {
+				ToolbarItem(placement: .cancellationAction) {
+					Button(L10n.Common.close) { dismiss() }
+				}
+			}
+			.task(id: "\(refresh):\(term)") {
+				selected = nil
+				next = nil
+				page = nil
+				problem = nil
+				loading = false
+				guard term.utf16.count <= 200 else { return }
+				if !term.isEmpty {
+					do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+				}
+				await load(after: nil)
+			}
+			.task(id: next?.hits.last?.id) {
+				guard let next, next.query == term else { return }
+				await load(after: next)
+				if !Task.isCancelled { self.next = nil }
+			}
+			.task(id: selected?.id) {
+				guard let selected else { return }
+				let target = await model.locateMessage(sessionId, hit: selected, query: term, viewTools: viewTools)
+				guard !Task.isCancelled else { return }
+				if let target {
+					jump(target)
+					dismiss()
+				} else {
+					self.selected = nil
+					problem = L10n.Timeline.missing
+				}
+			}
+			.onChange(of: model.desktop?.pairingId) { _, _ in dismiss() }
+		}
+	}
+
+	private func load(after previous: TimelinePage?) async {
+		loading = true
+		problem = nil
+		let result = await model.timeline(sessionId, query: term, after: previous)
+		guard !Task.isCancelled else { return }
+		loading = false
+		if let result { page = result } else { problem = L10n.Timeline.failed }
 	}
 }

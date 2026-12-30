@@ -1,6 +1,7 @@
 export interface ConversationListChangedEvent {
 	cwd: string;
 	sessionPath: string;
+	historyChanged?: true;
 	session?: {
 		id: string;
 		cwd: string;

@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { type FileHandle, mkdir, open } from "node:fs/promises";
+import { type FileHandle, mkdir, open, stat } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { isSshProjectUri } from "@astravia/ssh-transport";
+import { WORKTREE_REMOVED_ERROR } from "../../shared/worktrees-ipc.js";
 import {
 	DEFAULT_CONVERSATION_CWD,
 	DEFAULT_CONVERSATION_SESSION_DIR,
@@ -10,6 +11,7 @@ import {
 	KB_PROCESSING_CWD,
 	KB_PROCESSING_SESSION_DIR,
 } from "../config/desktop-config-store.js";
+import { projectCwdForWorktreeSession } from "../worktrees/worktree-state.js";
 
 const SESSION_HEADER_READ_BYTES = 64 * 1024;
 
@@ -50,7 +52,7 @@ export function resolveSessionListCwd(cwd: string): string {
 	const absoluteCwd = resolve(cwd);
 	if (absoluteCwd === resolve(DEFAULT_IM_CONVERSATION_CWD)) return DEFAULT_IM_CONVERSATION_CWD;
 	if (absoluteCwd === resolve(KB_PROCESSING_CWD)) return KB_PROCESSING_CWD;
-	return cwd;
+	return !isSshProjectUri(cwd) ? (projectCwdForWorktreeSession(cwd) ?? cwd) : cwd;
 }
 
 export async function ensureConversationSubCwd(requestedCwd: string | undefined): Promise<string | undefined> {
@@ -66,6 +68,15 @@ export async function ensureSessionWorkingCwd(cwd: string | undefined): Promise<
 	// 远程项目的目录在远端，而且登记时已经校验过它存在。拿 `ssh://…` 去 mkdir 会在
 	// 本机建出一个名叫 `ssh:` 的空目录，既没用也会让人以为项目落在本地。
 	if (isSshProjectUri(cwd)) return;
+	if (projectCwdForWorktreeSession(cwd)) {
+		// Recreating a removed checkout as an empty folder would block snapshot restoration.
+		try {
+			if ((await stat(cwd)).isDirectory()) return;
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+		}
+		throw new Error(`${WORKTREE_REMOVED_ERROR}${cwd}`);
+	}
 	await mkdir(cwd, { recursive: true });
 }
 

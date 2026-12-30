@@ -31,6 +31,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.astravia.android.domain.remote.AttachmentKind
+import org.astravia.android.domain.remote.RemoteApi
 import org.astravia.android.domain.work.PromptAttachment
 import org.astravia.android.domain.work.PromptDraft
 import kotlin.math.max
@@ -47,10 +48,15 @@ actual fun rememberAttachmentLaunchers(onPick: (AttachmentPick) -> Unit): Attach
     fun read(uris: List<Uri>) {
         if (uris.isEmpty()) return
         scope.launch {
-            val results = withContext(Dispatchers.IO) { uris.map { AttachmentReader.read(context, it) } }
-            results.filterIsInstance<AttachmentPick.TooLarge>().forEach(deliver)
+            val results = withContext(Dispatchers.IO) {
+                uris.take(PromptDraft.MAX_ATTACHMENTS).map { uri ->
+                    runCatching { AttachmentReader.read(context, uri) }.getOrDefault(AttachmentPick.ReadFailed)
+                }
+            }
             val picked = results.filterIsInstance<AttachmentPick.Picked>().flatMap { it.attachments }
             if (picked.isNotEmpty()) deliver(AttachmentPick.Picked(picked))
+            results.filterNot { it is AttachmentPick.Picked }.forEach(deliver)
+            if (uris.size > PromptDraft.MAX_ATTACHMENTS) deliver(AttachmentPick.TooMany)
         }
     }
 
@@ -67,8 +73,13 @@ actual fun rememberAttachmentLaunchers(onPick: (AttachmentPick) -> Unit): Attach
                 return@rememberLauncherForActivityResult
             }
             scope.launch {
-                val result = withContext(Dispatchers.IO) { AttachmentReader.readShot(file) }
-                file.delete()
+                val result = withContext(Dispatchers.IO) {
+                    try {
+                        runCatching { AttachmentReader.readShot(file) }.getOrDefault(AttachmentPick.ReadFailed)
+                    } finally {
+                        file.delete()
+                    }
+                }
                 deliver(result)
             }
         }
@@ -99,7 +110,7 @@ actual fun rememberAttachmentLaunchers(onPick: (AttachmentPick) -> Unit): Attach
             photos = {
                 runCatching {
                     photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                }
+                }.onFailure { deliver(AttachmentPick.ReadFailed) }
             },
             camera = {
                 when {
@@ -111,13 +122,13 @@ actual fun rememberAttachmentLaunchers(onPick: (AttachmentPick) -> Unit): Attach
             files = {
                 runCatching {
                     files.launch(arrayOf("*/*"))
-                }
+                }.onFailure { deliver(AttachmentPick.ReadFailed) }
             },
         )
     }
 }
 
-/** Turns what a picker returned into attachments one `session.upload` can carry. */
+/** Keep the image compression budget independent of the larger document upload limit. */
 internal object AttachmentReader {
     fun authority(context: Context): String = "${context.packageName}.attachments"
 
@@ -129,21 +140,23 @@ internal object AttachmentReader {
         val name = displayName(resolver, uri) ?: uri.lastPathSegment ?: "attachment"
         val mimeType = resolver.getType(uri) ?: "application/octet-stream"
         if (mimeType.startsWith("image/")) {
-            val bytes = decode(resolver, uri)?.let { ImageDownscaler.jpeg(it, PromptDraft.MAX_ATTACHMENT_BYTES) } ?: return AttachmentPick.TooLarge(name)
+            val bitmap = decode(resolver, uri) ?: return AttachmentPick.ReadFailed
+            val bytes = ImageDownscaler.jpeg(bitmap, RemoteApi.MAX_UPLOAD_BYTES) ?: return AttachmentPick.TooLarge(name)
             return AttachmentPick.Picked(listOf(PromptAttachment(AttachmentKind.Image, jpegName(name), "image/jpeg", bytes)))
         }
         // Refuse before reading a file that cannot fit, so a large one is never loaded whole.
         val size = querySize(resolver, uri)
         if (size != null && size > PromptDraft.MAX_ATTACHMENT_BYTES) return AttachmentPick.TooLarge(name)
-        val bytes = resolver.openInputStream(uri)?.use { it.readAtMost(PromptDraft.MAX_ATTACHMENT_BYTES + 1) } ?: return AttachmentPick.TooLarge(name)
-        if (bytes.isEmpty() || bytes.size > PromptDraft.MAX_ATTACHMENT_BYTES) return AttachmentPick.TooLarge(name)
+        val bytes = resolver.openInputStream(uri)?.use { it.readAtMost(PromptDraft.MAX_ATTACHMENT_BYTES + 1) } ?: return AttachmentPick.ReadFailed
+        if (bytes.isEmpty()) return AttachmentPick.ReadFailed
+        if (bytes.size > PromptDraft.MAX_ATTACHMENT_BYTES) return AttachmentPick.TooLarge(name)
         return AttachmentPick.Picked(listOf(PromptAttachment(AttachmentKind.File, name, mimeType, bytes)))
     }
 
     fun readShot(file: File): AttachmentPick {
         val name = "photo-${file.nameWithoutExtension.removePrefix("shot-")}.jpg"
-        val bitmap = decode(file) ?: return AttachmentPick.TooLarge(name)
-        val bytes = ImageDownscaler.jpeg(bitmap, PromptDraft.MAX_ATTACHMENT_BYTES) ?: return AttachmentPick.TooLarge(name)
+        val bitmap = decode(file) ?: return AttachmentPick.ReadFailed
+        val bytes = ImageDownscaler.jpeg(bitmap, RemoteApi.MAX_UPLOAD_BYTES) ?: return AttachmentPick.TooLarge(name)
         return AttachmentPick.Picked(listOf(PromptAttachment(AttachmentKind.Image, name, "image/jpeg", bytes)))
     }
 

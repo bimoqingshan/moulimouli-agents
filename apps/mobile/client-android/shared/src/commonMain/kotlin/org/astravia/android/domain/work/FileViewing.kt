@@ -178,6 +178,7 @@ enum class FileViewError {
 
     /** A folder where a file was expected. */
     NotAFile,
+    Changed,
     Failed,
     ;
 
@@ -270,10 +271,14 @@ object RemoteFileReader {
  * is fetched afresh. Bounded by bytes, oldest dropped first.
  */
 class FileContentCache(private val budget: Int = 48 * 1024 * 1024) {
-    private val entries = LinkedHashMap<String, FileContent>(16, 0.75f, true)
-    private var bytes = 0
+    private data class Key(val sessionId: String, val path: String, val modifiedAt: Double, val size: Long)
 
-    private fun key(sessionId: String, info: RemoteFileInfo) = "$sessionId\u0000${info.path}\u0000${info.modifiedAt}\u0000${info.size}"
+    private val entries = LinkedHashMap<Key, FileContent>(16, 0.75f, true)
+    private var bytes = 0
+    var revision = 0L
+        private set
+
+    private fun key(sessionId: String, info: RemoteFileInfo) = Key(sessionId, info.path, info.modifiedAt, info.size)
 
     fun get(sessionId: String, info: RemoteFileInfo): FileContent? = entries[key(sessionId, info)]
 
@@ -287,7 +292,21 @@ class FileContentCache(private val budget: Int = 48 * 1024 * 1024) {
         }
     }
 
+    /** Shared checkouts and links can expose the same path in multiple sessions. */
+    fun invalidate(path: String) {
+        revision++
+        val iterator = entries.iterator()
+        while (iterator.hasNext()) {
+            val entry = iterator.next()
+            if (entry.key.path == path) {
+                bytes -= entry.value.data.size
+                iterator.remove()
+            }
+        }
+    }
+
     fun clear() {
+        revision++
         entries.clear()
         bytes = 0
     }

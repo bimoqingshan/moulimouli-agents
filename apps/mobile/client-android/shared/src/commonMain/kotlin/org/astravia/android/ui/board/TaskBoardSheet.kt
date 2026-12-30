@@ -63,6 +63,9 @@ import org.astravia.android.domain.remote.link.LinkIndicator
 import org.astravia.android.domain.work.MirrorState
 import org.astravia.android.domain.work.TaskBoard
 import org.astravia.android.domain.work.WorkOverview
+import org.astravia.android.ui.settings.SessionAutomationEditor
+import org.astravia.android.ui.work.SessionAutomationActions
+import org.astravia.android.ui.settings.ScheduleChatItem
 import org.astravia.android.resources.Res
 import org.astravia.android.resources.board_empty
 import org.astravia.android.resources.board_empty_description
@@ -71,6 +74,7 @@ import org.astravia.android.resources.board_section_running_empty
 import org.astravia.android.resources.board_section_stopped
 import org.astravia.android.resources.board_section_stopped_empty
 import org.astravia.android.resources.board_section_waiting
+import org.astravia.android.resources.desktop_plan_waiting
 import org.astravia.android.resources.board_section_waiting_empty
 import org.astravia.android.resources.board_stale
 import org.astravia.android.resources.home_all_sessions
@@ -130,6 +134,7 @@ private fun TaskBoardView(
 ) {
     val overview = TaskBoard.overview(state.sessions, nowEpochMs())
     var deleting by remember { mutableStateOf<RemoteSessionSummary?>(null) }
+    var scheduling by remember(state.desktop?.pairingId) { mutableStateOf<RemoteSessionSummary?>(null) }
     var refreshing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     PullToRefreshBox(
@@ -165,12 +170,15 @@ private fun TaskBoardView(
                     EmptyBoard(onNewSession, asleep = LinkIndicator.of(state.link) == LinkIndicator.Offline)
                 }
             } else {
-                OverviewSections(overview, state.conversationCwd, actions, onOpenSession) { deleting = it }
+                OverviewSections(overview, state, actions, onOpenSession, onSchedule = { scheduling = it }, onDelete = { deleting = it })
                 AllSessions(onShowAllSessions)
             }
         }
     }
     SessionDeleteDialog(deleting, actions) { deleting = null }
+    if (actions is SessionAutomationActions) {
+        scheduling?.let { chat -> SessionAutomationEditor(chat, state, actions) { scheduling = null } }
+    }
 }
 
 @Composable
@@ -221,15 +229,16 @@ private fun EmptyBoard(onNewSession: () -> Unit, asleep: Boolean) {
 @Composable
 private fun OverviewSections(
     overview: WorkOverview,
-    conversationCwd: String?,
+    state: MirrorState,
     actions: WorkActions,
     onOpenSession: (String) -> Unit,
+    onSchedule: (RemoteSessionSummary) -> Unit,
     onDelete: (RemoteSessionSummary) -> Unit,
 ) {
     val colors = MaterialTheme.workColors
-    Section(stringResource(Res.string.board_section_waiting), stringResource(Res.string.board_section_waiting_empty), overview.waiting, colors.yellow, "board.section.waiting", conversationCwd, actions, onOpenSession, onDelete)
-    Section(stringResource(Res.string.board_section_running), stringResource(Res.string.board_section_running_empty), overview.running, colors.blue, "board.section.running", conversationCwd, actions, onOpenSession, onDelete)
-    Section(stringResource(Res.string.board_section_stopped), stringResource(Res.string.board_section_stopped_empty), overview.stopped, colors.ink2, "board.section.stopped", conversationCwd, actions, onOpenSession, onDelete)
+    Section(stringResource(Res.string.board_section_waiting), stringResource(Res.string.board_section_waiting_empty), overview.waiting, colors.yellow, "board.section.waiting", state, actions, onOpenSession, onSchedule, onDelete)
+    Section(stringResource(Res.string.board_section_running), stringResource(Res.string.board_section_running_empty), overview.running, colors.blue, "board.section.running", state, actions, onOpenSession, onSchedule, onDelete)
+    Section(stringResource(Res.string.board_section_stopped), stringResource(Res.string.board_section_stopped_empty), overview.stopped, colors.ink2, "board.section.stopped", state, actions, onOpenSession, onSchedule, onDelete)
 }
 
 @Composable
@@ -239,9 +248,10 @@ private fun Section(
     sessions: List<RemoteSessionSummary>,
     accent: Color,
     tag: String,
-    conversationCwd: String?,
+    state: MirrorState,
     actions: WorkActions,
     onOpenSession: (String) -> Unit,
+    onSchedule: (RemoteSessionSummary) -> Unit,
     onDelete: (RemoteSessionSummary) -> Unit,
 ) {
     Column(
@@ -285,7 +295,11 @@ private fun Section(
             sessions.forEachIndexed { index, session ->
                 if (index > 0) OverviewHairline()
                 key(session.id) {
-                    OverviewSession(session, conversationCwd, actions, onOpen = { onOpenSession(session.id) }, onDelete = { onDelete(session) })
+                    OverviewSession(
+                        session, state.conversationCwd, actions, onOpen = { onOpenSession(session.id) },
+                        onSchedule = if (actions is SessionAutomationActions && state.canSchedule(session)) ({ onSchedule(session) }) else null,
+                        onDelete = { onDelete(session) },
+                    )
                 }
             }
         }
@@ -312,13 +326,14 @@ private fun Modifier.lifted(shape: Shape): Modifier =
         .background(MaterialTheme.colorScheme.surface)
         .border(0.75.dp, MaterialTheme.astraviaExtra.border, shape)
 
-/** One session on the board. A long press offers pin and delete. */
+/** One session on the board. A long press opens the session actions. */
 @Composable
 private fun OverviewSession(
     session: RemoteSessionSummary,
     conversationCwd: String?,
     actions: WorkActions,
     onOpen: () -> Unit,
+    onSchedule: (() -> Unit)?,
     onDelete: () -> Unit,
 ) {
     val haptics = LocalHapticFeedback.current
@@ -342,6 +357,9 @@ private fun OverviewSession(
                     actions.setPinned(session.id, !session.pinned)
                 },
             )
+            if (onSchedule != null) {
+                ScheduleChatItem(session.id) { menu = false; onSchedule() }
+            }
             DropdownMenuItem(
                 text = { Text(stringResource(Res.string.session_delete), color = MaterialTheme.workColors.red) },
                 leadingIcon = { Icon(Icons.Filled.Delete, contentDescription = null, tint = MaterialTheme.workColors.red) },
@@ -373,7 +391,8 @@ fun OverviewRow(
     val title = workSessionTitle(session.title)
     val preview = session.preview?.trim()?.takeIf(String::isNotEmpty)
     val project = session.projectName.takeIf { it.isNotBlank() && session.projectCwd != conversationCwd }
-    val status = statusLabel(session.status)
+    val waitingForPlan = if (session.pendingPlanReview) stringResource(Res.string.desktop_plan_waiting) else null
+    val status = waitingForPlan ?: statusLabel(session.status)
     val time = session.updatedAt.takeIf { it > 0 }?.let { relativeTimeLabel(it) }
     val worktree = worktreeLabel(session.worktree)
     val tone = statusTone(session.status, colors)
@@ -411,6 +430,9 @@ fun OverviewRow(
                 )
                 // Level with the title's first line.
                 Box(Modifier.padding(top = 4.dp)) { WorktreeCaption(session.id, session.worktree, colors.faint) }
+            }
+            if (waitingForPlan != null) {
+                Text(waitingForPlan, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
             }
             if (preview != null) {
                 Text(

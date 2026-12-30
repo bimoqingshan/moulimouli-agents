@@ -11,6 +11,10 @@ const CHANNELS = {
 	REVOKE_DEVICE: "astravia:remote-pairing:revoke-device",
 	RENAME_DEVICE: "astravia:remote-pairing:rename-device",
 	SET_DESKTOP_CONTROL: "astravia:remote-pairing:set-desktop-control",
+	SET_FILE_WRITE: "astravia:remote-pairing:set-file-write",
+	SET_FILE_MANAGEMENT: "astravia:remote-pairing:set-file-management",
+	SET_PROJECT_MANAGEMENT: "astravia:remote-pairing:set-project-management",
+	SET_APPROVALS: "astravia:remote-pairing:set-approvals",
 	SET_RELAY: "astravia:remote-pairing:set-relay",
 	TEST_RELAY: "astravia:remote-pairing:test-relay",
 } as const;
@@ -46,6 +50,18 @@ export function registerRemotePairingIpc(
 	ipcMain.handle(CHANNELS.REVOKE_DEVICE, (_event, id: unknown) => manager.revokeDevice(asString(id)));
 	ipcMain.handle(CHANNELS.RENAME_DEVICE, (_event, id: unknown, name: unknown) =>
 		manager.renameDevice(asString(id), asString(name)),
+	);
+	ipcMain.handle(CHANNELS.SET_APPROVALS, (_event, id: unknown, enabled: unknown) =>
+		manager.setApprovals(asString(id), enabled === true),
+	);
+	ipcMain.handle(CHANNELS.SET_PROJECT_MANAGEMENT, (_event, id: unknown, enabled: unknown) =>
+		manager.setProjectManagement(asString(id), enabled === true),
+	);
+	ipcMain.handle(CHANNELS.SET_FILE_MANAGEMENT, (_event, id: unknown, enabled: unknown) =>
+		manager.setFileManagement(asString(id), enabled === true),
+	);
+	ipcMain.handle(CHANNELS.SET_FILE_WRITE, (_event, id: unknown, enabled: unknown) =>
+		manager.setFileWrite(asString(id), enabled === true),
 	);
 	ipcMain.handle(CHANNELS.SET_DESKTOP_CONTROL, (_event, id: unknown, enabled: unknown) =>
 		manager.setDesktopControl(asString(id), enabled === true),

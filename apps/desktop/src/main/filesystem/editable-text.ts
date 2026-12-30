@@ -4,6 +4,26 @@ import { decodeText } from "./text-content.js";
 
 export const MAX_EDITABLE_TEXT_FILE_SIZE = 2 * 1024 * 1024;
 
+// Both editors must perform their final revision check and write in the same
+// critical section. Callers supply the physical path so aliases share a queue.
+const pendingSaves = new Map<string, Promise<void>>();
+
+export async function serializeLocalTextSave<T>(physicalPath: string, save: () => Promise<T>): Promise<T> {
+	const key = process.platform === "win32" ? physicalPath.toLowerCase() : physicalPath;
+	const prior = pendingSaves.get(key) ?? Promise.resolve();
+	const result = prior.then(save);
+	const tail = result.then(
+		() => undefined,
+		() => undefined,
+	);
+	pendingSaves.set(key, tail);
+	try {
+		return await result;
+	} finally {
+		if (pendingSaves.get(key) === tail) pendingSaves.delete(key);
+	}
+}
+
 const UTF8_BOM = Buffer.from([0xef, 0xbb, 0xbf]);
 const UTF16LE_BOM = Buffer.from([0xff, 0xfe]);
 const UTF16BE_BOM = Buffer.from([0xfe, 0xff]);

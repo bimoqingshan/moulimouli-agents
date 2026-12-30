@@ -99,11 +99,12 @@ async function copyEntry(sourcePath: string, destinationPath: string, isDirector
 	await copyFile(sourcePath, destinationPath);
 }
 
-async function copyThroughStaging(
+export async function copyThroughStaging(
 	sourcePath: string,
 	destinationPath: string,
 	isDirectory: boolean,
 	replace: boolean,
+	beforePublish?: () => Promise<void>,
 ): Promise<void> {
 	const destinationDirectory = dirname(destinationPath);
 	const transferId = randomUUID();
@@ -112,6 +113,7 @@ async function copyThroughStaging(
 	let backedUp = false;
 	try {
 		await copyEntry(sourcePath, stagingPath, isDirectory);
+		await beforePublish?.();
 		if (replace && existsSync(destinationPath)) {
 			await rename(destinationPath, backupPath);
 			backedUp = true;

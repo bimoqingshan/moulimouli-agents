@@ -119,6 +119,12 @@ export interface RemoteControlDeviceRecord {
 	renamed?: boolean;
 	/** 允许这部手机查看并操作电脑屏幕；缺省开启，用户可逐台关闭。 */
 	desktopControl?: boolean;
+	/** 只允许显式授权过的配对设备编辑当前会话的本地文本文件。 */
+	fileWrite?: boolean;
+	fileManagement?: boolean;
+	projectManagement?: boolean;
+	approvals?: boolean;
+	push?: { platform: "ios" | "android"; language: "zh" | "en" };
 	/**
 	 * 这部手机按需订阅画面。经中继握手时电脑看不到手机的能力位，
 	 * 所以一旦从局域网握手或订阅请求得知，就记下来。
@@ -575,6 +581,18 @@ export function normalizeRemoteControl(value: unknown): DesktopConfig["remoteCon
 						name: typeof record.name === "string" && record.name ? record.name : record.id,
 						...(record.renamed === true ? { renamed: true } : {}),
 						...(record.desktopControl === false ? { desktopControl: false } : {}),
+						...(record.fileWrite === true ? { fileWrite: true } : {}),
+						...(record.fileManagement === true ? { fileManagement: true } : {}),
+						...(record.projectManagement === true ? { projectManagement: true } : {}),
+						...(record.approvals === true ? { approvals: true } : {}),
+						...(record.push &&
+						typeof record.push === "object" &&
+						"platform" in record.push &&
+						"language" in record.push &&
+						(record.push.platform === "ios" || record.push.platform === "android") &&
+						(record.push.language === "zh" || record.push.language === "en")
+							? { push: { platform: record.push.platform, language: record.push.language } }
+							: {}),
 						...(record.screenOnDemand === true ? { screenOnDemand: true } : {}),
 						mobileSecretHash: record.mobileSecretHash,
 						mobileIdentityKey:

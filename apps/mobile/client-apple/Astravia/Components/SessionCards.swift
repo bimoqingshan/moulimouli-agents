@@ -4,6 +4,52 @@ import AstraviaKit
 /// The project icon, on project rows and session badges.
 let projectSymbol = "folder.badge.gearshape"
 
+extension RemoteSessionSummary {
+	var worktreeLabel: String? {
+		guard let worktree else { return nil }
+		if worktree.removed { return L10n.Session.worktreeRemoved }
+		return L10n.Session.worktree(worktree.branch ?? L10n.ProjectTools.detached)
+	}
+}
+
+struct SessionWorktreeLabel: View {
+	let session: RemoteSessionSummary
+
+	var body: some View {
+		if let label = session.worktreeLabel {
+			Label(label, systemImage: "arrow.triangle.branch")
+				.lineLimit(1).font(.caption).foregroundStyle(session.worktree?.removed == true ? Theme.orange : Theme.dim)
+				.accessibilityIdentifier("session.\(session.id).worktree")
+		}
+	}
+}
+
+struct RemovedWorktreeView: View {
+	let session: RemoteSessionSummary
+	@Environment(AppModel.self) private var model
+	@Environment(Router.self) private var router
+	@State private var deleting: RemoteSessionSummary?
+
+	var body: some View {
+		ContentUnavailableView {
+			Label(L10n.Session.worktreeRemoved, systemImage: "folder.badge.minus")
+		} description: {
+			Text(L10n.Session.worktreeRemovedMessage)
+		} actions: {
+			if model.link.desktop?.projectManagement != nil {
+				Button(L10n.ProjectTools.title) { router.openFeature(.projectManagement) }
+					.accessibilityIdentifier("removedWorktree.projects")
+			}
+			Button(L10n.ProjectTools.refresh) { Task { await model.refreshSessions(reloadOlder: true) } }
+				.disabled(!model.online)
+			Button(L10n.Session.delete, role: .destructive) { deleting = session }
+				.disabled(!model.online)
+		}
+		.toolbar { ToolbarItem(placement: .topBarLeading) { DrawerButton() } }
+		.sessionDeleteDialog($deleting, model: model)
+	}
+}
+
 /// A session as Home and a project's page list it, on one line: a pin, the title, then at
 /// the far right its project as a badge and a status glyph while it needs a look.
 /// Conversations name no project, and a project's own page leaves it out.
@@ -29,10 +75,13 @@ struct SessionCard: View {
 					.font(.caption)
 					.foregroundStyle(Theme.yellow)
 			}
-			Text(title)
-				.font(.body.weight(.medium))
-				.foregroundStyle(Theme.ink)
-				.lineLimit(1)
+			VStack(alignment: .leading, spacing: 3) {
+				Text(title)
+					.font(.body.weight(.medium))
+					.foregroundStyle(Theme.ink)
+					.lineLimit(1)
+				SessionWorktreeLabel(session: session)
+			}
 			Spacer(minLength: 8)
 			if let project {
 				HStack(spacing: 4) {
@@ -64,6 +113,7 @@ struct SessionCard: View {
 		if let status { parts.append(status.label) }
 		if session.pinned { parts.append(L10n.Session.pinned) }
 		if let project { parts.append(project) }
+		if let label = session.worktreeLabel { parts.append(label) }
 		return parts.joined(separator: ", ")
 	}
 }
@@ -181,6 +231,26 @@ private struct FilterIcon: View {
 	}
 }
 
+struct MoreDesktopSessionsButton: View {
+	@Environment(AppModel.self) private var model
+
+	var body: some View {
+		if model.hasMoreSessions {
+			Button {
+				Task { await model.loadMoreSessions() }
+			} label: {
+				HStack {
+					if model.loadingMoreSessions { ProgressView().controlSize(.small) }
+					Text(L10n.MouliUI.loadMoreSessions)
+				}
+				.frame(maxWidth: .infinity, minHeight: 44)
+			}
+			.disabled(!model.online || model.loadingMoreSessions)
+			.accessibilityIdentifier("sessions.loadMore")
+		}
+	}
+}
+
 /// The session cards of a list, with the long-press menu that pins or deletes; the
 /// delete confirmation hangs off the list through `sessionDeleteDialog`.
 struct SessionCardRows: View {
@@ -190,6 +260,7 @@ struct SessionCardRows: View {
 	var rows: [RemoteSessionSummary]
 	var showsProject = true
 	@Binding var deleting: RemoteSessionSummary?
+	@Binding var scheduling: RemoteSessionSummary?
 
 	private var selectedId: String? {
 		guard homeBeside, case let .session(slotted) = router.slot else { return nil }
@@ -218,6 +289,7 @@ struct SessionCardRows: View {
 				Button(session.pinned ? L10n.Session.unpin : L10n.Session.pin, systemImage: session.pinned ? "pin.slash" : "pin") {
 					Task { await model.setPinned(session.id, !session.pinned) }
 				}
+				SessionAutomationButton(chat: session, selection: $scheduling)
 				Button(L10n.Session.delete, systemImage: "trash", role: .destructive) {
 					deleting = session
 				}

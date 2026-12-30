@@ -21,6 +21,7 @@ export interface DesktopActionApprovalTimeoutEvent {
 
 export interface DesktopActionApprovalApi {
 	onRequest(handler: (request: DesktopActionApprovalRequest) => void): () => void;
+	onResolved(handler: (event: { approvalId: string }) => void): () => void;
 	onTimeout(handler: (event: DesktopActionApprovalTimeoutEvent) => void): () => void;
 	respond(approvalId: string, approved: boolean, input?: DesktopActionJsonValue): Promise<boolean>;
 }

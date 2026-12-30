@@ -154,7 +154,7 @@ function isMissing(error: unknown): boolean {
  * listings inside the working directory.
  */
 export class RemoteFiles {
-	private readonly cache = new Map<string, PreparedContent>();
+	private cache = new Map<string, PreparedContent>();
 	private readonly now: () => number;
 
 	constructor(private readonly options: RemoteFilesOptions) {
@@ -240,6 +240,11 @@ export class RemoteFiles {
 		};
 	}
 
+	/** A previous read may finish after the save. Keep it on the old cache generation. */
+	invalidate(): void {
+		this.cache = new Map();
+	}
+
 	private context(cwd: string): RemotePathContext {
 		return { cwd, home: this.options.home, path: this.options.path };
 	}
@@ -284,10 +289,11 @@ export class RemoteFiles {
 		stats: { size: number; modifiedAt: number },
 	): Promise<PreparedContent> {
 		const key = `${target}\0${stats.modifiedAt}\0${stats.size}`;
-		const cached = this.cache.get(key);
+		const cache = this.cache;
+		const cached = cache.get(key);
 		const now = this.now();
 		if (cached && now - cached.at < CACHE_TTL_MS) return cached;
-		this.cache.delete(key);
+		cache.delete(key);
 
 		const name = baseName(target);
 		const ext = extensionOf(name);
@@ -310,10 +316,10 @@ export class RemoteFiles {
 			modifiedAt: stats.modifiedAt,
 			at: now,
 		};
-		this.cache.set(key, content);
-		for (const [staleKey, entry] of this.cache) {
-			if (this.cache.size <= CACHE_ENTRIES && now - entry.at < CACHE_TTL_MS) break;
-			this.cache.delete(staleKey);
+		cache.set(key, content);
+		for (const [staleKey, entry] of cache) {
+			if (cache.size <= CACHE_ENTRIES && now - entry.at < CACHE_TTL_MS) break;
+			cache.delete(staleKey);
 		}
 		return content;
 	}

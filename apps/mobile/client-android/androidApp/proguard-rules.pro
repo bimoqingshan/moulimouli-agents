@@ -1,21 +1,66 @@
-# Add project specific ProGuard rules here.
-# You can control the set of applied configuration files using the
-# proguardFiles setting in build.gradle.
-#
-# For more details, see
-#   http://developer.android.com/guide/developing/tools/proguard.html
+# Preserve line numbers for crash stack traces while obfuscating symbol names.
+-keepattributes SourceFile,LineNumberTable
+-renamesourcefileattribute SourceFile
+-keepattributes Signature,InnerClasses,EnclosingMethod,RuntimeVisibleAnnotations,RuntimeVisibleParameterAnnotations
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
+# Android components referenced by AndroidManifest.xml
+-keep class org.astravia.android.MainActivity { *; }
+-keep class org.astravia.android.NewSessionTileService { *; }
+-keep class org.astravia.android.app.SessionsWidget { *; }
+-keep class org.astravia.android.app.LinkService { *; }
+-keep class org.astravia.android.app.QuestionReplyReceiver { *; }
 
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
+# WebView JavaScript bridge (ADR-0173 plugin views)
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}
+-keepclassmembers class org.astravia.android.ui.work.PluginViewWebView$Channel {
+    public *;
+}
 
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
+# kotlinx.serialization
+-keepattributes *Annotation*, InnerClasses
+-dontnote kotlinx.serialization.AnnotationsKt
+-keepclassmembers class kotlinx.serialization.json.** {
+    *** Companion;
+}
+-keepclasseswithmembers class kotlinx.serialization.json.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+-keep,includedescriptorclasses class org.astravia.android.**$$serializer { *; }
+-keepclassmembers class org.astravia.android.** {
+    *** Companion;
+}
+-keepclasseswithmembers class org.astravia.android.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+
+# Ktor / OkHttp / Coroutines
+-dontwarn io.ktor.**
+-dontwarn okhttp3.**
+-dontwarn okio.**
+-dontwarn org.slf4j.**
+-dontwarn kotlinx.atomicfu.**
+-keepclassmembers class kotlinx.coroutines.** {
+    volatile <fields>;
+}
+
+# WebRTC JNI callbacks and native classes
+-keep class org.webrtc.** { *; }
+-dontwarn org.webrtc.**
+
+# BouncyCastle (used for E2EE X25519 / HKDF / XChaCha20-Poly1305)
+-keep class org.bouncycastle.** { *; }
+-dontwarn org.bouncycastle.**
+-dontwarn javax.naming.**
+
+# MLKit Barcode scanning & CameraX
+-keep class com.google.mlkit.** { *; }
+-keep class com.google.android.gms.** { *; }
+-dontwarn com.google.mlkit.**
+-dontwarn com.google.android.gms.**
+
+# SQLite & AndroidX
+-keep class androidx.sqlite.** { *; }
+-keep class androidx.lifecycle.** { *; }
+-dontwarn androidx.lifecycle.**

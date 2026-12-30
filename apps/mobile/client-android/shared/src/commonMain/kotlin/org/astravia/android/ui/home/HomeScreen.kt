@@ -87,6 +87,8 @@ import org.astravia.android.domain.work.MirrorState
 import org.astravia.android.domain.work.ProjectDigest
 import org.astravia.android.domain.work.SessionFilter
 import org.astravia.android.domain.work.SessionStatusGroup
+import org.astravia.android.ui.settings.SessionAutomationEditor
+import org.astravia.android.ui.work.SessionAutomationActions
 import org.astravia.android.resources.Res
 import org.astravia.android.resources.app_name
 import org.astravia.android.resources.cancel
@@ -152,6 +154,7 @@ fun HomeScreen(
     var searchActive by rememberSaveable { mutableStateOf(false) }
     val searching = searchActive || query.isNotEmpty()
     var deleting by remember { mutableStateOf<RemoteSessionSummary?>(null) }
+    var scheduling by remember(state.desktop?.pairingId) { mutableStateOf<RemoteSessionSummary?>(null) }
     var renaming by remember { mutableStateOf<RemoteSessionSummary?>(null) }
     var pickingProject by remember { mutableStateOf(false) }
     val focus = LocalFocusManager.current
@@ -265,6 +268,7 @@ fun HomeScreen(
                             onOpen = { onOpenSession(session.id) },
                             onDelete = { deleting = session },
                             onRename = { renaming = session },
+                            onSchedule = if (actions is SessionAutomationActions && state.canSchedule(session)) ({ scheduling = session }) else null,
                             selected = session.id == selected,
                             modifier = Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null, placementSpec = AstraviaMotion.snappy()),
                         )
@@ -289,6 +293,9 @@ fun HomeScreen(
         )
     }
     SessionDeleteDialog(deleting, actions) { deleting = null }
+    if (actions is SessionAutomationActions) {
+        scheduling?.let { chat -> SessionAutomationEditor(chat, state, actions) { scheduling = null } }
+    }
     SessionRenameDialog(renaming, actions) { renaming = null }
     if (pickingProject) {
         ProjectSheet(

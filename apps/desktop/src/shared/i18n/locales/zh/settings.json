@@ -148,6 +148,15 @@
 			"lastSeen": "上次连接 {{time}}",
 			"neverSeen": "尚未连接过",
 			"revoke": "解除配对",
+			"approvals": "允许此手机处理沙盒单次授权、MCP 表单和应用操作确认",
+			"projectManagement": "管理本地项目与 Git",
+			"projectScope": "这台手机可以管理本地项目与归档、切换分支、暂存和提交文件、应用工作树改动。Git 可能运行本机钩子。工作区外的目录和项目包由你在电脑上选择，克隆及检出 PR 也需要电脑确认。仅向可信设备授权。",
+			"allowProjects": "允许管理",
+			"fileManagement": "管理会话文件和文件夹",
+			"fileScope": "允许这台手机在本地会话目录中新建、重命名、移动和复制文件或文件夹，并移入电脑废纸篓。操作直接影响电脑上的文件。编辑文件内容需另行授权。仅向可信设备开放。",
+			"allowFiles": "允许管理文件",
+			"cancelGrant": "取消",
+			"fileWrite": "允许编辑会话目录中的本地文本文件",
 			"desktop": "操作桌面"
 		},
 		"pairing": {

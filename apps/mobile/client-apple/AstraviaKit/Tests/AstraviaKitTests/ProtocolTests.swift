@@ -86,7 +86,7 @@ enum Vectors {
 	@Test func roundTripsEveryFrameType() throws {
 		let key = "5XxpXrLGE8G-VOthU0PoK2qVT4hAmqOtH6c50AQfGiY"
 		let frames: [RemoteFrame] = [
-			.hello(RemoteHello(role: .mobile, deviceId: "d", deviceName: "n", capabilities: RemoteCapabilities(chat: true, sessionRead: true), connectionId: "c", identityKey: key, ephemeralKey: key)),
+			.hello(RemoteHello(role: .mobile, deviceId: "d", deviceName: "n", capabilities: RemoteCapabilities(chat: true, sessionRead: true, fileWrite: true, gitDiff: true, sessionSearch: true, sessionQueue: true), connectionId: "c", identityKey: key, ephemeralKey: key)),
 			.helloAck(RemoteHelloAck(connectionId: "c", peerDeviceId: "p", peerIdentityKey: key, peerEphemeralKey: key)),
 			.pairingPending(RemotePairingPending(connectionId: "c", peerDeviceId: "p", peerIdentityKey: key)),
 			.peerStatus(online: false),

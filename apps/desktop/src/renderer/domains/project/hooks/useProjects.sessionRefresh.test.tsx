@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { activeSessionAtom, conversationFeedAtom, createConversationFeedState } from "@shared/store/atoms";
+import { getDefaultStore } from "jotai";
 import type { SessionInfo } from "../../../shared/store/project-atoms";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -15,6 +17,15 @@ import { useProjects } from "./useProjects";
  * 这里锁两件事：在途请求会被补拉一次；补拉结果真的进到 sessionsMap。
  */
 
+let changed: Parameters<typeof window.astravia.session.onSessionsChanged>[0];
+const getFullHistory = vi.fn(async () => [
+	{
+		type: "message",
+		entryId: "edited",
+		messageId: "new",
+		message: { role: "user", content: "corrected", timestamp: 1 },
+	},
+]);
 const listSessions = vi.fn<(cwd: string) => Promise<SessionInfo[]>>();
 
 vi.stubGlobal(
@@ -28,7 +39,11 @@ vi.stubGlobal(
 			project: { readMeta: async () => null },
 			session: {
 				listSessions,
-				onSessionsChanged: () => () => {},
+				getFullHistory,
+				onSessionsChanged: (handler: typeof changed) => {
+					changed = handler;
+					return () => {};
+				},
 				rename: async () => {},
 			},
 			im: { onSessionChanged: () => () => {} },
@@ -50,6 +65,27 @@ function session(cwd: string, name: string): SessionInfo {
 describe("会话列表刷新", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
+	});
+
+	it("手机切换分支后只重读当前会话的聊天记录", async () => {
+		const store = getDefaultStore();
+		const cwd = "/history";
+		const sessionPath = "/sessions/open";
+		store.set(activeSessionAtom, { cwd, sessionPath, runtimeId: "rt-open" });
+		store.set(conversationFeedAtom, createConversationFeedState("rt-open"));
+		listSessions.mockResolvedValue([]);
+		renderHook(() => useProjects());
+		await act(async () => {
+			changed({ cwd, sessionPath });
+			changed({ cwd, sessionPath: "/sessions/other", historyChanged: true });
+		});
+		expect(getFullHistory).not.toHaveBeenCalled();
+		await act(async () => {
+			changed({ cwd, sessionPath, historyChanged: true });
+		});
+		expect(getFullHistory).toHaveBeenCalledWith("rt-open");
+		expect(store.get(conversationFeedAtom).items).toMatchObject([{ kind: "user", entryId: "edited" }]);
+		store.set(activeSessionAtom, null);
 	});
 
 	it("在途期间到达的刷新会补拉一次，新建会话随后出现在列表里", async () => {

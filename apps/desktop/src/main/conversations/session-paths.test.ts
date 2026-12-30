@@ -1,9 +1,16 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { WORKTREE_REMOVED_ERROR } from "../../shared/worktrees-ipc.js";
 import { DEFAULT_CONVERSATION_CWD } from "../config/desktop-config-store.js";
-import { isConversationWorkspaceDirEntry, readDesktopSessionHeader } from "./session-paths.js";
+import { rememberWorktreeSession, resetWorktreeStateCache } from "../worktrees/worktree-state.js";
+import {
+	ensureSessionWorkingCwd,
+	isConversationWorkspaceDirEntry,
+	readDesktopSessionHeader,
+	resolveSessionListCwd,
+} from "./session-paths.js";
 
 describe("readDesktopSessionHeader", () => {
 	const directories: string[] = [];
@@ -11,6 +18,22 @@ describe("readDesktopSessionHeader", () => {
 	afterEach(async () => {
 		for (const directory of directories.splice(0).reverse()) {
 			await rm(directory, { recursive: true, force: true });
+		}
+	});
+
+	it("keeps a removed worktree visible under its project without recreating the empty directory", async () => {
+		const directory = await temporaryDirectory("desktop-worktree-");
+		const cwd = join(directory, "removed");
+		vi.stubEnv("ASTRAVIA_HOME", join(directory, "app"));
+		resetWorktreeStateCache();
+		try {
+			rememberWorktreeSession(cwd, directory);
+			expect(resolveSessionListCwd(cwd)).toBe(directory);
+			await expect(ensureSessionWorkingCwd(cwd)).rejects.toThrow(WORKTREE_REMOVED_ERROR);
+			await writeFile(cwd, "still free");
+		} finally {
+			resetWorktreeStateCache();
+			vi.unstubAllEnvs();
 		}
 	});
 

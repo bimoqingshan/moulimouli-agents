@@ -9,6 +9,10 @@ export interface RemotePairingDevice {
 	channels: RemotePairingChannel[];
 	/** May view and operate this desktop's screen. */
 	desktopControl: boolean;
+	fileWrite?: boolean;
+	fileManagement?: boolean;
+	projectManagement?: boolean;
+	approvals?: boolean;
 	createdAt: number;
 	lastSeenAt?: number;
 }
@@ -68,6 +72,10 @@ export interface RemotePairingApi {
 	revokeDevice(id: string): Promise<RemotePairingState>;
 	renameDevice(id: string, name: string): Promise<RemotePairingState>;
 	setDesktopControl(id: string, enabled: boolean): Promise<RemotePairingState>;
+	setFileWrite(id: string, enabled: boolean): Promise<RemotePairingState>;
+	setFileManagement(id: string, enabled: boolean): Promise<RemotePairingState>;
+	setProjectManagement(id: string, enabled: boolean): Promise<RemotePairingState>;
+	setApprovals(id: string, enabled: boolean): Promise<RemotePairingState>;
 	/** Another relay for access away from this network; undefined goes back to the default. */
 	setRelay(url: string | undefined): Promise<RemotePairingState>;
 	testRelay(url: string): Promise<RemoteRelayTestResult>;

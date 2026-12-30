@@ -26,6 +26,10 @@ struct SettingsView: View {
 	@Environment(CloudChatModel.self) private var cloud
 	@Environment(Router.self) private var router
 	@Environment(\.openURL) private var openURL
+	@State private var feedbackOpen = false
+	@State private var feedbackDraft = ""
+	@State private var feedbackBusy = false
+	@State private var feedbackNotice: String?
 
 	private var quotaSummary: String? {
 		guard let sub = cloud.subscription, let win = sub.windows.first, win.limit > 0 else { return nil }
@@ -223,6 +227,8 @@ struct SettingsView: View {
 				}
 				.accessibilityIdentifier("settings.computer")
 
+				DesktopPushSetting()
+
 				NavigationLink {
 					AutomationsView()
 				} label: {
@@ -292,12 +298,85 @@ struct SettingsView: View {
 				}
 			}
 			.tint(Theme.switchOn)
+
+			// Card 6: Legal & Support
+			Section(L10n.MouliUI.legalSectionTitle) {
+				Button {
+					let base = CloudOAuthPKCE.normalizeServerURL(cloud.serverUrl)
+					if let url = URL(string: "\(base)/user-agreement") { openURL(url) }
+				} label: {
+					settingsRow(systemName: "doc.text", color: MouliBadgeColors.slate, title: L10n.MouliUI.legalUserAgreement, value: nil)
+				}
+				Button {
+					let base = CloudOAuthPKCE.normalizeServerURL(cloud.serverUrl)
+					if let url = URL(string: "\(base)/privacy-policy") { openURL(url) }
+				} label: {
+					settingsRow(systemName: "hand.raised", color: MouliBadgeColors.blue, title: L10n.MouliUI.legalPrivacyPolicy, value: nil)
+				}
+				Button {
+					feedbackDraft = ""
+					feedbackNotice = nil
+					feedbackOpen = true
+				} label: {
+					settingsRow(systemName: "bubble.left.and.exclamationmark.bubble.right", color: MouliBadgeColors.orange, title: L10n.MouliUI.legalFeedback, value: nil)
+				}
+			}
 		}
 		.listStyle(.insetGrouped)
 		.scrollContentBackground(.hidden)
 		.background(Theme.pageSettings.ignoresSafeArea())
 		.navigationTitle(L10n.Settings.title)
 		.navigationBarTitleDisplayMode(.inline)
+		.sheet(isPresented: $feedbackOpen) {
+			NavigationStack {
+				Form {
+					Section {
+						TextEditor(text: $feedbackDraft)
+							.frame(minHeight: 140)
+							.overlay(alignment: .topLeading) {
+								if feedbackDraft.isEmpty {
+									Text(L10n.MouliUI.feedbackPlaceholder)
+										.foregroundStyle(.secondary)
+										.padding(.top, 8)
+										.padding(.leading, 4)
+										.allowsHitTesting(false)
+								}
+							}
+					}
+					if let feedbackNotice, !feedbackNotice.isEmpty {
+						Section {
+							Text(feedbackNotice).font(.footnote).foregroundStyle(Theme.green)
+						}
+					}
+				}
+				.navigationTitle(L10n.MouliUI.feedbackTitle)
+				.navigationBarTitleDisplayMode(.inline)
+				.toolbar {
+					ToolbarItem(placement: .topBarLeading) {
+						Button(L10n.Common.cancel) { feedbackOpen = false }
+					}
+					ToolbarItem(placement: .topBarTrailing) {
+						Button(L10n.MouliUI.feedbackSubmit) {
+							let text = feedbackDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+							guard !text.isEmpty, !feedbackBusy else { return }
+							feedbackBusy = true
+							Task {
+								defer { feedbackBusy = false }
+								do {
+									try await cloud.submitReport(category: "feedback", reason: "feedback", detail: text)
+									feedbackNotice = L10n.MouliUI.feedbackSent
+									feedbackDraft = ""
+								} catch {
+									feedbackNotice = error.localizedDescription
+								}
+							}
+						}
+						.disabled(feedbackBusy || feedbackDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+					}
+				}
+			}
+			.presentationDetents([.medium])
+		}
 	}
 
 	private func settingsRow(systemName: String, color: Color, title: String, value: String?) -> some View {

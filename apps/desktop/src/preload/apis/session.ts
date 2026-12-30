@@ -70,6 +70,7 @@ const CHANNELS = {
 	MCP_APP_READ_RESOURCE: "astravia:session:mcp-app-read-resource",
 	MCP_APP_RELEASE: "astravia:session:mcp-app-release",
 	SANDBOX_GRANT_REQUEST: "astravia:session:sandbox-grant-request",
+	SANDBOX_GRANT_RESOLVED: "astravia:session:sandbox-grant-resolved",
 	SANDBOX_GRANT_RESPONSE: "astravia:session:sandbox-grant-response",
 	SANDBOX_GRANTS_LIST: "astravia:session:sandbox-grants-list",
 	SANDBOX_GRANTS_REVOKE: "astravia:session:sandbox-grants-revoke",
@@ -176,6 +177,7 @@ export function createSessionApi(ipc: IpcRenderer): Pick<DesktopApi, "session"> 
 			readMcpAppResource: (request) => ipc.invoke(CHANNELS.MCP_APP_READ_RESOURCE, request),
 			releaseMcpAppSurface: (id) => ipc.invoke(CHANNELS.MCP_APP_RELEASE, id),
 			onSandboxGrantRequest: (handler) => onIpcEvent(ipc, CHANNELS.SANDBOX_GRANT_REQUEST, handler),
+			onSandboxGrantResolved: (handler) => onIpcEvent(ipc, CHANNELS.SANDBOX_GRANT_RESOLVED, handler),
 			respondToSandboxGrant: (requestId, decision) =>
 				ipc.invoke(CHANNELS.SANDBOX_GRANT_RESPONSE, requestId, decision),
 			listSandboxGrants: (sessionId) => ipc.invoke(CHANNELS.SANDBOX_GRANTS_LIST, sessionId),

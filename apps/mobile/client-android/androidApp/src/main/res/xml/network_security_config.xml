@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- Lock production MouliMouli cloud API and relay endpoints to HTTPS/WSS. -->
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="true">moulimouli.com</domain>
+    </domain-config>
+    <!-- Android network-security-config does not support private IP CIDR wildcards;
+         keep cleartext allowed for LAN ws://<ip>:43117 pairing with paired desktop hosts. -->
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

@@ -1,5 +1,6 @@
 package org.astravia.android.domain.work
 
+import org.astravia.android.domain.remote.RemotePush
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -10,6 +11,20 @@ class NotificationRulesTest {
     private val done = SessionAlert.Finished("s1", "t")
     private val failed = SessionAlert.Failed("s1", "t")
     private val noon = 12 * 60
+
+    @Test
+    fun pushOnlyNavigatesToTheSamePairingWithAValidSessionOrExplicitApprovalAccess() {
+        val route = "pr_" + "f".repeat(32)
+        val push = checkNotNull(RemotePush.read(mapOf("route" to route, "kind" to "approval")))
+        assertTrue(push.matches(route, route, true))
+        assertFalse(push.matches(null, route, true))
+        assertFalse(push.matches(route, route, false))
+        assertFalse(push.matches(route, "other", true))
+        val session = "b".repeat(24)
+        assertEquals(session, RemotePush.read(mapOf("route" to route, "kind" to "waiting", "sessionId" to session))?.sessionId)
+        assertEquals(null, RemotePush.read(mapOf("route" to route, "kind" to "waiting", "sessionId" to "/path")))
+        assertEquals(null, RemotePush.read(mapOf("route" to route, "kind" to "approve")))
+    }
 
     @Test
     fun everythingArrivesByDefault() {

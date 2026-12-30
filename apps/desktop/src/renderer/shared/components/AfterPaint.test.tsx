@@ -38,14 +38,16 @@ describe("secondary UI after paint", () => {
 		const frames = setupFrames();
 		let receive: Parameters<DesktopActionApprovalApi["onRequest"]>[0] | undefined;
 		const disposeRequest = vi.fn();
-		const disposeTimeout = vi.fn();
+		let resolved: Parameters<DesktopActionApprovalApi["onResolved"]>[0] | undefined;
+		const disposeResolved = vi.fn();
 		const respond = vi.fn<DesktopActionApprovalApi["respond"]>().mockResolvedValue(true);
 		const actionApproval: DesktopActionApprovalApi = {
 			onRequest: (handler) => {
 				receive = handler;
 				return disposeRequest;
 			},
-			onTimeout: () => disposeTimeout,
+			onTimeout: () => vi.fn(),
+			onResolved: (handler) => { resolved = handler; return disposeResolved; },
 			respond,
 		};
 		vi.stubGlobal("astravia", { actionApproval });
@@ -69,6 +71,7 @@ describe("secondary UI after paint", () => {
 			permission: "test",
 		});
 		act(() => {
+			receive?.(request("From phone"));
 			receive?.(request("First"));
 			receive?.(request("Second"));
 		});
@@ -77,6 +80,8 @@ describe("secondary UI after paint", () => {
 		await paint(frames);
 		expect(screen.queryByRole("button")).toBeNull();
 		await paint(frames);
+		expect(screen.getByRole("button", { name: "From phone" })).toBeTruthy();
+		act(() => resolved?.({ approvalId: "From phone" }));
 		await act(async () => fireEvent.click(screen.getByRole("button", { name: "First" })));
 		expect(respond).toHaveBeenCalledWith("First", true, undefined);
 		await act(async () => fireEvent.click(screen.getByRole("button", { name: "Second" })));
@@ -84,7 +89,7 @@ describe("secondary UI after paint", () => {
 		expect(screen.queryByRole("button")).toBeNull();
 		view.unmount();
 		expect(disposeRequest).toHaveBeenCalledOnce();
-		expect(disposeTimeout).toHaveBeenCalledOnce();
+		expect(disposeResolved).toHaveBeenCalledOnce();
 	});
 
 	it("does not initialize secondary UI when unmounted before paint, including StrictMode effect replay", async () => {

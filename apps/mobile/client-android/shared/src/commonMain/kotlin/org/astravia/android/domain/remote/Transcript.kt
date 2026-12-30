@@ -73,6 +73,14 @@ data class TranscriptState(
     /** Set after `session.resync`; the owner must refetch history before trusting `items`. */
     val stale: Boolean,
     val loaded: Boolean,
+    /** Only a desktop-supplied entry ID can be used as a history cursor. */
+    val olderBefore: String? = null,
+    val loadingOlder: Boolean = false,
+    /** A search result need not belong to the loaded list pages. */
+    val openedSession: RemoteSessionSummary? = null,
+    val queueRevision: Long = 0,
+    val goalSnapshot: GoalSnapshot? = null,
+    val goalRevision: Long = 0,
 ) {
     companion object {
         val Empty =
@@ -87,7 +95,16 @@ data class TranscriptState(
 }
 
 sealed interface TranscriptAction {
-    data class History(val entries: List<RemoteTranscriptEntry>, val state: RemoteSessionState) : TranscriptAction
+    data class History(
+        val entries: List<RemoteTranscriptEntry>,
+        val state: RemoteSessionState,
+        val hasMore: Boolean = false,
+        val summary: RemoteSessionSummary? = null,
+    ) : TranscriptAction
+
+    data class Queue(val queue: RemoteSessionQueue) : TranscriptAction
+
+    data class Older(val before: String, val entries: List<RemoteTranscriptEntry>, val hasMore: Boolean) : TranscriptAction
 
     data class Message(val event: RemoteMessageEvent) : TranscriptAction
 
@@ -130,7 +147,12 @@ class TranscriptReducer(private val now: () -> Long) {
     fun reduce(state: TranscriptState, action: TranscriptAction): TranscriptState =
         when (action) {
             is TranscriptAction.History -> {
-                val items = keepingAttachments(action.entries.map(::fromHistoryEntry), state.items).toMutableList()
+                val window = action.entries.distinctBy { it.id }.map(::fromHistoryEntry)
+                val first = window.firstOrNull()?.id
+                // Preserve already paged history only when both snapshots share a boundary.
+                val overlap = if (action.hasMore && !state.stale) state.items.indexOfFirst { it.id == first } else -1
+                val prefix = if (overlap > 0) state.items.take(overlap) else emptyList()
+                val items = keepingAttachments(prefix + window, state.items).toMutableList()
                 // A snapshot taken mid-turn ends in the partial reply; later deltas must
                 // continue that bubble instead of opening a second one below it.
                 val last = items.lastOrNull()
@@ -139,22 +161,49 @@ class TranscriptReducer(private val now: () -> Long) {
                 }
                 TranscriptState(
                     items = items,
-                    sessionState = action.state,
+                    sessionState = action.state.copy(queue = action.state.queue ?: state.sessionState.queue),
+                    openedSession = action.summary ?: state.openedSession,
+                    goalSnapshot = state.goalSnapshot,
+                    goalRevision = state.goalRevision,
+                    queueRevision = if (action.state.queue != null) state.queueRevision + 1 else state.queueRevision,
                     pendingQuestion = action.state.pendingQuestion,
                     stale = false,
                     loaded = true,
+                    olderBefore = if (prefix.isNotEmpty()) state.olderBefore else first.takeIf { action.hasMore },
                 )
+            }
+            is TranscriptAction.Older -> {
+                if (state.stale || state.olderBefore != action.before) {
+                    state
+                } else {
+                    // A live delta, question or approval can arrive while the page is in flight.
+                    // Never replace that state with the older response's snapshot.
+                    val seen = state.items.mapTo(HashSet()) { it.id }
+                    val older = action.entries.filter { seen.add(it.id) }.map(::fromHistoryEntry)
+                    state.copy(
+                        items = older + state.items,
+                        olderBefore = older.firstOrNull()?.id?.takeIf { action.hasMore },
+                        loadingOlder = false,
+                    )
+                }
             }
             is TranscriptAction.LocalUser ->
                 state.copy(items = state.items + TranscriptItem.User(nextLocalId("local-user"), action.text, action.at, action.attachments))
             is TranscriptAction.WithdrawLocalUser -> {
                 val index =
                     state.items.indexOfLast { it is TranscriptItem.User && it.id.startsWith("local-user") && it.text == action.text && it.at == action.at }
-                if (index < 0) state else state.copy(items = state.items.toMutableList().also { it.removeAt(index) }, sessionState = action.state)
+                if (index < 0) state else state.copy(
+                    items = state.items.toMutableList().also { it.removeAt(index) },
+                    sessionState = action.state.copy(queue = state.sessionState.queue),
+                )
             }
             is TranscriptAction.Message -> applyMessage(state, action.event)
             is TranscriptAction.Tool -> applyTool(state, action.event)
             is TranscriptAction.State -> applyState(state, action.state)
+            is TranscriptAction.Queue -> state.copy(
+                sessionState = state.sessionState.copy(queue = action.queue),
+                queueRevision = state.queueRevision + 1,
+            )
             is TranscriptAction.Question ->
                 state.copy(
                     pendingQuestion = action.request,
@@ -169,7 +218,13 @@ class TranscriptReducer(private val now: () -> Long) {
                         sessionState = state.sessionState.copy(status = RemoteSessionStatus.Running, pendingQuestion = null),
                     )
                 }
-            TranscriptAction.Resync -> TranscriptState.Empty.copy(sessionState = state.sessionState, stale = true)
+            TranscriptAction.Resync -> TranscriptState.Empty.copy(
+                sessionState = state.sessionState,
+                openedSession = state.openedSession,
+                queueRevision = state.queueRevision + 1,
+                goalRevision = state.goalRevision + 1,
+                stale = true,
+            )
         }
 
     private fun applyState(state: TranscriptState, incoming: RemoteSessionState): TranscriptState {
@@ -185,6 +240,7 @@ class TranscriptReducer(private val now: () -> Long) {
                 modelKey = incoming.modelKey ?: state.sessionState.modelKey,
                 thinkingLevel = incoming.thinkingLevel ?: state.sessionState.thinkingLevel,
                 contextPercent = incoming.contextPercent ?: state.sessionState.contextPercent,
+                queue = incoming.queue ?: state.sessionState.queue,
             )
         if (question != null) {
             sessionState = sessionState.copy(status = RemoteSessionStatus.WaitingInput, pendingQuestion = question)
@@ -199,7 +255,12 @@ class TranscriptReducer(private val now: () -> Long) {
                 items = items + TranscriptItem.Assistant(AssistantTurn(nextLocalId("error"), "", "", emptyList(), false, now(), message))
             }
         }
-        return state.copy(items = items, sessionState = sessionState, pendingQuestion = question)
+        return state.copy(
+            items = items,
+            sessionState = sessionState,
+            pendingQuestion = question,
+            queueRevision = if (incoming.queue != null) state.queueRevision + 1 else state.queueRevision,
+        )
     }
 
     /**

@@ -47,6 +47,30 @@ function fixture(histories: Record<string, HistoryEntry[]> = {}, maxCacheCharact
 }
 
 describe("SessionSearchService", () => {
+	it("restricts a phone's search before reading bodies or letting newer hidden titles fill the limit", async () => {
+		const f = fixture({ messages: [message("user", "旧路线图")] });
+		const found: DesktopSessionSearchResult[] = [];
+		const search = (visiblePaths: ReadonlySet<string>) =>
+			f.engine.searchStream(
+				{ query: "路线图", limit: 1 },
+				sources,
+				(result) => found.push(result),
+				new AbortController().signal,
+				visiblePaths,
+			);
+		await search(new Set());
+		expect(found).toEqual([]);
+		expect(f.readFingerprint).not.toHaveBeenCalled();
+		await search(new Set(["messages"]));
+		expect(found.map((hit) => hit.session.path)).toEqual(["messages"]);
+		expect(found[0].match).toMatchObject({ field: "userMessage", snippet: "旧路线图" });
+		// Reusing this worker cache for the desktop must not inherit a previous phone's restrictions.
+		expect((await f.search({ query: "路线图" })).results.map((hit) => hit.session.path)).toEqual([
+			"title",
+			"messages",
+		]);
+	});
+
 	it("searches titles, user messages and assistant text, never tool/thinking/system/error content", async () => {
 		const f = fixture({
 			messages: [
