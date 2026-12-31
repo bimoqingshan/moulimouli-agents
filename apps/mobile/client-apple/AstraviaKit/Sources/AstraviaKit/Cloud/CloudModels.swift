@@ -302,6 +302,7 @@ public enum CloudModelCatalogGrouper {
 
 public struct CloudConversationSummary: Codable, Equatable, Sendable, Identifiable {
 	public var id: String
+	public var workspaceId: String?
 	public var title: String
 	public var model: String
 	public var systemPrompt: String
@@ -313,6 +314,7 @@ public struct CloudConversationSummary: Codable, Equatable, Sendable, Identifiab
 
 	public init(
 		id: String,
+		workspaceId: String? = nil,
 		title: String = "",
 		model: String = "",
 		systemPrompt: String = "",
@@ -323,6 +325,7 @@ public struct CloudConversationSummary: Codable, Equatable, Sendable, Identifiab
 		updatedAt: Int64 = 0
 	) {
 		self.id = id
+		self.workspaceId = workspaceId
 		self.title = title
 		self.model = model
 		self.systemPrompt = systemPrompt
@@ -420,8 +423,9 @@ public struct CloudDraftAttachment: Sendable, Identifiable {
 	}
 
 	private let inlineText: String?
-	private var isInlineImage: Bool { kind == "image" && data.count <= 1_048_576 }
-	public var requiresUpload: Bool { !isInlineImage && inlineText == nil }
+	private let prepared: CloudAttachment?
+	private var isInlineImage: Bool { prepared == nil && kind == "image" && data.count <= 1_048_576 }
+	public var requiresUpload: Bool { prepared == nil && !isInlineImage && inlineText == nil }
 
 	// History stores at most 2,000,000 JSON bytes. Allow 4 KiB per file for tags, names and asset URLs.
 	var historyBytes: Int {
@@ -435,7 +439,17 @@ public struct CloudDraftAttachment: Sendable, Identifiable {
 		self.name = name
 		self.mimeType = mimeType
 		self.data = data
+		self.prepared = nil
 		self.inlineText = Self.readText(name: name, mimeType: mimeType, data: data)
+	}
+
+	/// This snapshot follows the workspace draft, independent of temporary upload results.
+	init(prepared: CloudAttachment) {
+		self.name = prepared.name
+		self.mimeType = prepared.mimeType
+		self.data = Data()
+		self.prepared = prepared
+		self.inlineText = prepared.assetId.isEmpty ? prepared.textContent : nil
 	}
 
 	/// Only known text formats that fit in full may travel inline.
@@ -453,6 +467,7 @@ public struct CloudDraftAttachment: Sendable, Identifiable {
 	}
 
 	var inline: CloudAttachment? {
+		if let prepared { return prepared }
 		if isInlineImage {
 			return CloudAttachment(kind: kind, name: name, mimeType: mimeType, dataUrl: "data:\(mimeType);base64,\(data.base64EncodedString())")
 		}
@@ -775,6 +790,9 @@ public struct CloudResourceAsset: Equatable, Sendable, Identifiable {
 	public var durationSeconds: Int
 	public var createdAt: Int64
 	public var deletable: Bool
+
+	/// Linked originals are protected from deletion. Older servers identified originals only via deletable.
+	public var hasOriginal: Bool { !id.isEmpty && (id.hasPrefix("casset_") || deletable) }
 
 	public init(
 		id: String,

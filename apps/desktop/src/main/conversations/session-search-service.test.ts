@@ -47,6 +47,20 @@ function fixture(histories: Record<string, HistoryEntry[]> = {}, maxCacheCharact
 }
 
 describe("SessionSearchService", () => {
+	it("browses a phone's authorized project and date range without opening any bodies", async () => {
+		const f = fixture();
+		const found: string[] = [];
+		await f.engine.searchStream(
+			{ query: "", sourceKind: "project", projectCwd: "C:/workspace", modifiedFrom: 10, modifiedBefore: 20 },
+			sources,
+			(result) => found.push(result.session.path),
+			new AbortController().signal,
+			new Set(["messages", "title"]),
+		);
+		expect(found).toEqual(["messages"]);
+		expect(f.readHistory).not.toHaveBeenCalled();
+	});
+
 	it("restricts a phone's search before reading bodies or letting newer hidden titles fill the limit", async () => {
 		const f = fixture({ messages: [message("user", "旧路线图")] });
 		const found: DesktopSessionSearchResult[] = [];

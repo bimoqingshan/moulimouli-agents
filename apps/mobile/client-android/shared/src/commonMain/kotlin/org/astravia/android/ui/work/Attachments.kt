@@ -86,6 +86,10 @@ class AttachmentLaunchers(
 @Composable
 expect fun rememberAttachmentLaunchers(onPick: (AttachmentPick) -> Unit): AttachmentLaunchers
 
+/** A single original file, including unmodified image and empty text files. */
+@Composable
+expect fun rememberWorkspaceFilePicker(onPick: (AttachmentPick?) -> Unit): () -> Unit
+
 /**
  * The attach button's sheet: Photos and Camera as tiles, then Files. The system
  * photo picker needs no access to the whole library, so unlike the iPhone app

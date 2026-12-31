@@ -10,7 +10,7 @@
 #
 # 用法：
 #   ./scripts/build-ios-ipa.sh                  # 未签名 IPA（默认，给 Sideloadly 用）
-#   TEAM_ID=ABCDE12345 PROFILE_UUID=xxxx-... ./scripts/build-ios-ipa.sh
+#   TEAM_ID=... PROFILE_UUID=... SHARE_PROFILE_UUID=... WIDGETS_PROFILE_UUID=... ./scripts/build-ios-ipa.sh
 #                                               # 已签名 IPA + manifest.plist（需付费账号）
 #
 # 产物落在 build/ios/：Astravia-ios.ipa，签名模式下多一个 manifest.plist。文件名不带版本号，
@@ -33,6 +33,12 @@ if [[ -z "$version" ]]; then
 	exit 1
 fi
 
+# The share extension has its own bundle ID and requires its own App Group entitlement.
+if [[ -n "$TEAM_ID" && -n "$PROFILE_UUID" ]]; then
+	: "${SHARE_PROFILE_UUID:?手动签名需要分享扩展的 SHARE_PROFILE_UUID}"
+	: "${WIDGETS_PROFILE_UUID:?手动签名需要小组件的 WIDGETS_PROFILE_UUID}"
+fi
+
 rm -rf "$ARCHIVE"
 mkdir -p "$OUT_DIR"
 
@@ -44,7 +50,9 @@ if [[ -n "$TEAM_ID" && -n "$PROFILE_UUID" ]]; then
 		-destination 'generic/platform=iOS' \
 		-archivePath "$ARCHIVE" \
 		DEVELOPMENT_TEAM="$TEAM_ID" \
-		PROVISIONING_PROFILE="$PROFILE_UUID" \
+		MOULI_APP_PROFILE="$PROFILE_UUID" \
+		MOULI_SHARE_PROFILE="$SHARE_PROFILE_UUID" \
+		MOULI_WIDGETS_PROFILE="$WIDGETS_PROFILE_UUID" \
 		CODE_SIGN_STYLE=Manual \
 		archive
 else
@@ -67,6 +75,11 @@ fi
 # WebRTC 是动态库，必须真的躺在包内，否则装到手机上一启动就崩。
 if [[ ! -f "$app/Frameworks/WebRTC.framework/WebRTC" ]]; then
 	echo "包内缺少 Frameworks/WebRTC.framework/WebRTC" >&2
+	exit 1
+fi
+
+if [[ ! -f "$app/PlugIns/MouliShare.appex/MouliShare" ]]; then
+	echo "包内缺少 MouliMouli 分享扩展" >&2
 	exit 1
 fi
 

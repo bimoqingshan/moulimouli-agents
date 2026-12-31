@@ -42,6 +42,9 @@ import org.astravia.android.domain.cloud.CloudChatStore
 import org.astravia.android.domain.cloud.FakeCloudApi
 import org.astravia.android.domain.remote.AttachmentKind
 import org.astravia.android.domain.remote.BatchCreationResult
+import org.astravia.android.domain.remote.BatchRecovery
+import org.astravia.android.domain.remote.SearchFilters
+import org.astravia.android.domain.remote.TagChange
 import org.astravia.android.domain.remote.QueueAction
 import org.astravia.android.domain.remote.RemoteApi
 import org.astravia.android.domain.remote.AutomationChatResult
@@ -61,11 +64,15 @@ import org.astravia.android.domain.remote.RemotePush
 import org.astravia.android.domain.remote.RemoteQuestionAnswer
 import org.astravia.android.domain.remote.RemoteSessionStatus
 import org.astravia.android.domain.remote.TeamMembersDraft
+import org.astravia.android.domain.remote.TeamChange
+import org.astravia.android.domain.remote.AgentProfileDraft
 import org.astravia.android.domain.remote.ToolCard
 import org.astravia.android.domain.remote.ToolCardStatus
 import org.astravia.android.domain.remote.TranscriptAttachment
+import org.astravia.android.domain.remote.TranscriptAttachmentKind
 import org.astravia.android.domain.remote.TranscriptItem
 import org.astravia.android.domain.remote.WorkspaceSaveResult
+import org.astravia.android.domain.remote.RemoteTeamMessageMention
 import org.astravia.android.domain.remote.canEditMembers
 import org.astravia.android.domain.remote.link.DesktopLink
 import org.astravia.android.domain.remote.link.LinkSnapshot
@@ -533,6 +540,43 @@ class DesktopMirrorTest {
         }
 
     @Test
+    fun opensAndRefreshesMaterialsOnlyMessagesWithoutRestoringReplacedOrRemovedFiles() =
+        runTest {
+            val desktop = scriptedDesktop()
+            val fallback = desktop.handler
+            var entries = """{"kind":"user","id":"u1","text":"","at":1,"materials":[{"kind":"image"},{"kind":"directory","name":"docs"}]}"""
+            desktop.handler = { request ->
+                if (request.method == RemoteRequestMethod.SessionHistory && request.sessionId == "s1") {
+                    respond(request.requestId, Json.parseToJsonElement("""{"entries":[$entries],"state":{"status":"idle"}}"""))
+                } else fallback(this, request)
+            }
+            val mirror = mirror(desktop)
+            assertTrue(mirror.pairWithCode(desktop.invite()))
+            assertTrue(eventually { mirror.state.value.sessions.isNotEmpty() })
+            fun users() = ChatTurns.build(mirror.state.value.transcript("s1").items).filterIsInstance<ChatBlock.User>()
+
+            mirror.openSession("s1")
+            assertEquals("", users().single().text)
+            assertEquals(
+                listOf(TranscriptAttachment(TranscriptAttachmentKind.Image, ""), TranscriptAttachment(TranscriptAttachmentKind.Directory, "docs")),
+                users().single().attachments,
+            )
+            desktop.emit(RemoteEventName.SessionMessage, Json.parseToJsonElement(
+                """{"kind":"user","text":"review","at":2,"materials":[{"kind":"reference","name":"app.kt"}]}""",
+            ) as JsonObject, "s1")
+            assertTrue(eventually { users().size == 2 })
+            assertEquals(listOf(TranscriptAttachment(TranscriptAttachmentKind.Reference, "app.kt")), users().last().attachments)
+
+            entries = """
+                {"kind":"user","id":"u1","text":"","at":1,"materials":[{"kind":"file","name":"replacement.md"}]},
+                {"kind":"user","id":"u2","text":"review","at":2,"materials":[]}
+            """
+            mirror.openSession("s1")
+            assertEquals(listOf(TranscriptAttachment(AttachmentKind.File, "replacement.md")), users().first().attachments)
+            assertTrue(users().last().attachments.isEmpty())
+        }
+
+    @Test
     fun pagesTheListAndChatWithoutLosingLiveUpdatesOrDuplicatingTheBoundary() =
         runTest {
             val desktop = scriptedDesktop()
@@ -673,6 +717,80 @@ class DesktopMirrorTest {
             refreshing.await()
             assertEquals(listOf("pushed", "head", "keep"), mirror.state.value.sessions.map { it.id })
         }
+
+    @Test
+    fun labelsAChatThenFiltersAndPagesOnTheSameComputer() = runTest {
+        val desktop = scriptedDesktop()
+        val fallback = desktop.handler
+        val requests = mutableListOf<JsonObject>()
+        desktop.handler = { request ->
+            when (request.method) {
+                RemoteRequestMethod.SessionTags -> {
+                    assertEquals("s1", request.sessionId)
+                    val change = request.payload as JsonObject
+                    requests.add(change)
+                    respond(request.requestId, buildJsonObject {
+                        put("version", "catalog")
+                        putJsonArray("tags") {
+                            if (change["action"] != JsonPrimitive("list")) add(buildJsonObject {
+                                put("id", "tag")
+                                put("name", "Review")
+                                put("color", "#ff5f57")
+                                put("assigned", true)
+                            })
+                        }
+                    })
+                }
+                RemoteRequestMethod.SessionSearch -> {
+                    val payload = request.payload as JsonObject
+                    requests.add(payload)
+                    val first = payload["before"] == null
+                    respond(request.requestId, buildJsonObject {
+                        putJsonArray("results") { add(buildJsonObject {
+                            put("session", session(if (first) "first" else "older", "Match", 12))
+                            put("snippet", "")
+                        }) }
+                        put("hasMore", first)
+                    })
+                }
+                else -> fallback(this, request)
+            }
+        }
+        val mirror = mirror(desktop)
+        assertTrue(mirror.pairWithCode(desktop.invite()))
+        val key = assertNotNull(mirror.state.value.desktop?.desktopIdentityKey)
+        assertNull(mirror.sessionTags(key, "s1", TagChange.List))
+        desktop.emit(RemoteEventName.DeviceStatus, buildJsonObject {
+            put("deviceName", "Desk")
+            put("sessionSearch", true)
+            put("sessionTags", true)
+            put("advancedSearch", true)
+        })
+        assertTrue(eventually { mirror.state.value.link.desktop?.advancedSearch == true })
+        assertNull(mirror.sessionTags("previous", "s1", TagChange.List))
+        val catalog = assertNotNull(mirror.sessionTags(key, "s1", TagChange.List))
+        val save = TagChange.Save(catalog.version, null, " Review ", "#ff5f57")
+        val tag = assertNotNull(mirror.sessionTags(key, "s1", save)).tags.single()
+        assertTrue(tag.assigned)
+        assertEquals(JsonPrimitive("Review"), requests.last()["name"])
+        val filters = SearchFilters("project", "/work", 10, 20, tag.id)
+        assertNull(mirror.searchSessions("", key, filters.copy(modifiedBefore = 10)))
+        val first = assertNotNull(mirror.searchSessions("", key, filters))
+        assertTrue(first.hasMore)
+        val page = assertNotNull(mirror.searchSessions("", key, filters, first.results.single().session.id))
+        assertEquals("older", page.results.single().session.id)
+        assertEquals(buildJsonObject {
+            put("query", "")
+            put("limit", 50)
+            put("sourceKind", "project")
+            put("projectCwd", "/work")
+            put("modifiedFrom", 10)
+            put("modifiedBefore", 20)
+            put("tagId", "tag")
+            put("before", "first")
+        }, requests.last())
+        assertEquals(4, requests.size)
+    }
 
     @Test
     fun desktopSearchFindsAnUnpagedChatWithoutChangingTheDrawerOrLeakingAcrossConnections() =
@@ -1237,6 +1355,80 @@ class DesktopMirrorTest {
         }
 
     @Test
+    fun createsAnExpertAndTeamThenUploadsToThatTeamSession() = runTest {
+        val desktop = scriptedDesktop()
+        val fallback = desktop.handler
+        val writes = mutableListOf<JsonObject>()
+        val uploads = mutableListOf<String?>()
+        desktop.handler = { request ->
+            when (request.method) {
+                RemoteRequestMethod.TeamCatalog -> respond(request.requestId, Json.parseToJsonElement(
+                    """{"agents":[{"id":"a","name":"Editor","libraryHandle":"review","editableRevision":1,"deleteImpact":[]}]}""",
+                ))
+                RemoteRequestMethod.TeamManage -> {
+                    writes.add(request.payload as JsonObject)
+                    respond(request.requestId, buildJsonObject { put("saved", true) })
+                }
+                RemoteRequestMethod.TeamSessionUpload -> {
+                    uploads += request.sessionId
+                    respond(request.requestId, buildJsonObject { put("uploadId", "file1") })
+                }
+                RemoteRequestMethod.TeamSessionSend -> {
+                    writes.add(request.payload as JsonObject)
+                    respond(request.requestId, buildJsonObject { put("accepted", true) })
+                }
+                else -> fallback(this, request)
+            }
+        }
+        val mirror = mirror(desktop)
+        assertTrue(mirror.pairWithCode(desktop.invite()))
+        assertTrue(eventually { mirror.state.value.online })
+        val agent = TeamChange.Save(AgentProfileDraft(name = "Editor", handle = "review"))
+        val file = PromptAttachment(AttachmentKind.File, "a.txt", "text/plain", byteArrayOf(1, 2))
+        assertEquals(WorkspaceSaveResult.Failed, mirror.manageTeam(agent))
+        assertFalse(mirror.sendTeamMessage("ts", "read", attachments = listOf(file)))
+        assertTrue(writes.isEmpty() && uploads.isEmpty())
+        desktop.emit(RemoteEventName.DeviceStatus, buildJsonObject {
+            put("deviceName", "Desk"); put("teams", true); put("teamManagement", true); put("teamAttachments", true)
+        })
+        assertTrue(eventually { mirror.state.value.link.desktop?.teamManagement == true })
+        assertEquals(WorkspaceSaveResult.Saved, mirror.manageTeam(agent))
+        assertEquals(JsonPrimitive("createAgent"), writes.single()["action"])
+        val profile = mirror.state.value.agentProfiles.single()
+        assertEquals("Editor", profile.name)
+        val team = TeamMembersDraft(name = "Review team", retries = 0).add(profile)
+        assertEquals(WorkspaceSaveResult.Saved, mirror.updateTeamMembers(team))
+        assertEquals(Json.parseToJsonElement(
+            """{"action":"createTeam","name":"Review team","description":"","maxAutomaticRetries":0,"members":[
+               {"kind":"new","agentProfileId":"a","leader":true,"bindingKind":"reference"}]}""",
+        ), writes.last())
+        assertTrue(mirror.sendTeamMessage("ts", "read", listOf("lead"), listOf(file)))
+        assertEquals(listOf<String?>("ts"), uploads)
+        assertEquals(Json.parseToJsonElement(
+            """{"sessionId":"ts","text":"read","targetMemberIds":["lead"],"attachments":["file1"]}""",
+        ), writes.last())
+        assertTrue(
+            mirror.sendTeamMessage(
+                "ts",
+                "ask @developer",
+                listOf("lead"),
+                memberMentions = listOf(RemoteTeamMessageMention("lead", "developer", 4, 14)),
+            ),
+        )
+        assertEquals(
+            Json.parseToJsonElement(
+                """{"sessionId":"ts","text":"ask @developer","targetMemberIds":["lead"],"memberMentions":[{"participantId":"lead","handle":"developer","start":4,"end":14}]}""",
+            ),
+            writes.last(),
+        )
+        assertEquals(WorkspaceSaveResult.Saved, mirror.manageTeam(TeamChange.DeleteAgent(profile)))
+        assertEquals(Json.parseToJsonElement(
+            """{"action":"deleteAgent","agentProfileId":"a","expectedRevision":1,"reviewedTeams":[]}""",
+        ), writes.last())
+        mirror.unpair()
+    }
+
+    @Test
     fun editsOnlyLocalTeamsAndRefreshesAfterAConflict() = runTest {
         val desktop = scriptedDesktop()
         val fallback = desktop.handler
@@ -1302,6 +1494,75 @@ class DesktopMirrorTest {
         assertFalse(next.canSave)
         assertEquals(WorkspaceSaveResult.Conflict, mirror.updateTeamMembers(next.copy(leader = "lead")))
         assertEquals(2, edits.size)
+    }
+
+    @Test
+    fun editsBatchAgainstCurrentVersionAndChecksRecoveryReceipt() = runTest {
+        val desktop = scriptedDesktop()
+        val fallback = desktop.handler
+        val edits = mutableListOf<JsonObject>()
+        val recoveries = mutableListOf<JsonObject>()
+        val config = Json.parseToJsonElement("""{"modelKey":"local/text","skills":["audit"],"timeoutMinutes":45,"artifactPatterns":["*.md"],"notifyEnabled":true}""")
+        desktop.handler = { request ->
+            when (request.method) {
+                RemoteRequestMethod.BatchOptions -> respond(request.requestId, buildJsonObject {
+                    put("configuration", config)
+                    putJsonArray("skills") { add(buildJsonObject { put("name", "audit") }) }
+                    putJsonArray("models") { add(buildJsonObject { put("key", "local/text"); put("name", "Text") }) }
+                    putJsonArray("sources") {}
+                })
+                RemoteRequestMethod.BatchList -> respond(request.requestId, buildJsonObject {
+                    putJsonArray("projects") {
+                        add(buildJsonObject {
+                            put("id", "reports")
+                            put("updatedAt", if (edits.isEmpty()) 1 else 2)
+                            putJsonArray("tasks") {
+                                add(buildJsonObject { put("id", "one"); put("status", "failed") })
+                                add(buildJsonObject { put("id", "two"); put("status", "paused") })
+                            }
+                        })
+                    }
+                })
+                RemoteRequestMethod.BatchUpdate -> {
+                    edits.add(request.payload as JsonObject)
+                    respond(request.requestId, buildJsonObject { put("projectId", "reports"); put("updatedAt", 2) })
+                }
+                RemoteRequestMethod.BatchRecover -> {
+                    recoveries.add(request.payload as JsonObject)
+                    respond(request.requestId, buildJsonObject {
+                        putJsonArray("affectedTaskIds") { add(JsonPrimitive(if (recoveries.size == 1) "two" else "one")) }
+                    })
+                }
+                else -> fallback(this, request)
+            }
+        }
+        val mirror = mirror(desktop)
+        assertTrue(mirror.pairWithCode(desktop.invite()))
+        assertTrue(eventually { mirror.state.value.projects.size == 2 })
+        assertNull(mirror.loadBatchOptions(null))
+        desktop.emit(RemoteEventName.DeviceStatus, buildJsonObject {
+            put("deviceName", "Mac"); put("batchTasks", true); put("batchConfiguration", true)
+        })
+        assertTrue(eventually { mirror.state.value.link.desktop?.batchConfiguration == true })
+        mirror.refreshBatchProjects()
+        val project = mirror.state.value.batchProjects.single()
+        val settings = assertNotNull(mirror.loadBatchOptions(project)).configuration
+        assertEquals(config, settings.toJson())
+        val edit = RemoteBatchCreateRequest("Reports", "Check", listOf("/code/astravia"), 2, false, settings.copy(timeoutMinutes = 90))
+        assertFalse(mirror.updateBatchProject(project, edit.copy(configuration = settings.copy(timeoutMinutes = 0))))
+        assertTrue(mirror.updateBatchProject(project, edit))
+        assertFalse(mirror.updateBatchProject(project, edit))
+        assertEquals(edit.configuration?.toJson(), edits.single()["configuration"])
+        assertEquals(JsonPrimitive(1), edits.single()["updatedAt"])
+        assertEquals(JsonArray(listOf(JsonPrimitive("/code/astravia"))), edits.single()["folders"])
+        val saved = mirror.state.value.batchProjects.single()
+        assertEquals(2L, saved.updatedAt)
+        val resume = BatchRecovery.Resume(saved.tasks.last(), "Use CSV")
+        assertTrue(mirror.recoverBatch(saved, resume))
+        assertTrue(mirror.recoverBatch(saved, BatchRecovery.Retry))
+        assertEquals(JsonPrimitive("Use CSV"), recoveries.first()["text"])
+        assertEquals(JsonArray(listOf(JsonPrimitive("one"))), recoveries.last()["taskIds"])
+        assertFalse(mirror.recoverBatch(saved, resume))
     }
 
     @Test

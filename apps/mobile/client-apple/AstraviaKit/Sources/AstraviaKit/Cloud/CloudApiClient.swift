@@ -19,12 +19,36 @@ public protocol CloudAPI: Sendable {
 	func fetchModels(serverUrl: String, accessToken: String) async throws -> [CloudModelOption]
 	func fetchMarketSkills(serverUrl: String, accessToken: String) async throws -> [CloudMarketSkill]
 	func generateImage(serverUrl: String, accessToken: String, model: String, prompt: String, aspectRatio: String) async throws -> CloudAttachment
-	func listConversations(serverUrl: String, accessToken: String) async throws -> [CloudConversationSummary]
-	func createConversation(serverUrl: String, accessToken: String, model: String, title: String, systemPrompt: String) async throws -> CloudConversationSummary
+	func listConversations(serverUrl: String, accessToken: String, workspaceId: String?, offset: Int) async throws -> CloudConversationPage
+	func saveWorkspace(serverUrl: String, accessToken: String, workspace: CloudWorkspace?, draft: CloudWorkspaceDraft) async throws -> CloudWorkspace
+	func deleteWorkspace(serverUrl: String, accessToken: String, workspace: CloudWorkspace, deleteFiles: Bool, deleteGit: Bool) async throws
+	func gitStatus(serverUrl: String, accessToken: String, workspaceId: String) async throws -> CloudGitStatus
+	func gitChange(serverUrl: String, accessToken: String, workspaceId: String, path: String, source: CloudGitSource) async throws -> CloudGitPreview
+	func commitGit(serverUrl: String, accessToken: String, workspaceId: String, snapshot: String, message: String) async throws -> CloudGitCommit
+	func gitCommit(serverUrl: String, accessToken: String, workspaceId: String, oid: String) async throws -> CloudGitRevision
+	func gitBundle(serverUrl: String, accessToken: String, workspaceId: String, head: String) async throws -> Data
+	func listProjectFiles(serverUrl: String, accessToken: String, workspaceId: String) async throws -> [CloudProjectFile]
+	func readProjectFile(serverUrl: String, accessToken: String, file: CloudProjectFile) async throws -> CloudProjectDocument
+	func runProjectScript(serverUrl: String, accessToken: String, file: CloudProjectFile, stdin: String, files: [CloudProjectFile]) async throws -> CloudScriptResult
+	func listSchedules(serverUrl: String, accessToken: String, workspaceId: String) async throws -> [CloudScriptSchedule]
+	func fetchScheduleReminders(serverUrl: String, accessToken: String) async throws -> CloudScheduleReminders
+	func schedulePushStatus(serverUrl: String, accessToken: String, route: String) async throws -> CloudSchedulePushStatus
+	func registerSchedulePush(serverUrl: String, accessToken: String, route: String, token: String, language: String) async throws -> CloudSchedulePushStatus
+	func removeSchedulePush(serverUrl: String, accessToken: String, route: String) async throws -> CloudSchedulePushStatus
+	func createSchedule(serverUrl: String, accessToken: String, draft: CloudScheduleDraft) async throws -> CloudScriptSchedule
+	func updateSchedule(serverUrl: String, accessToken: String, schedule: CloudScriptSchedule, nextAt: Int64?) async throws -> CloudScriptSchedule
+	func deleteSchedule(serverUrl: String, accessToken: String, schedule: CloudScriptSchedule) async throws
+	func listScheduleRuns(serverUrl: String, accessToken: String, schedule: CloudScriptSchedule) async throws -> [CloudScheduleRun]
+	func markScheduleRunRead(serverUrl: String, accessToken: String, run: CloudScheduleRun) async throws
+	func saveProjectFile(serverUrl: String, accessToken: String, workspaceId: String, write: CloudProjectWrite) async throws -> CloudProjectFile
+	func deleteProjectFile(serverUrl: String, accessToken: String, file: CloudProjectFile) async throws
+	func moveConversation(serverUrl: String, accessToken: String, conversation: CloudConversationSummary, to workspaceId: String?) async throws -> CloudConversationSummary
+	func createConversation(serverUrl: String, accessToken: String, model: String, title: String, systemPrompt: String, workspaceId: String?) async throws -> CloudConversationSummary
 	func getConversation(serverUrl: String, accessToken: String, conversationId: String) async throws -> (CloudConversationSummary, [CloudMessage])
 	func updateConversation(serverUrl: String, accessToken: String, conversationId: String, title: String?, model: String?, systemPrompt: String?, pinned: Bool?) async throws -> CloudConversationSummary
 	func deleteConversation(serverUrl: String, accessToken: String, conversationId: String) async throws
 	func appendMessages(serverUrl: String, accessToken: String, conversationId: String, messages: [CloudMessage]) async throws -> (CloudConversationSummary, [CloudMessage])
+	func forkConversation(serverUrl: String, accessToken: String, conversationId: String, fromMessageId: String) async throws -> (CloudConversationSummary, [CloudMessage])
 	func truncateConversation(serverUrl: String, accessToken: String, conversationId: String, fromMessageId: String) async throws -> CloudConversationSummary
 	func listOnlineDesktops(serverUrl: String, accessToken: String) async throws -> [CloudOnlineDesktop]
 	func requestDesktopPair(serverUrl: String, accessToken: String, targetDeviceId: String, mobileDeviceId: String, mobileDeviceName: String, mobileIdentityKey: String) async throws -> CloudPairRequestState
@@ -43,6 +67,7 @@ public protocol CloudAPI: Sendable {
 		serverUrl: String,
 		accessToken: String,
 		conversationId: String?,
+		workspaceId: String?,
 		model: String,
 		mode: CloudAgentMode,
 		messages: [CloudMessage],
@@ -54,6 +79,7 @@ public protocol CloudAPI: Sendable {
 		assistantMessageId: String,
 		onEvent: @MainActor (CloudAgentEvent) -> Void
 	) async throws
+	func cancelCloudAgentRun(serverUrl: String, accessToken: String, assistantMessageId: String) async throws -> String
 	func pollMediaTask(
 		serverUrl: String,
 		accessToken: String,
@@ -102,8 +128,15 @@ public protocol CloudAPI: Sendable {
 }
 
 extension CloudAPI {
+	public func cancelCloudAgentRun(serverUrl: String, accessToken: String, assistantMessageId: String) async throws -> String {
+		throw CloudAPIError(statusCode: 0, code: -1, message: "Cloud agent cancellation unsupported")
+	}
 	public func generateImage(serverUrl: String, accessToken: String, model: String, prompt: String) async throws -> CloudAttachment {
 		try await generateImage(serverUrl: serverUrl, accessToken: accessToken, model: model, prompt: prompt, aspectRatio: "")
+	}
+
+	public func forkConversation(serverUrl: String, accessToken: String, conversationId: String, fromMessageId: String) async throws -> (CloudConversationSummary, [CloudMessage]) {
+		throw CloudAPIError(statusCode: 0, code: -1, message: "Conversation branching unsupported")
 	}
 
 	public func listCloudResources(
@@ -257,7 +290,9 @@ enum CloudImageAsyncProtocol {
 }
 
 public final class URLSessionCloudAPI: CloudAPI, Sendable {
-	public init() {}
+	private let session: URLSession
+
+	public init(session: URLSession = .shared) { self.session = session }
 
 	public func login(serverUrl: String, username: String, password: String, deviceId: String, deviceName: String) async throws -> CloudAuthResult {
 		let data = try await sendJSON(
@@ -765,7 +800,7 @@ public final class URLSessionCloudAPI: CloudAPI, Sendable {
 		if let token = accessToken, !token.isEmpty {
 			request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
 		}
-		let (data, response) = try await URLSession.shared.data(for: request)
+		let (data, response) = try await session.data(for: request)
 		guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
 			let code = (response as? HTTPURLResponse)?.statusCode ?? 0
 			throw CloudAPIError(statusCode: code, code: code, message: "Download failed (\(code))")
@@ -794,7 +829,7 @@ public final class URLSessionCloudAPI: CloudAPI, Sendable {
 			if !size.isEmpty { payload["size"] = size }
 		}
 		request.httpBody = try JSONSerialization.data(withJSONObject: payload)
-		let (data, response) = try await URLSession.shared.data(for: request)
+		let (data, response) = try await session.data(for: request)
 		guard let http = response as? HTTPURLResponse else {
 			throw CloudAPIError(statusCode: 0, code: -1, message: "Invalid HTTP response")
 		}
@@ -826,7 +861,7 @@ public final class URLSessionCloudAPI: CloudAPI, Sendable {
 				var pollReq = URLRequest(url: pollURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 60)
 				pollReq.httpMethod = "GET"
 				pollReq.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
-				let (pollData, pollResp) = try await URLSession.shared.data(for: pollReq)
+				let (pollData, pollResp) = try await session.data(for: pollReq)
 				guard let pollHTTP = pollResp as? HTTPURLResponse else {
 					throw CloudAPIError(statusCode: 0, code: -1, message: "Invalid HTTP response")
 				}
@@ -871,7 +906,7 @@ public final class URLSessionCloudAPI: CloudAPI, Sendable {
 		var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 60)
 		req.httpMethod = "GET"
 		req.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
-		let (data, resp) = try await URLSession.shared.data(for: req)
+		let (data, resp) = try await session.data(for: req)
 		guard let http = resp as? HTTPURLResponse else {
 			throw CloudAPIError(statusCode: 0, code: -1, message: "Invalid HTTP response")
 		}
@@ -894,17 +929,188 @@ public final class URLSessionCloudAPI: CloudAPI, Sendable {
 		)
 	}
 
-	public func listConversations(serverUrl: String, accessToken: String) async throws -> [CloudConversationSummary] {
-		let data = try await sendJSON(url: "\(normalize(serverUrl))/api/v1/cloud-chats", method: "GET", bearer: accessToken)
-		return (data["conversations"]?.arrayValue ?? []).map(parseConversation)
+	public func listConversations(serverUrl: String, accessToken: String, workspaceId: String?, offset: Int) async throws -> CloudConversationPage {
+		var url = "\(normalize(serverUrl))/api/v1/cloud-chats?include_workspaces=1&limit=\(CloudConversationPage.limit)&offset=\(offset)"
+		if let workspaceId { url += "&workspace_id=\(try encodedID(workspaceId))" }
+		let data = try await sendJSON(url: url, method: "GET", bearer: accessToken)
+		guard let rows = data["conversations"]?.arrayValue else { throw CloudWorkspaceIssue.invalidResponse }
+		let workspaces = try data["workspaces"].map { value -> [CloudWorkspace] in
+			guard let list = value.arrayValue else { throw CloudWorkspaceIssue.invalidResponse }
+			let parsed = try list.map(CloudWorkspace.parse)
+			guard Set(parsed.map(\.id)).count == parsed.count else { throw CloudWorkspaceIssue.invalidResponse }
+			return parsed
+		}
+		let conversations = try rows.map(parseConversation)
+		guard workspaceId == nil || conversations.allSatisfy({ $0.workspaceId == workspaceId }) else {
+			throw CloudWorkspaceIssue.invalidResponse
+		}
+		let reminders = try CloudScheduleReminders.parse(data, fromDirectory: true)
+		return CloudConversationPage(
+			conversations: conversations, workspaces: workspaces,
+			workspaceFiles: data["workspace_files"]?.boolValue == true, workspaceGit: data["workspace_git"]?.boolValue == true,
+			workspaceRun: data["workspace_run"]?.boolValue == true, workspaceSchedules: reminders.workspaceSchedules,
+			scheduleEnabled: reminders.scheduleEnabled, scheduleUnread: reminders.scheduleUnread,
+			workspaceSchedulePush: data["workspace_schedule_push"]?.boolValue == true
+		)
 	}
 
-	public func createConversation(serverUrl: String, accessToken: String, model: String, title: String, systemPrompt: String) async throws -> CloudConversationSummary {
+	func encodedID(_ id: String) throws -> String {
+		guard id != ".", id != ".." else { throw CloudWorkspaceIssue.invalidResponse }
+		return try encodedValue(id)
+	}
+
+	private func encodedValue(_ value: String) throws -> String {
+		guard !value.isEmpty,
+		      let escaped = value.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-._~")))
+		else { throw CloudWorkspaceIssue.invalidResponse }
+		return escaped
+	}
+
+	public func saveWorkspace(serverUrl: String, accessToken: String, workspace: CloudWorkspace?, draft: CloudWorkspaceDraft) async throws -> CloudWorkspace {
+		var url = "\(normalize(serverUrl))/api/v1/cloud-workspaces"
+		var body: [String: Any] = ["name": draft.normalizedName, "instructions": draft.instructions]
+		if let workspace {
+			url += "/\(try encodedID(workspace.id))"
+			body["revision"] = workspace.revision
+		}
+		let data = try await sendJSON(url: url, method: workspace == nil ? "POST" : "PATCH", bearer: accessToken, body: body)
+		let saved = try CloudWorkspace.parse(data)
+		guard workspace == nil || workspace?.id == saved.id else { throw CloudWorkspaceIssue.invalidResponse }
+		return saved
+	}
+
+	public func deleteWorkspace(serverUrl: String, accessToken: String, workspace: CloudWorkspace, deleteFiles: Bool = false, deleteGit: Bool = false) async throws {
+		var url = "\(normalize(serverUrl))/api/v1/cloud-workspaces/\(try encodedID(workspace.id))?revision=\(workspace.revision)"
+		if deleteFiles { url += "&delete_files=true" }
+		if deleteFiles && deleteGit { url += "&delete_git=true" }
+		let data = try await sendJSON(url: url, method: "DELETE", bearer: accessToken)
+		guard data["deleted"]?.boolValue == true else { throw CloudWorkspaceIssue.invalidResponse }
+	}
+
+	private func gitURL(_ server: String, _ workspaceId: String) throws -> String {
+		"\(normalize(server))/api/v1/cloud-workspaces/\(try encodedID(workspaceId))/git"
+	}
+
+	public func gitStatus(serverUrl: String, accessToken: String, workspaceId: String) async throws -> CloudGitStatus {
+		let data = try await sendJSON(url: gitURL(serverUrl, workspaceId), method: "GET", bearer: accessToken)
+		return try CloudGitStatus.parse(data)
+	}
+
+	public func gitChange(serverUrl: String, accessToken: String, workspaceId: String, path: String, source: CloudGitSource) async throws -> CloudGitPreview {
+		guard CloudProjectFile.validPath(path) else { throw CloudFileIssue.invalid }
+		var url = try gitURL(serverUrl, workspaceId) + "/change?path=" + encodedValue(path)
+		switch source {
+		case .snapshot(let snapshot): url += "&snapshot=\(try encodedValue(snapshot))"
+		case .oid(let oid):
+			guard CloudGitCommit.validOID(oid) else { throw CloudFileIssue.invalid }
+			url += "&oid=\(oid)"
+		}
+		let data = try await sendJSON(url: url, method: "GET", bearer: accessToken)
+		return try CloudGitPreview.parse(data, path: path)
+	}
+
+	public func commitGit(serverUrl: String, accessToken: String, workspaceId: String, snapshot: String, message: String) async throws -> CloudGitCommit {
+		guard !snapshot.isEmpty, let normalized = CloudGitCommit.normalizedMessage(message) else { throw CloudFileIssue.invalid }
+		let url = try gitURL(serverUrl, workspaceId) + "/commits"
+		let data = try await sendJSON(url: url, method: "POST", bearer: accessToken, body: ["snapshot": snapshot, "message": normalized])
+		return try CloudGitCommit.parse(data)
+	}
+
+	public func gitCommit(serverUrl: String, accessToken: String, workspaceId: String, oid: String) async throws -> CloudGitRevision {
+		guard CloudGitCommit.validOID(oid) else { throw CloudFileIssue.invalid }
+		let url = try gitURL(serverUrl, workspaceId) + "/commits/" + oid
+		let data = try await sendJSON(url: url, method: "GET", bearer: accessToken)
+		return try CloudGitRevision.parse(data, oid: oid)
+	}
+
+	public func gitBundle(serverUrl: String, accessToken: String, workspaceId: String, head: String) async throws -> Data {
+		guard CloudGitCommit.validOID(head),
+		      let url = URL(string: try gitURL(serverUrl, workspaceId) + "/bundle?head=" + head) else { throw CloudFileIssue.invalid }
+		var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 45)
+		request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+		request.setValue("application/x-git-bundle", forHTTPHeaderField: "Accept")
+		let (data, response) = try await session.data(for: request)
+		guard let http = response as? HTTPURLResponse else { throw CloudFileIssue.failed }
+		guard http.statusCode == 200 else {
+			let code = (try? JSONValue.parse(data))?["code"]?.numberValue.flatMap(Int.init(exactly:))
+			throw CloudAPIError(statusCode: http.statusCode, code: code ?? http.statusCode, message: "Git export failed")
+		}
+		guard data.count <= 30 * 1024 * 1024 else { throw CloudFileIssue.tooLarge }
+		let header = "# v2 git bundle\n\(head) refs/heads/main\n\(head) HEAD\n\nPACK"
+		guard http.mimeType == "application/x-git-bundle", data.starts(with: header.utf8), data.count > header.utf8.count
+		else { throw CloudFileIssue.failed }
+		return data
+	}
+
+	private func projectFilesURL(_ server: String, _ workspaceId: String, fileId: String? = nil) throws -> String {
+		var url = "\(normalize(server))/api/v1/cloud-workspaces/\(try encodedID(workspaceId))/files"
+		if let fileId { url += "/\(try encodedID(fileId))" }
+		return url
+	}
+
+	public func listProjectFiles(serverUrl: String, accessToken: String, workspaceId: String) async throws -> [CloudProjectFile] {
+		let url = try projectFilesURL(serverUrl, workspaceId)
+		let data = try await sendJSON(url: url, method: "GET", bearer: accessToken)
+		guard let rows = data["files"]?.arrayValue else { throw CloudFileIssue.failed }
+		let files = try rows.map { try CloudProjectFile.parse($0, in: workspaceId) }
+		guard Set(files.map(\.id)).count == files.count else { throw CloudFileIssue.failed }
+		return files
+	}
+
+	public func readProjectFile(serverUrl: String, accessToken: String, file: CloudProjectFile) async throws -> CloudProjectDocument {
+		let url = try projectFilesURL(serverUrl, file.workspaceId, fileId: file.id)
+		let data = try await sendJSON(url: url, method: "GET", bearer: accessToken)
+		return try CloudProjectDocument.parse(data, for: file)
+	}
+
+	public func runProjectScript(
+		serverUrl: String, accessToken: String, file: CloudProjectFile, stdin: String, files: [CloudProjectFile]
+	) async throws -> CloudScriptResult {
+		guard CloudScriptRunner.validInputs(file: file, stdin: stdin, files: files) else { throw CloudFileIssue.invalid }
+		let url = try projectFilesURL(serverUrl, file.workspaceId, fileId: file.id) + "/run"
+		let inputs: [[String: Any]] = files.map { ["id": $0.id, "revision": $0.revision] }
+		let body: [String: Any] = ["revision": file.revision, "stdin": stdin, "files": inputs]
+		let data = try await sendJSON(url: url, method: "POST", bearer: accessToken, body: body)
+		return try CloudScriptResult.parse(data, file: file)
+	}
+
+	public func saveProjectFile(serverUrl: String, accessToken: String, workspaceId: String, write: CloudProjectWrite) async throws -> CloudProjectFile {
+		let url = try projectFilesURL(serverUrl, workspaceId, fileId: write.original?.id)
+		var body: [String: Any] = ["path": write.path]
+		if let original = write.original { body["revision"] = original.revision }
+		if let text = write.content { body["content"] = text }
+		if write.original == nil, let asset = write.assetId { body["asset_id"] = asset }
+		let data = try await sendJSON(url: url, method: write.original == nil ? "POST" : "PATCH", bearer: accessToken, body: body)
+		let result = try CloudProjectFile.parse(data, in: workspaceId)
+		guard write.original == nil || result.id == write.original?.id,
+		      result.path == write.path, result.assetId == write.assetId else { throw CloudFileIssue.failed }
+		return result
+	}
+
+	public func deleteProjectFile(serverUrl: String, accessToken: String, file: CloudProjectFile) async throws {
+		let url = try projectFilesURL(serverUrl, file.workspaceId, fileId: file.id)
+		let data = try await sendJSON(url: "\(url)?revision=\(file.revision)", method: "DELETE", bearer: accessToken)
+		guard data["deleted"]?.boolValue == true else { throw CloudFileIssue.failed }
+	}
+
+	public func moveConversation(serverUrl: String, accessToken: String, conversation: CloudConversationSummary, to workspaceId: String?) async throws -> CloudConversationSummary {
+		let body = ["workspace_id": workspaceId ?? "", "previous_workspace_id": conversation.workspaceId ?? ""]
+		let url = "\(normalize(serverUrl))/api/v1/cloud-chats/\(try encodedID(conversation.id))"
+		let data = try await sendJSON(url: url, method: "PATCH", bearer: accessToken, body: body)
+		let updated = try parseConversation(data)
+		guard updated.id == conversation.id, updated.workspaceId == workspaceId else { throw CloudWorkspaceIssue.invalidResponse }
+		return updated
+	}
+
+	public func createConversation(serverUrl: String, accessToken: String, model: String, title: String, systemPrompt: String, workspaceId: String? = nil) async throws -> CloudConversationSummary {
 		var body: [String: Any] = ["model": model]
+		if let workspaceId { body["workspace_id"] = workspaceId }
 		if !title.isEmpty { body["title"] = title }
 		if !systemPrompt.isEmpty { body["system_prompt"] = systemPrompt }
 		let data = try await sendJSON(url: "\(normalize(serverUrl))/api/v1/cloud-chats", method: "POST", bearer: accessToken, body: body)
-		return parseConversation(data)
+		let created = try parseConversation(data)
+		guard created.workspaceId == workspaceId else { throw CloudWorkspaceIssue.conflict }
+		return created
 	}
 
 	public func getConversation(serverUrl: String, accessToken: String, conversationId: String) async throws -> (CloudConversationSummary, [CloudMessage]) {
@@ -913,7 +1119,9 @@ public final class URLSessionCloudAPI: CloudAPI, Sendable {
 			throw CloudAPIError(statusCode: 500, code: 50000, message: "Invalid conversation response")
 		}
 		let messages = (data["messages"]?.arrayValue ?? []).map(parseMessage)
-		return (parseConversation(convValue), messages)
+		let summary = try parseConversation(convValue)
+		guard summary.id == conversationId else { throw CloudWorkspaceIssue.invalidResponse }
+		return (summary, messages)
 	}
 
 	public func updateConversation(serverUrl: String, accessToken: String, conversationId: String, title: String?, model: String?, systemPrompt: String? = nil, pinned: Bool?) async throws -> CloudConversationSummary {
@@ -923,7 +1131,7 @@ public final class URLSessionCloudAPI: CloudAPI, Sendable {
 		if let systemPrompt { body["system_prompt"] = systemPrompt }
 		if let pinned { body["pinned"] = pinned }
 		let data = try await sendJSON(url: "\(normalize(serverUrl))/api/v1/cloud-chats/\(conversationId)", method: "PATCH", bearer: accessToken, body: body)
-		return parseConversation(data)
+		return try parseConversation(data)
 	}
 
 	public func deleteConversation(serverUrl: String, accessToken: String, conversationId: String) async throws {
@@ -986,7 +1194,7 @@ public final class URLSessionCloudAPI: CloudAPI, Sendable {
 			throw CloudAPIError(statusCode: 500, code: 50000, message: "Invalid append response")
 		}
 		let saved = (data["messages"]?.arrayValue ?? []).map(parseMessage)
-		return (parseConversation(convValue), saved)
+		return (try parseConversation(convValue), saved)
 	}
 
 	public func truncateConversation(serverUrl: String, accessToken: String, conversationId: String, fromMessageId: String) async throws -> CloudConversationSummary {
@@ -999,7 +1207,25 @@ public final class URLSessionCloudAPI: CloudAPI, Sendable {
 		guard let convValue = data["conversation"] else {
 			throw CloudAPIError(statusCode: 500, code: 50000, message: "Invalid truncate response")
 		}
-		return parseConversation(convValue)
+		return try parseConversation(convValue)
+	}
+
+	public func forkConversation(serverUrl: String, accessToken: String, conversationId: String, fromMessageId: String) async throws -> (CloudConversationSummary, [CloudMessage]) {
+		let data = try await sendJSON(
+			url: "\(normalize(serverUrl))/api/v1/cloud-chats/\(conversationId)/fork",
+			method: "POST",
+			bearer: accessToken,
+			body: ["from_message_id": fromMessageId]
+		)
+		guard let convValue = data["conversation"], let rows = data["messages"]?.arrayValue else {
+			throw CloudWorkspaceIssue.invalidResponse
+		}
+		let branch = try parseConversation(convValue)
+		guard branch.id != conversationId, branch.messageCount == rows.count,
+		      rows.allSatisfy({ $0["id"]?.stringValue?.isEmpty == false && $0["conversation_id"]?.stringValue == branch.id }) else {
+			throw CloudWorkspaceIssue.invalidResponse
+		}
+		return (branch, rows.map(parseMessage))
 	}
 
 	public func listOnlineDesktops(serverUrl: String, accessToken: String) async throws -> [CloudOnlineDesktop] {
@@ -1099,7 +1325,7 @@ public final class URLSessionCloudAPI: CloudAPI, Sendable {
 		}
 		request.httpBody = try JSONSerialization.data(withJSONObject: payload)
 
-		let (bytes, response) = try await URLSession.shared.bytes(for: request)
+		let (bytes, response) = try await session.bytes(for: request)
 		guard let http = response as? HTTPURLResponse else {
 			throw CloudAPIError(statusCode: 0, code: -1, message: "Invalid HTTP response")
 		}
@@ -1126,6 +1352,7 @@ public final class URLSessionCloudAPI: CloudAPI, Sendable {
 		serverUrl: String,
 		accessToken: String,
 		conversationId: String?,
+		workspaceId: String? = nil,
 		model: String,
 		mode: CloudAgentMode,
 		messages: [CloudMessage],
@@ -1179,6 +1406,7 @@ public final class URLSessionCloudAPI: CloudAPI, Sendable {
 			"media_options": mediaPayload,
 		]
 		if let conversationId, !conversationId.isEmpty { payload["conversation_id"] = conversationId }
+		if let workspaceId { payload["workspace_id"] = workspaceId }
 		if !userMessageId.isEmpty { payload["user_message_id"] = userMessageId }
 		if !assistantMessageId.isEmpty { payload["assistant_message_id"] = assistantMessageId }
 		if !systemPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -1189,7 +1417,7 @@ public final class URLSessionCloudAPI: CloudAPI, Sendable {
 		}
 		request.httpBody = try JSONSerialization.data(withJSONObject: payload)
 
-		let (bytes, response) = try await URLSession.shared.bytes(for: request)
+		let (bytes, response) = try await session.bytes(for: request)
 		guard let http = response as? HTTPURLResponse else {
 			throw CloudAPIError(statusCode: 0, code: -1, message: "Invalid HTTP response")
 		}
@@ -1220,6 +1448,19 @@ public final class URLSessionCloudAPI: CloudAPI, Sendable {
 				if case .done = ev { break }
 			}
 		}
+	}
+
+	public func cancelCloudAgentRun(serverUrl: String, accessToken: String, assistantMessageId: String) async throws -> String {
+		let encoded = assistantMessageId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? assistantMessageId
+		let data = try await sendJSON(
+			url: "\(normalize(serverUrl))/api/v1/cloud-agent/runs/\(encoded)/cancel",
+			method: "POST",
+			bearer: accessToken
+		)
+		guard let status = data["status"]?.stringValue, status == "cancelled" || status == "already_finished" else {
+			throw CloudWorkspaceIssue.invalidResponse
+		}
+		return status
 	}
 
 	public func pollMediaTask(
@@ -1270,7 +1511,7 @@ public final class URLSessionCloudAPI: CloudAPI, Sendable {
 		)
 	}
 
-	private func sendJSON(url: String, method: String, bearer: String? = nil, body: [String: Any]? = nil) async throws -> JSONValue {
+	func sendJSON(url: String, method: String, bearer: String? = nil, body: [String: Any]? = nil) async throws -> JSONValue {
 		guard let parsed = URL(string: url) else {
 			throw CloudAPIError(statusCode: 0, code: -1, message: "Invalid URL")
 		}
@@ -1284,7 +1525,7 @@ public final class URLSessionCloudAPI: CloudAPI, Sendable {
 			request.setValue("application/json", forHTTPHeaderField: "Content-Type")
 			request.httpBody = try JSONSerialization.data(withJSONObject: body)
 		}
-		let (data, response) = try await URLSession.shared.data(for: request)
+		let (data, response) = try await session.data(for: request)
 		guard let http = response as? HTTPURLResponse else {
 			throw CloudAPIError(statusCode: 0, code: -1, message: "Invalid HTTP response")
 		}
@@ -1310,9 +1551,13 @@ public final class URLSessionCloudAPI: CloudAPI, Sendable {
 		return .authenticated(accessToken: access, refreshToken: refresh)
 	}
 
-	private func parseConversation(_ obj: JSONValue) -> CloudConversationSummary {
-		CloudConversationSummary(
-			id: obj["id"]?.stringValue ?? "",
+	private func parseConversation(_ obj: JSONValue) throws -> CloudConversationSummary {
+		guard let id = obj["id"]?.stringValue, !id.isEmpty,
+		      obj["workspace_id"] == nil || obj["workspace_id"]?.stringValue != nil
+		else { throw CloudWorkspaceIssue.invalidResponse }
+		return CloudConversationSummary(
+			id: id,
+			workspaceId: obj["workspace_id"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 },
 			title: obj["title"]?.stringValue ?? "",
 			model: obj["model"]?.stringValue ?? "",
 			systemPrompt: obj["system_prompt"]?.stringValue ?? "",
@@ -1393,7 +1638,7 @@ public final class URLSessionCloudAPI: CloudAPI, Sendable {
 		return root["message"]?.stringValue ?? ""
 	}
 
-	private func normalize(_ url: String) -> String {
+	func normalize(_ url: String) -> String {
 		CloudOAuthPKCE.normalizeServerURL(url)
 	}
 }

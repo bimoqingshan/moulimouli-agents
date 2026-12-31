@@ -19,6 +19,7 @@ import {
 	validateTeamMessageMentions,
 } from "@astravia/agent-team";
 import type { PromptAttachmentRef, RuntimeHost } from "@astravia/runtime-core";
+import { ATTACHMENT_ONLY_PROMPT_TEXT } from "../../renderer/shared/conversation/attachment-only-text.js";
 import { resolveTeamMemberModel } from "../../shared/agent-team-member-model.js";
 import { stopSessionBackgroundWork } from "../agent-runtime/stop-session-work.js";
 import { getAppLogger } from "../logger.js";
@@ -406,7 +407,8 @@ export class TeamTurnCoordinator {
 				this.scheduleMemberTurn({
 					teamSessionId: sessionId,
 					memberId,
-					promptText: input.text,
+					// A durable work item requires an objective. Keep the original user message textless.
+					promptText: input.attachments?.length && !input.text.trim() ? ATTACHMENT_ONLY_PROMPT_TEXT : input.text,
 					requestId: input.requestId,
 					sourceTurnId: `${input.requestId}:${memberId}`,
 					createdByParticipantId: "local-user",

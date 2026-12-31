@@ -257,6 +257,7 @@ export class SchedulerService {
 		taskId: string,
 		request: AutomationTaskUpdateRequest,
 		expectedUpdatedAt?: number,
+		checkBeforeWrite?: () => void,
 	): Promise<ScheduledTask> {
 		const patch = withDefaultProject(request, this.dependencies.conversationCwd) as unknown;
 		assertPatchInput(patch);
@@ -271,6 +272,7 @@ export class SchedulerService {
 			}
 			const latest = tasks[index];
 			assertTaskRevision(latest, expectedUpdatedAt);
+			checkBeforeWrite?.();
 			tasks[index] = applyPatch(latest, patch, Math.max(now, latest.updatedAt + 1));
 			return tasks[index];
 		});

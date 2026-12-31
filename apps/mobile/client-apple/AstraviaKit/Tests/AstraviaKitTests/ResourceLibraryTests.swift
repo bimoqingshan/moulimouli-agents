@@ -4,6 +4,23 @@ import Testing
 
 @Suite("Resource library")
 struct ResourceLibraryTests {
+	@Test func workspaceLinksRetainProtectedOriginalsWithoutEnablingDeletionOrLinkingInlineHistory() throws {
+		let url = "https://cloud.example.test/content"
+		let protected = CloudResourceAsset(id: "casset_1", name: "linked.pdf", assetUrl: url, deletable: false)
+		let legacy = CloudResourceAsset(id: "older-id", name: "archive.zip", deletable: true)
+		let inline = CloudResourceAsset(id: "inline", name: "excerpt.txt", textContent: "excerpt")
+		let rows = ResourceLibraryCatalog.merge(cloud: [protected, legacy, inline], desktop: [])
+		let linked = try #require(rows.first { $0.name == protected.name })
+		#expect(linked.cloudAssetId == protected.id && linked.cloudAssetUrl == url)
+		#expect(linked.origin == .generated && !linked.deletable)
+		let old = try #require(rows.first { $0.name == legacy.name })
+		#expect(old.cloudAssetId == legacy.id && old.deletable)
+		let excerpt = try #require(rows.first { $0.name == inline.name })
+		#expect(excerpt.cloudAssetId.isEmpty && excerpt.origin == .upload && !excerpt.deletable)
+		#expect(CloudProjectDraft(resource: inline) == nil)
+		#expect(CloudProjectDraft(resource: legacy)?.valid == true)
+	}
+
 	@Test func classifiesFilesByKindMimeAndExtension() {
 		#expect(ResourceLibraryClassifier.classify(kind: "image", name: "photo", mimeType: "") == .image)
 		#expect(ResourceLibraryClassifier.classify(name: "clip.mov", mimeType: "application/octet-stream") == .video)

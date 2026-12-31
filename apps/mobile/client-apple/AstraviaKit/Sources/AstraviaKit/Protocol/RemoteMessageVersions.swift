@@ -6,6 +6,36 @@ public struct MessageVersion: Identifiable, Equatable, Sendable {
 	public let canEdit: Bool
 	public let index: Int
 	public let count: Int
+	// Older desktops omit the field. An explicit empty list allows adding the first attachment.
+	private(set) var materialOptions: [VersionMaterial]?
+	public var materials: [VersionMaterial] { materialOptions ?? [] }
+	public var canEditMaterials: Bool { materialOptions != nil }
+	public var canRevise: Bool { canEdit || canEditMaterials }
+}
+
+public struct VersionMaterial: Equatable, Sendable {
+	public nonisolated enum Kind: String, Codable, Sendable {
+		case file, directory, image, reference
+	}
+
+	public let kind: Kind
+	public let name: String?
+
+	init?(_ field: JSONValue) {
+		guard let kind = field["kind"]?.stringValue.flatMap(Kind.init(rawValue:)) else { return nil }
+		let name = field["name"]?.stringValue
+		if let name {
+			guard !name.isEmpty, name.utf16.count <= 256, !name.contains("/"), !name.contains("\\") else { return nil }
+		} else if kind != .image || field["name"] != nil { return nil }
+		self.kind = kind
+		self.name = name
+	}
+
+	static func readList(_ value: JSONValue) -> [VersionMaterial]? {
+		guard let rows = value.arrayValue, rows.count <= 100 else { return nil }
+		let decoded = rows.compactMap(VersionMaterial.init)
+		return decoded.count == rows.count ? decoded : nil
+	}
 }
 
 public struct MessageVersions: Equatable, Sendable {
@@ -21,6 +51,7 @@ public struct MessageVersions: Equatable, Sendable {
 
 public enum MessageVersionAction: Equatable, Sendable {
 	case edit(String), previous, next, fork, delete
+	case revise(String, keep: Set<Int>, adding: [PromptAttachment])
 
 	func payload(for item: MessageVersion, in page: MessageVersions) -> JSONValue? {
 		guard page.messages.contains(item) else { return nil }
@@ -30,6 +61,14 @@ public enum MessageVersionAction: Equatable, Sendable {
 			guard item.canEdit, text.utf16.count <= 100_000, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
 			data["action"] = "edit"
 			data["text"] = .string(text)
+		case let .revise(text, keep, adding):
+			guard item.canEditMaterials, !item.materials.isEmpty || !adding.isEmpty,
+			      keep.isSubset(of: item.materials.indices), adding.count <= PromptDraft.maxAttachments,
+			      text.utf16.count <= 100_000,
+			      !keep.isEmpty || !adding.isEmpty || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+			data["action"] = "editWithMaterials"
+			data["text"] = .string(text)
+			data["keep"] = .array(keep.sorted().map { .number(Double($0)) })
 		case .previous where item.index > 0: data["action"] = "previous"
 		case .next where item.index + 1 < item.count: data["action"] = "next"
 		case .fork: data["action"] = "fork"
@@ -58,7 +97,12 @@ extension RemoteAPI {
 			      let text = entry["text"]?.stringValue, let canEdit = entry["canEdit"]?.boolValue,
 			      let index = entry["index"]?.numberValue.flatMap({ Int(exactly: $0) }),
 			      let count = entry["count"]?.numberValue.flatMap({ Int(exactly: $0) }), index >= 0, index < count else { return .failed }
-			items.append(MessageVersion(id: id, text: text, canEdit: canEdit, index: index, count: count))
+			var materials: [VersionMaterial]?
+			if let field = entry["materials"] {
+				guard let decoded = VersionMaterial.readList(field), decoded.isEmpty == canEdit else { return .failed }
+				materials = decoded
+			}
+			items.append(MessageVersion(id: id, text: text, canEdit: canEdit, index: index, count: count, materialOptions: materials))
 		}
 		return .ready(MessageVersions(version: version, messages: items, hasMore: hasMore))
 	}

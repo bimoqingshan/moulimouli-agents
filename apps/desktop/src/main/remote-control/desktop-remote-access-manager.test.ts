@@ -83,6 +83,8 @@ function harness(
 	}> = [];
 	const notifications: string[] = [];
 	const cancelledProjectJobs: string[] = [];
+	const cancelledInteractiveRequests: string[] = [];
+	const closedTerminals: string[] = [];
 	const mirrors: Array<{ started: boolean; stopped: boolean }> = [];
 	const desktopHosts: Array<{
 		options: { relayBaseUrl: string; pairingId: string; desktopSecret: string; screenOnDemand: boolean };
@@ -127,6 +129,12 @@ function harness(
 					entry.stopped = true;
 				},
 				forgetDevice: () => {},
+				closeTerminal: (deviceId) => {
+					closedTerminals.push(deviceId);
+				},
+				cancelInteractiveRequests: (deviceId) => {
+					cancelledInteractiveRequests.push(deviceId);
+				},
 				cancelProjectJob: (deviceId) => {
 					if (deviceId) cancelledProjectJobs.push(deviceId);
 				},
@@ -228,6 +236,8 @@ function harness(
 		notifications,
 		mirrors,
 		cancelledProjectJobs,
+		cancelledInteractiveRequests,
+		closedTerminals,
 		desktopHosts,
 		permissions,
 		mailbox,
@@ -622,7 +632,7 @@ describe("DesktopRemoteAccessManager", () => {
 		vi.useFakeTimers();
 		const pairingId = "a".repeat(24);
 		const phoneIdentity = generateIdentityKeyPair();
-		const { manager, relayLinks, store, mirrors } = harness(
+		const h = harness(
 			{
 				cloudEnabled: true,
 				devices: [
@@ -637,6 +647,7 @@ describe("DesktopRemoteAccessManager", () => {
 			},
 			{ hubGraceMs: 5_000 },
 		);
+		const { manager, relayLinks, store, mirrors, cancelledInteractiveRequests } = h;
 		const states: RemoteAccessState[] = [];
 		const unsubscribe = manager.onStateChanged((state) => states.push(state));
 		let phone: RemoteConnection | undefined;
@@ -667,7 +678,25 @@ describe("DesktopRemoteAccessManager", () => {
 			expect(mirrors.at(-1)).toEqual({ started: true, stopped: false });
 			await expect(phone.request("session.list")).resolves.toEqual({});
 
+			// Keep the existing session when a second route survives, but release pending approvals and
+			// terminals at the last live disconnect. A quick reconnect keeps only the mirror.
+			const lan = await connectPhone(h, pairingId, phoneIdentity, "Phone");
+			await vi.advanceTimersByTimeAsync(1);
+			expect(manager.getState().devices[0]?.channels).toEqual(expect.arrayContaining(["lan", "relay"]));
+			await lan.connection.close();
+			await lan.phone.close();
+			expect(cancelledInteractiveRequests).toEqual([]);
 			await phone.close();
+			await vi.advanceTimersByTimeAsync(1);
+			expect(cancelledInteractiveRequests).toEqual([pairingId]);
+			expect(mirrors).toEqual([{ started: true, stopped: false }]);
+			await phone.connect();
+			await vi.advanceTimersByTimeAsync(1);
+			await expect(phone.request("session.list")).resolves.toEqual({});
+			expect(mirrors).toEqual([{ started: true, stopped: false }]);
+			await phone.close();
+			await vi.advanceTimersByTimeAsync(1);
+			expect(cancelledInteractiveRequests).toEqual([pairingId, pairingId]);
 			await vi.advanceTimersByTimeAsync(5_001);
 			expect(states.at(-1)?.devices[0]).toMatchObject({ online: false, channels: [] });
 			expect(mirrors.at(-1)?.stopped).toBe(true);
@@ -1016,7 +1045,7 @@ describe("DesktopRemoteAccessManager", () => {
 	it("shares the screen with a phone until it is turned off for it, and tells the phone", async () => {
 		const pairingId = "a".repeat(24);
 		const phoneKey = "k".repeat(43);
-		const { manager, relayLinks, store, desktopHosts, readConfig } = harness({
+		const { manager, relayLinks, store, desktopHosts, readConfig, closedTerminals } = harness({
 			cloudEnabled: true,
 			relayBaseUrl: "wss://relay.example",
 			devices: [{ id: pairingId, name: "Pixel", mobileSecretHash: "h", mobileIdentityKey: phoneKey, createdAt: 1 }],
@@ -1035,15 +1064,30 @@ describe("DesktopRemoteAccessManager", () => {
 		relayLinks[0]?.options.onConnection(connection);
 		await vi.waitFor(() => expect(desktopHosts).toHaveLength(1));
 		// The phone learns here, not from the handshake, that it may ask for files.
-		expect(statuses[0]).toMatchObject({ desktopControl: true, fileRead: true, fileWrite: false, gitDiff: true });
+		expect(statuses[0]).toMatchObject({
+			desktopControl: true,
+			sessionTerminal: true,
+			sessionDiagnostics: true,
+			fileRead: true,
+			fileWrite: false,
+			gitDiff: true,
+		});
 		expect(manager.getState().devices[0]?.desktopControl).toBe(true);
 		await manager.setFileWrite(pairingId, true);
 		expect(statuses.at(-1)).toMatchObject({ desktopControl: true, fileWrite: true });
 		expect(readConfig().remoteControl?.devices[0]?.fileWrite).toBe(true);
 
+		expect(closedTerminals).toEqual([]);
 		await manager.setDesktopControl(pairingId, false);
+		expect(closedTerminals).toEqual([pairingId]);
 		expect(desktopHosts[0]?.stopped).toBe(true);
-		expect(statuses.at(-1)).toMatchObject({ desktopControl: false, fileWrite: true, gitDiff: true });
+		expect(statuses.at(-1)).toMatchObject({
+			desktopControl: false,
+			sessionTerminal: false,
+			sessionDiagnostics: true,
+			fileWrite: true,
+			gitDiff: true,
+		});
 		expect(readConfig().remoteControl?.devices[0]?.desktopControl).toBe(false);
 		await new Promise((resolve) => setTimeout(resolve, 0));
 		expect(desktopHosts).toHaveLength(1);
@@ -1429,7 +1473,13 @@ describe("DesktopRemoteAccessManager", () => {
 			relayLinks[0]?.options.onConnection(phone.connection);
 			const last = () => phone.events.filter((event) => event.name === "device.status").at(-1)?.payload;
 			await vi.waitFor(() => expect(last()).toMatchObject({ projectManagement: false }));
-			const methods = ["project.catalog", "project.manage", "project.git.branches", "project.git.change"];
+			const methods = [
+				"desktop.ssh",
+				"project.catalog",
+				"project.manage",
+				"project.git.branches",
+				"project.git.change",
+			];
 			await manager.setFileWrite(pairingId, true);
 			for (const method of methods) {
 				await expect(phone.send(method, {})).resolves.toMatchObject({
@@ -1438,13 +1488,13 @@ describe("DesktopRemoteAccessManager", () => {
 				});
 			}
 			await manager.setProjectManagement(pairingId, true);
-			expect(last()).toMatchObject({ projectManagement: true, fileWrite: true, approvals: false });
+			expect(last()).toMatchObject({ projectManagement: true, desktopSsh: true, fileWrite: true, approvals: false });
 			expect(readConfig().remoteControl?.devices[0]?.projectManagement).toBe(true);
 			await expect(phone.send("project.catalog", {})).resolves.toMatchObject({ success: true });
 			expect(cancelledProjectJobs).toEqual([]);
 			await manager.setProjectManagement(pairingId, false);
 			expect(cancelledProjectJobs).toEqual([pairingId]);
-			expect(last()).toMatchObject({ projectManagement: false, fileWrite: true });
+			expect(last()).toMatchObject({ projectManagement: false, desktopSsh: false, fileWrite: true });
 			await expect(phone.send("project.git.change", {})).resolves.toMatchObject({
 				success: false,
 				error: { code: "forbidden" },

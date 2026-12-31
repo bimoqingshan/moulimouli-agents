@@ -36,6 +36,13 @@ public struct RemoteCapabilities: Equatable, Sendable {
 	public var messageDeletion: Bool?
 	public var sessionTimeline: Bool?
 	public var sessionExport: Bool?
+	public var sessionExportHtml: Bool?
+	public var desktopIntegrations: Bool?
+	public var sessionTerminal: Bool?
+	public var sessionDiagnostics: Bool?
+	public var desktopSsh: Bool?
+	public var knowledgeSettings: Bool?
+	public var automationNotifications: Bool?
 	public var automationBinding: Bool?
 	public var sessionAgents: Bool?
 	public var automationModels: Bool?
@@ -52,7 +59,10 @@ public struct RemoteCapabilities: Equatable, Sendable {
 	public var messageVersions: Bool?
 	public var queueEditing: Bool?
 	public var teamMembers: Bool?
+	public var teamManagement: Bool?
+	public var teamAttachments: Bool?
 	public var batchCreate: Bool?
+	public var batchConfiguration: Bool?
 	public var automationManagement: Bool?
 	public var toolResult: Bool?
 	public var approvals: Bool?
@@ -70,6 +80,8 @@ public struct RemoteCapabilities: Equatable, Sendable {
 	public var workspaceAdmin: Bool?
 	public var chunkedUploads: Bool?
 	public var sessionSearch: Bool?
+	public var sessionTags: Bool?
+	public var advancedSearch: Bool?
 	public var sessionQueue: Bool?
 
 	public init(
@@ -87,6 +99,13 @@ public struct RemoteCapabilities: Equatable, Sendable {
 		messageDeletion: Bool? = nil,
 		sessionTimeline: Bool? = nil,
 		sessionExport: Bool? = nil,
+		sessionExportHtml: Bool? = nil,
+		desktopIntegrations: Bool? = nil,
+		sessionTerminal: Bool? = nil,
+		sessionDiagnostics: Bool? = nil,
+		desktopSsh: Bool? = nil,
+		knowledgeSettings: Bool? = nil,
+		automationNotifications: Bool? = nil,
 		automationBinding: Bool? = nil,
 		sessionAgents: Bool? = nil,
 		automationModels: Bool? = nil,
@@ -103,7 +122,10 @@ public struct RemoteCapabilities: Equatable, Sendable {
 		messageVersions: Bool? = nil,
 		queueEditing: Bool? = nil,
 		teamMembers: Bool? = nil,
+		teamManagement: Bool? = nil,
+		teamAttachments: Bool? = nil,
 		batchCreate: Bool? = nil,
+		batchConfiguration: Bool? = nil,
 		automationManagement: Bool? = nil,
 		toolResult: Bool? = nil,
 		approvals: Bool? = nil,
@@ -121,6 +143,8 @@ public struct RemoteCapabilities: Equatable, Sendable {
 		workspaceAdmin: Bool? = nil,
 		chunkedUploads: Bool? = nil,
 		sessionSearch: Bool? = nil,
+		sessionTags: Bool? = nil,
+		advancedSearch: Bool? = nil,
 		sessionQueue: Bool? = nil
 	) {
 		self.chat = chat
@@ -137,6 +161,13 @@ public struct RemoteCapabilities: Equatable, Sendable {
 		self.messageDeletion = messageDeletion
 		self.sessionTimeline = sessionTimeline
 		self.sessionExport = sessionExport
+		self.sessionExportHtml = sessionExportHtml
+		self.desktopIntegrations = desktopIntegrations
+		self.sessionTerminal = sessionTerminal
+		self.sessionDiagnostics = sessionDiagnostics
+		self.desktopSsh = desktopSsh
+		self.knowledgeSettings = knowledgeSettings
+		self.automationNotifications = automationNotifications
 		self.automationBinding = automationBinding
 		self.sessionAgents = sessionAgents
 		self.automationModels = automationModels
@@ -153,7 +184,10 @@ public struct RemoteCapabilities: Equatable, Sendable {
 		self.messageVersions = messageVersions
 		self.queueEditing = queueEditing
 		self.teamMembers = teamMembers
+		self.teamManagement = teamManagement
+		self.teamAttachments = teamAttachments
 		self.batchCreate = batchCreate
+		self.batchConfiguration = batchConfiguration
 		self.automationManagement = automationManagement
 		self.toolResult = toolResult
 		self.approvals = approvals
@@ -171,6 +205,8 @@ public struct RemoteCapabilities: Equatable, Sendable {
 		self.workspaceAdmin = workspaceAdmin
 		self.chunkedUploads = chunkedUploads
 		self.sessionSearch = sessionSearch
+		self.sessionTags = sessionTags
+		self.advancedSearch = advancedSearch
 		self.sessionQueue = sessionQueue
 	}
 }
@@ -211,6 +247,7 @@ public enum RemoteRequestMethod: String, Sendable, CaseIterable {
 	case sessionHistory = "session.history"
 	case sessionPrompt = "session.prompt"
 	case sessionSearch = "session.search"
+	case sessionTags = "session.tags"
 	case sessionQueue = "session.queue"
 	case sessionVersions = "session.versions"
 	case sessionVersionsChange = "session.versions.change"
@@ -241,6 +278,12 @@ public enum RemoteRequestMethod: String, Sendable, CaseIterable {
 	case knowledgeRecords = "knowledge.records"
 	case sessionTimeline = "session.timeline"
 	case sessionExport = "session.export"
+	case desktopIntegrations = "desktop.integrations"
+	case sessionTerminal = "session.terminal"
+	case sessionDiagnostics = "session.diagnostics"
+	case desktopSsh = "desktop.ssh"
+	case knowledgeSettings = "knowledge.settings"
+	case automationNotifications = "automation.notifications"
 	case sessionAgents = "session.agents"
 	case sessionAgentCreate = "session.agent.create"
 	case automationModels = "automation.models"
@@ -286,6 +329,8 @@ public enum RemoteRequestMethod: String, Sendable, CaseIterable {
 	case knowledgeRead = "knowledge.read"
 	case teamCatalog = "team.catalog"
 	case teamMembersUpdate = "team.members.update"
+	case teamManage = "team.manage"
+	case teamSessionUpload = "team.session.upload"
 	case teamSessionGet = "team.session.get"
 	case teamSessionCreate = "team.session.create"
 	case teamSessionSend = "team.session.send"
@@ -294,6 +339,9 @@ public enum RemoteRequestMethod: String, Sendable, CaseIterable {
 	case teamSessionDelete = "team.session.delete"
 	case batchList = "batch.list"
 	case batchCreate = "batch.create"
+	case batchOptions = "batch.options"
+	case batchUpdate = "batch.update"
+	case batchRecover = "batch.recover"
 	case batchAction = "batch.action"
 	case sessionArchive = "session.archive"
 	case sessionArchivedList = "session.archived.list"
@@ -359,6 +407,7 @@ public struct RemoteResponse: Equatable, Sendable {
 public enum RemoteEventName: String, Sendable, CaseIterable {
 	case deviceStatus = "device.status"
 	case devicePaired = "device.paired"
+	case deviceRevoked = "device.revoked"
 	case sessionList = "session.list"
 	case sessionState = "session.state"
 	case sessionMessage = "session.message"
@@ -514,6 +563,13 @@ private func capabilities(_ value: JSONValue?) throws -> RemoteCapabilities {
 		messageDeletion: try optionalBoolean(input["messageDeletion"], "capabilities.messageDeletion"),
 		sessionTimeline: try optionalBoolean(input["sessionTimeline"], "capabilities.sessionTimeline"),
 		sessionExport: try optionalBoolean(input["sessionExport"], "capabilities.sessionExport"),
+		sessionExportHtml: try optionalBoolean(input["sessionExportHtml"], "capabilities.sessionExportHtml"),
+		desktopIntegrations: try optionalBoolean(input["desktopIntegrations"], "capabilities.desktopIntegrations"),
+		sessionTerminal: try optionalBoolean(input["sessionTerminal"], "capabilities.sessionTerminal"),
+		sessionDiagnostics: try optionalBoolean(input["sessionDiagnostics"], "capabilities.sessionDiagnostics"),
+		desktopSsh: try optionalBoolean(input["desktopSsh"], "capabilities.desktopSsh"),
+		knowledgeSettings: try optionalBoolean(input["knowledgeSettings"], "capabilities.knowledgeSettings"),
+		automationNotifications: try optionalBoolean(input["automationNotifications"], "capabilities.automationNotifications"),
 		automationBinding: try optionalBoolean(input["automationBinding"], "capabilities.automationBinding"),
 		sessionAgents: try optionalBoolean(input["sessionAgents"], "capabilities.sessionAgents"),
 		automationModels: try optionalBoolean(input["automationModels"], "capabilities.automationModels"),
@@ -530,7 +586,10 @@ private func capabilities(_ value: JSONValue?) throws -> RemoteCapabilities {
 		messageVersions: try optionalBoolean(input["messageVersions"], "capabilities.messageVersions"),
 		queueEditing: try optionalBoolean(input["queueEditing"], "capabilities.queueEditing"),
 		teamMembers: try optionalBoolean(input["teamMembers"], "capabilities.teamMembers"),
+		teamManagement: try optionalBoolean(input["teamManagement"], "capabilities.teamManagement"),
+		teamAttachments: try optionalBoolean(input["teamAttachments"], "capabilities.teamAttachments"),
 		batchCreate: try optionalBoolean(input["batchCreate"], "capabilities.batchCreate"),
+		batchConfiguration: try optionalBoolean(input["batchConfiguration"], "capabilities.batchConfiguration"),
 		automationManagement: try optionalBoolean(input["automationManagement"], "capabilities.automationManagement"),
 		toolResult: try optionalBoolean(input["toolResult"], "capabilities.toolResult"),
 		approvals: try optionalBoolean(input["approvals"], "capabilities.approvals"),
@@ -548,6 +607,8 @@ private func capabilities(_ value: JSONValue?) throws -> RemoteCapabilities {
 		workspaceAdmin: try optionalBoolean(input["workspaceAdmin"], "capabilities.workspaceAdmin"),
 		chunkedUploads: try optionalBoolean(input["chunkedUploads"], "capabilities.chunkedUploads"),
 		sessionSearch: try optionalBoolean(input["sessionSearch"], "capabilities.sessionSearch"),
+		sessionTags: try optionalBoolean(input["sessionTags"], "capabilities.sessionTags"),
+		advancedSearch: try optionalBoolean(input["advancedSearch"], "capabilities.advancedSearch"),
 		sessionQueue: try optionalBoolean(input["sessionQueue"], "capabilities.sessionQueue")
 	)
 }
@@ -686,6 +747,13 @@ extension RemoteFrame {
 			if let value = hello.capabilities.messageDeletion { caps["messageDeletion"] = .bool(value) }
 			if let value = hello.capabilities.sessionTimeline { caps["sessionTimeline"] = .bool(value) }
 			if let value = hello.capabilities.sessionExport { caps["sessionExport"] = .bool(value) }
+			if let value = hello.capabilities.sessionExportHtml { caps["sessionExportHtml"] = .bool(value) }
+			if let value = hello.capabilities.desktopIntegrations { caps["desktopIntegrations"] = .bool(value) }
+			if let value = hello.capabilities.sessionTerminal { caps["sessionTerminal"] = .bool(value) }
+			if let value = hello.capabilities.sessionDiagnostics { caps["sessionDiagnostics"] = .bool(value) }
+			if let value = hello.capabilities.desktopSsh { caps["desktopSsh"] = .bool(value) }
+			if let value = hello.capabilities.knowledgeSettings { caps["knowledgeSettings"] = .bool(value) }
+			if let value = hello.capabilities.automationNotifications { caps["automationNotifications"] = .bool(value) }
 			if let value = hello.capabilities.automationBinding { caps["automationBinding"] = .bool(value) }
 			if let value = hello.capabilities.sessionAgents { caps["sessionAgents"] = .bool(value) }
 			if let value = hello.capabilities.automationModels { caps["automationModels"] = .bool(value) }
@@ -702,7 +770,10 @@ extension RemoteFrame {
 			if let value = hello.capabilities.messageVersions { caps["messageVersions"] = .bool(value) }
 			if let value = hello.capabilities.queueEditing { caps["queueEditing"] = .bool(value) }
 			if let value = hello.capabilities.teamMembers { caps["teamMembers"] = .bool(value) }
+			if let value = hello.capabilities.teamManagement { caps["teamManagement"] = .bool(value) }
+			if let value = hello.capabilities.teamAttachments { caps["teamAttachments"] = .bool(value) }
 			if let value = hello.capabilities.batchCreate { caps["batchCreate"] = .bool(value) }
+			if let value = hello.capabilities.batchConfiguration { caps["batchConfiguration"] = .bool(value) }
 			if let value = hello.capabilities.automationManagement { caps["automationManagement"] = .bool(value) }
 			if let value = hello.capabilities.toolResult { caps["toolResult"] = .bool(value) }
 			if let value = hello.capabilities.approvals { caps["approvals"] = .bool(value) }
@@ -719,6 +790,8 @@ extension RemoteFrame {
 			if let value = hello.capabilities.batchTasks { caps["batchTasks"] = .bool(value) }
 			if let value = hello.capabilities.chunkedUploads { caps["chunkedUploads"] = .bool(value) }
 			if let value = hello.capabilities.sessionSearch { caps["sessionSearch"] = .bool(value) }
+			if let value = hello.capabilities.sessionTags { caps["sessionTags"] = .bool(value) }
+			if let value = hello.capabilities.advancedSearch { caps["advancedSearch"] = .bool(value) }
 			if let value = hello.capabilities.sessionQueue { caps["sessionQueue"] = .bool(value) }
 			if let value = hello.capabilities.workspaceAdmin { caps["workspaceAdmin"] = .bool(value) }
 			fields["capabilities"] = .object(caps)

@@ -79,6 +79,18 @@ function buildConnectionOptions(host: SshHost, options: SshArgvOptions): string[
 	return argv;
 }
 
+interface ForwardSpec {
+	readonly localPort: number;
+	readonly remotePort: number;
+	readonly loopbackOnly?: boolean;
+}
+
+function localForwardSpec(forward: ForwardSpec): string {
+	// Explicit binding is required for phone-created forwards, even when the user's SSH config sets GatewayPorts.
+	const bind = forward.loopbackOnly ? "127.0.0.1:" : "";
+	return `${bind}${forward.localPort}:127.0.0.1:${forward.remotePort}`;
+}
+
 /**
  * 不复用连接时的端口转发：单独起一个只转发、不执行命令的 `ssh -N`，转发随它的退出而消失。
  *
@@ -88,7 +100,7 @@ function buildConnectionOptions(host: SshHost, options: SshArgvOptions): string[
 export function buildPortForwardProcessArgv(
 	host: SshHost,
 	options: Pick<SshArgvOptions, "connectTimeoutSeconds">,
-	forward: { readonly localPort: number; readonly remotePort: number },
+	forward: ForwardSpec,
 ): string[] {
 	return [
 		...buildConnectionOptions(host, options),
@@ -98,7 +110,7 @@ export function buildPortForwardProcessArgv(
 		"ExitOnForwardFailure=yes",
 		"-L",
 		// 远端一侧固定 127.0.0.1，理由同 buildPortForwardArgv。
-		`${forward.localPort}:127.0.0.1:${forward.remotePort}`,
+		localForwardSpec(forward),
 		"--",
 		host.target,
 	];
@@ -130,7 +142,7 @@ export function buildControlPath(baseDirectory: string, hostId: string): string 
 export function buildPortForwardArgv(
 	host: SshHost,
 	options: SshArgvOptions & { readonly controlPath: string },
-	forward: { readonly localPort: number; readonly remotePort: number; readonly cancel?: boolean },
+	forward: ForwardSpec & { readonly cancel?: boolean },
 ): string[] {
 	return [
 		"-o",
@@ -139,7 +151,7 @@ export function buildPortForwardArgv(
 		forward.cancel ? "cancel" : "forward",
 		"-L",
 		// 远端一侧固定 127.0.0.1：预览服务器只需本机可达，绑到远端的公网接口等于把它暴露出去。
-		`${forward.localPort}:127.0.0.1:${forward.remotePort}`,
+		localForwardSpec(forward),
 		...(host.port === undefined ? [] : ["-p", String(host.port)]),
 		...identityFileArgs(host.identityFile),
 		"--",

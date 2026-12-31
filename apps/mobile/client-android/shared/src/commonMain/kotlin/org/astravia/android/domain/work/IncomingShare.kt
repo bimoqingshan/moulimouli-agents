@@ -1,40 +1,58 @@
 package org.astravia.android.domain.work
 
-/**
- * Text and files another app shared into Astravia, to start a session with. `skipped`
- * counts what could not be read or would not fit one upload.
- */
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+/** Unreadable or excess items are counted at the picker boundary and shown before import. */
 data class IncomingShare(
     val text: String = "",
     val attachments: List<PromptAttachment> = emptyList(),
     val skipped: Int = 0,
 ) {
-    val isEmpty: Boolean
-        get() = text.isBlank() && attachments.isEmpty() && skipped == 0
+    val hasContent: Boolean get() = text.isNotBlank() || attachments.isNotEmpty()
+    val isEmpty: Boolean get() = !hasContent && skipped == 0
 
-    /**
-     * Adds the share to what New Session already holds: the text on a line of its own after
-     * anything typed, the attachments while there is room. Returns the draft and how many
-     * items were left out in all.
-     */
-    fun into(draft: PromptDraft): Pair<PromptDraft, Int> {
+    /** The original draft and pending share both survive when the destination is full. */
+    fun into(draft: PromptDraft, limit: Int = PromptDraft.MAX_ATTACHMENTS): PromptDraft? {
+        if (!hasContent || draft.attachments.size + attachments.size > limit) return null
         val shared = text.trim()
-        var next =
-            when {
-                shared.isEmpty() -> draft
-                draft.text.isBlank() -> draft.copy(text = shared)
-                else -> draft.copy(text = draft.text.trimEnd() + "\n" + shared)
-            }
-        var left = skipped
-        for (attachment in attachments) {
-            next =
-                try {
-                    next.adding(attachment)
-                } catch (_: PromptAttachmentError) {
-                    left += 1
-                    next
-                }
+        val merged = when {
+            shared.isEmpty() -> draft.text
+            draft.text.isBlank() -> shared
+            else -> draft.text.trimEnd() + "\n" + shared
         }
-        return next to left
+        return try {
+            attachments.fold(draft.copy(text = merged)) { next, file -> next.adding(file) }
+        } catch (_: PromptAttachmentError) {
+            null
+        }
+    }
+}
+
+/** Process-scoped, like the chat stores. Only one set of attachment bytes is loaded at a time. */
+class ShareInbox(private val scope: CoroutineScope) {
+    class Entry(val share: IncomingShare)
+    private val readers = Mutex()
+    private val pending = MutableStateFlow<Entry?>(null)
+    val current = pending.asStateFlow()
+
+    fun enqueue(read: suspend () -> IncomingShare?) {
+        scope.launch {
+            readers.withLock {
+                val share = read() ?: return@withLock
+                if (share.isEmpty) return@withLock
+                pending.value = Entry(share)
+                pending.first { it == null }
+            }
+        }
+    }
+
+    fun dismiss(entry: Entry) {
+        pending.compareAndSet(entry, null)
     }
 }

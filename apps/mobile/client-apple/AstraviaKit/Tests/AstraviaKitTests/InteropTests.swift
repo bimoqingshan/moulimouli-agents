@@ -208,6 +208,11 @@ struct InteropTests {
 		#expect(chat.preview.count > 1)
 		#expect(!chat.markdown.contains("hidden thoughts") && !chat.markdown.contains("private"))
 		#expect(try await model.exportChat("s-empty-export").markdown.isEmpty)
+		let file = try await model.exportChatHTML("s-export")
+		#expect(file.html.contains("First question") && file.html.contains("🦉\nLast reply"))
+		#expect(file.html.contains("data:image/png;base64,iVBORw0KGgo="))
+		#expect(!file.html.contains("hidden thoughts"))
+		#expect(try await model.exportChatHTML("s-empty-export").html.isEmpty)
 	}
 
 	private func checkCommandLog(_ model: AppModel) async throws {
@@ -469,12 +474,18 @@ struct InteropTests {
 		#expect(model.batchProjects.first?.tasks.first?.status == "pending")
 
 		await model.refreshTeams()
-		var draft = TeamMembersDraft(try #require(model.agentTeams.first))
+		let team = try #require(model.agentTeams.first)
+		var draft = TeamMembersDraft(team)
 		let expert = try #require(model.agentProfiles.first)
 		draft.add(expert)
 		draft.leader = try #require(draft.members.first { $0.profileId == expert.id }?.id)
 		#expect(await model.updateTeamMembers(draft) == .saved)
 		#expect(model.agentTeams.first?.members.first { $0.isLeader }?.name == expert.name)
+		let review = try #require(await model.createTeamSession(teamId: "t"))
+		let reviewFile = PromptAttachment(kind: .file, name: "review.txt", mimeType: "text/plain", data: Data("review".utf8))
+		#expect(await model.sendTeamMessage(sessionId: review.session.id, text: "", attachments: [reviewFile]))
+		let reopenedReview = try #require(await model.getTeamSession(sessionId: review.session.id))
+		#expect(reopenedReview.messages.last?.attachmentNames == ["review.txt"])
 
 		let long = "s-timeline"
 		await model.openSession(long)
@@ -511,6 +522,34 @@ struct InteropTests {
 			return
 		}
 		#expect(edited.index == 1 && edited.count == 2 && edited.text == "Corrected prompt")
+		let note = PromptAttachment(kind: .file, name: "notes.txt", mimeType: "text/plain", data: Data("Note".utf8))
+		let image = PromptAttachment(kind: .image, name: "sample.jpg", mimeType: "image/jpeg", data: Data([1, 2]))
+		#expect(await model.changeMessageVersion(id, page: next, item: edited, action: .revise("With files", keep: [], adding: [note, image])) == .changed)
+		guard case let .ready(rich) = await model.messageVersions(id), let withFiles = rich.messages.first else {
+			Issue.record("Missing uploaded materials")
+			return
+		}
+		#expect(withFiles.materials.compactMap(\.name) == ["notes.txt", "sample.jpg"])
+		await model.openSession(id)
+		guard case let .user(_, firstRevision, _, firstFiles) = model.transcript(id).items.last else {
+			Issue.record("Missing revised user message")
+			return
+		}
+		#expect(firstRevision == "With files" && firstFiles.map(\.name) == ["notes.txt", "sample.jpg"])
+		#expect(await model.changeMessageVersion(id, page: rich, item: withFiles, action: .revise("With files", keep: [0], adding: [])) == .changed)
+		guard case let .ready(one) = await model.messageVersions(id), let kept = one.messages.first else {
+			Issue.record("Missing retained material")
+			return
+		}
+		#expect(kept.materials.compactMap(\.name) == ["notes.txt"])
+		await model.openSession(id)
+		guard case let .user(_, secondRevision, _, secondFiles) = model.transcript(id).items.last else {
+			Issue.record("Missing revised attachment list")
+			return
+		}
+		#expect(secondRevision == firstRevision && secondFiles.map(\.name) == ["notes.txt"])
+		#expect(await model.changeMessageVersion(id, page: one, item: kept, action: .previous) == .changed)
+		#expect(await model.changeMessageVersion(id, page: rich, item: withFiles, action: .previous) == .changed)
 		#expect(await model.changeMessageVersion(id, page: next, item: edited, action: .previous) == .changed)
 		guard case let .forked(fork) = await model.changeMessageVersion(id, page: page, item: first, action: .fork) else {
 			Issue.record("Fork unavailable")
@@ -585,6 +624,76 @@ struct InteropTests {
 		#expect(declined.job?.kind == .pullRequest)
 		#expect(declined.job?.status == .declined)
 		#expect(declined.job?.active == false)
+		try await checkDesktopSettings(model)
+		try await checkDevelopmentTools(model)
+	}
+
+	private func checkDevelopmentTools(_ model: AppModel) async throws {
+		let terminal = try #require(model.sessionTerminal("s-report"))
+		await terminal.open()
+		try #require(terminal.phase == .ready)
+		#expect(await terminal.write("pwd\r"))
+		let deadline = Date().addingTimeInterval(3)
+		repeat {
+			await terminal.read()
+		} while terminal.phase == .ready && !terminal.text.contains("/workspace/docs") && Date() < deadline
+		#expect(terminal.text.contains("/workspace/docs"))
+		#expect(await terminal.resize(columns: 120))
+		#expect(terminal.width == 120)
+		await terminal.close()
+		#expect(terminal.phase == .closed)
+
+		let report = try await model.sessionDiagnostics("s-report")
+		#expect(report.requests.first?.model == "Chat")
+		#expect(report.requests.first?.inputTokens == 12)
+		#expect(report.filteredTools(.error).first?.name == "read")
+		#expect(report.workflows.first?.done == 2)
+
+		let catalog = try await model.desktopSSH()
+		let host = try #require(catalog.hosts.first { $0.id == "dev" })
+		#expect(try await model.manageDesktopSSH(.testHost(host), in: catalog) == .tested(true))
+		let action = DesktopSSHAction.openForward(host, remotePort: 3000, localPort: 13000, label: "Preview")
+		#expect(try await model.manageDesktopSSH(action, in: catalog) == .changed(localPort: 13000))
+		let opened = try await model.desktopSSH()
+		let forward = try #require(opened.forwards.first { $0.localPort == 13000 })
+		#expect(try await model.manageDesktopSSH(.closeForward(forward), in: opened) == .changed(localPort: nil))
+		let closed = try await model.desktopSSH()
+		#expect(closed.forwards == catalog.forwards)
+	}
+
+	private func checkDesktopSettings(_ model: AppModel) async throws {
+		var settings = try await model.knowledgeSettings()
+		settings.enabled = true
+		settings.intervalMinutes = 10
+		settings.concurrency = 4
+		settings.modelKey = "acme/chat"
+		settings.reasoningLevel = "high"
+		#expect(try await model.testKnowledgeModel("acme/chat"))
+		let saved = try await model.saveKnowledgeSettings(settings)
+		#expect(saved.revision != settings.revision && saved.enabled)
+		#expect(saved.intervalMinutes == 10 && saved.concurrency == 4)
+		#expect(saved.modelKey == "acme/chat" && saved.reasoningLevel == "high")
+		#expect(try await model.knowledgeSettings() == saved)
+
+		var delivery = try await model.automationNotifications("digest")
+		#expect(delivery.webhookIds == ["notes", "team"] && delivery.notifyClaw)
+		delivery.webhookIds = ["notes"]
+		delivery.notifyClaw = false
+		delivery.when = .success
+		delivery.template = "{{name}} {{reply}}"
+		let after = try await model.saveAutomationNotifications(delivery)
+		#expect(after.updatedAt > delivery.updatedAt && after.template == delivery.template)
+		#expect(after.when == .success && !after.notifyClaw && after.webhookIds == ["notes"])
+		#expect(try await model.automationNotifications("digest") == after)
+		let policy = try #require(model.automations.first { $0.id == "digest" }?.policy)
+		#expect(policy.webhooks?.count == 1 && policy.precheckTimeoutSeconds == 30)
+
+		let catalog = try await model.desktopIntegrations()
+		let item = try #require(catalog.items.first { $0.kind == .provider && $0.id == "acme" })
+		#expect(try await model.manageDesktopIntegration(.test(item), in: catalog) == .tested(ok: true, toolCount: nil))
+		#expect(try await model.manageDesktopIntegration(.setEnabled(item, false), in: catalog) == .changed)
+		let refreshed = try await model.desktopIntegrations()
+		#expect(refreshed.revision != catalog.revision && refreshed.items.first?.enabled == false)
 	}
 
 	@Test func startsAnExpertChatInTheSelectedProjectAndChecksTheReceiptBeforeSending() async throws {

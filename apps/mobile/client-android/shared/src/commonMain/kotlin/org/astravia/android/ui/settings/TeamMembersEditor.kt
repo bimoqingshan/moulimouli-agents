@@ -51,18 +51,28 @@ import org.astravia.android.resources.team_editor_removal
 import org.astravia.android.resources.team_editor_remove
 import org.astravia.android.resources.team_editor_responsibility
 import org.astravia.android.resources.team_editor_title
+import org.astravia.android.resources.team_editor_create_team
+import org.astravia.android.resources.team_editor_manage_team
+import org.astravia.android.resources.team_editor_delete_team
+import org.astravia.android.resources.team_editor_team_warning
+import org.astravia.android.resources.team_editor_name
+import org.astravia.android.resources.team_editor_details
+import org.astravia.android.resources.team_editor_retries
 import org.astravia.android.resources.teams_leader
 import org.astravia.android.ui.components.AstraviaConfirmDialog
 import org.jetbrains.compose.resources.stringResource
 
 @Composable
 internal fun TeamMembersEditor(
-    team: RemoteTeamSummary,
+    team: RemoteTeamSummary?,
     profiles: List<RemoteAgentProfileSummary>,
     onSave: (TeamMembersDraft, (WorkspaceSaveResult) -> Unit) -> Unit,
+    manage: Boolean = false,
+    onDelete: ((RemoteTeamSummary, (WorkspaceSaveResult) -> Unit) -> Unit)? = null,
     onClose: () -> Unit,
 ) {
     var draft by remember(team) { mutableStateOf(TeamMembersDraft(team)) }
+    var deleting by remember { mutableStateOf(false) }
     var confirming by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var problem by remember { mutableStateOf<WorkspaceSaveResult?>(null) }
@@ -82,7 +92,13 @@ internal fun TeamMembersEditor(
         properties = DialogProperties(usePlatformDefaultWidth = false),
         modifier = Modifier.padding(horizontal = 16.dp),
         onDismissRequest = { if (!saving) onClose() },
-        title = { Text(stringResource(Res.string.team_editor_title)) },
+        title = {
+            Text(stringResource(when {
+                team == null -> Res.string.team_editor_create_team
+                manage -> Res.string.team_editor_manage_team
+                else -> Res.string.team_editor_title
+            }))
+        },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 val warning = when {
@@ -93,7 +109,30 @@ internal fun TeamMembersEditor(
                 }
                 if (warning != null) Text(stringResource(warning), color = MaterialTheme.colorScheme.error)
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(team.name, style = MaterialTheme.typography.titleMedium)
+                    if (manage) {
+                        OutlinedTextField(
+                            draft.name, { draft = draft.copy(name = it) }, singleLine = true, enabled = !saving,
+                            label = { Text(stringResource(Res.string.team_editor_name)) },
+                            modifier = Modifier.fillMaxWidth().testTag("team.name"),
+                        )
+                        OutlinedTextField(
+                            draft.description, { draft = draft.copy(description = it) }, enabled = !saving,
+                            label = { Text(stringResource(Res.string.team_editor_details)) },
+                            modifier = Modifier.fillMaxWidth().testTag("team.description"),
+                        )
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text(stringResource(Res.string.team_editor_retries), modifier = Modifier.weight(1f))
+                            TextButton(enabled = !saving && draft.retries > 0, onClick = { draft = draft.copy(retries = draft.retries - 1) }) {
+                                Text("−")
+                            }
+                            Text(draft.retries.toString())
+                            TextButton(enabled = !saving && draft.retries < 10, onClick = { draft = draft.copy(retries = draft.retries + 1) }) {
+                                Text("+")
+                            }
+                        }
+                    } else {
+                        Text(team?.name.orEmpty(), style = MaterialTheme.typography.titleMedium)
+                    }
                     Text(stringResource(Res.string.team_editor_hint), style = MaterialTheme.typography.bodySmall)
                     draft.members.forEach { member ->
                         key(member.id) {
@@ -116,6 +155,12 @@ internal fun TeamMembersEditor(
                             modifier = Modifier.testTag("team.add.${profile.id}"),
                         ) { Text("${profile.name} @${profile.libraryHandle}") }
                     }
+                    if (manage && team != null && onDelete != null) {
+                        TextButton(
+                            onClick = { deleting = true }, enabled = !saving && problem != WorkspaceSaveResult.Conflict,
+                            modifier = Modifier.testTag("team.delete"),
+                        ) { Text(stringResource(Res.string.team_editor_delete_team), color = MaterialTheme.colorScheme.error) }
+                    }
                 }
             }
         },
@@ -128,6 +173,22 @@ internal fun TeamMembersEditor(
             ) { Text(stringResource(Res.string.save)) }
         },
     )
+    if (deleting && team != null && onDelete != null) {
+        AstraviaConfirmDialog(
+            title = team.name,
+            message = stringResource(Res.string.team_editor_team_warning),
+            confirmLabel = stringResource(Res.string.team_editor_delete_team),
+            onConfirm = {
+                deleting = false
+                saving = true
+                onDelete(team) { result ->
+                    saving = false
+                    if (result == WorkspaceSaveResult.Saved) onClose() else problem = result
+                }
+            },
+            onDismiss = { deleting = false },
+        )
+    }
     if (confirming) {
         val removed = draft.removed
         val warning = if (removed.any { it.bindingKind == "copy" }) "\n" + stringResource(Res.string.team_editor_deletes_copy) else ""

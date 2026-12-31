@@ -21,6 +21,8 @@ export interface PortForward {
 	/** 用户可见的备注，通常是进程名。 */
 	readonly label?: string;
 	readonly source: PortForwardSource;
+	/** Reuse this binding when a forward is remapped, re-established or cancelled. */
+	readonly loopbackOnly?: boolean;
 	readonly status: PortForwardStatus;
 	/** status 为 failed 时的原因，原样来自 ssh。 */
 	readonly error?: string;
@@ -38,8 +40,8 @@ export interface PortForwardRequest {
 
 /** 这个服务用到的连接能力。注入它使得服务本身不必碰真的 ssh。 */
 export interface PortForwardConnection {
-	forwardPort(localPort: number, remotePort: number): Promise<void>;
-	cancelPortForward(localPort: number, remotePort: number): Promise<void>;
+	forwardPort(localPort: number, remotePort: number, signal?: AbortSignal, loopbackOnly?: boolean): Promise<void>;
+	cancelPortForward(localPort: number, remotePort: number, loopbackOnly?: boolean): Promise<void>;
 }
 
 export interface SshPortForwardServiceOptions {
@@ -92,7 +94,10 @@ export class SshPortForwardService {
 	 * 各自都以为自己是第一个；重复建立会让后来者撤掉前面那条正在被用的转发。例外是显式点名了
 	 * 另一个本机端口——那是「换个号」，见 {@link remap}。
 	 */
-	async open(request: PortForwardRequest): Promise<PortForward> {
+	async open(
+		request: PortForwardRequest,
+		options?: { loopbackOnly: boolean; signal: AbortSignal; check: () => void },
+	): Promise<PortForward> {
 		const remotePort = assertPort(request.remotePort, "remote port");
 		const key = forwardKey(request.hostId, remotePort);
 		const existing = this.forwards.get(key);
@@ -111,10 +116,26 @@ export class SshPortForwardService {
 			localPort,
 			label: request.label,
 			source: request.source ?? "manual",
+			...(options?.loopbackOnly || existing?.loopbackOnly ? { loopbackOnly: true } : {}),
 			status: "active",
 			createdAt: Date.now(),
 		};
-		await (await this.options.connect(request.hostId)).forwardPort(localPort, remotePort);
+		const connection = await this.options.connect(request.hostId);
+		const check = () => {
+			if (!options) return;
+			options.signal.throwIfAborted();
+			options.check();
+			if (this.forwards.get(key) !== existing) throw new Error("Port forwarding changed during connection");
+		};
+		check();
+		await connection.forwardPort(localPort, remotePort, options?.signal, forward.loopbackOnly);
+		// An interactive SSH prompt may outlive the initiating device. Discard its new listener before publishing.
+		try {
+			check();
+		} catch (error) {
+			await connection.cancelPortForward(localPort, remotePort, forward.loopbackOnly);
+			throw error;
+		}
 		this.forwards.set(key, forward);
 		this.startHealthChecks();
 		this.changed();
@@ -130,11 +151,13 @@ export class SshPortForwardService {
 	private async remap(existing: PortForward, localPort: number): Promise<PortForward> {
 		await this.claimLocalPort(localPort);
 		const connection = await this.options.connect(existing.hostId);
-		await connection.forwardPort(localPort, existing.remotePort);
+		await connection.forwardPort(localPort, existing.remotePort, undefined, existing.loopbackOnly);
 		const next: PortForward = { ...existing, localPort, status: "active", error: undefined };
 		this.forwards.set(forwardKey(existing.hostId, existing.remotePort), next);
 		this.changed();
-		await connection.cancelPortForward(existing.localPort, existing.remotePort).catch(() => undefined);
+		await connection
+			.cancelPortForward(existing.localPort, existing.remotePort, existing.loopbackOnly)
+			.catch(() => undefined);
 		return next;
 	}
 
@@ -148,7 +171,7 @@ export class SshPortForwardService {
 		this.changed();
 		// 撤不掉不该拖累调用方：转发会随 master 一起消失，而账本已经清了。
 		await (await this.options.connect(hostId))
-			.cancelPortForward(forward.localPort, forward.remotePort)
+			.cancelPortForward(forward.localPort, forward.remotePort, forward.loopbackOnly)
 			.catch(() => undefined);
 	}
 
@@ -192,7 +215,12 @@ export class SshPortForwardService {
 		this.forwards.set(key, { ...forward, status: "reconnecting", error: undefined });
 		this.changed();
 		try {
-			await (await this.options.connect(forward.hostId)).forwardPort(forward.localPort, forward.remotePort);
+			await (await this.options.connect(forward.hostId)).forwardPort(
+				forward.localPort,
+				forward.remotePort,
+				undefined,
+				forward.loopbackOnly,
+			);
 			// 期间用户可能已经撤掉了它；那时不要把它复活。
 			if (!this.forwards.has(key)) return;
 			this.forwards.set(key, { ...forward, status: "active", error: undefined });

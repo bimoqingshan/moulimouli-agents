@@ -1,12 +1,7 @@
 import SwiftUI
 import AstraviaKit
 
-/// What the root shows: one session at a time, New Session when there is none.
-enum Slot: Hashable {
-	/// `projectCwd` is chosen up front; `nil` starts in the desktop's conversations.
-	case newSession(projectCwd: String? = nil)
-	case session(String)
-}
+typealias Slot = ComputerDrafts.Target
 
 /// Pages inside the Home drawer.
 enum Route: Hashable {
@@ -39,7 +34,8 @@ final class Router {
 		self.cloud = cloud
 	}
 
-	var slot: Slot = .newSession()
+	private(set) var drafts = ComputerDrafts()
+	var slot: Slot { drafts.target }
 	/// Home's pages, kept while the drawer is closed so it reopens where it was left.
 	var path: [Route] = []
 	var drawerOpen = false
@@ -144,7 +140,15 @@ final class Router {
 		openDrawer()
 	}
 
-	/// A blank New Session in the slot, starting in `projectCwd`.
+	/// Opening the computer workspace from cloud chat resumes a pending project draft.
+	func openComputerWorkspace() {
+		if cloud.mode == .cloud, drafts.composer.draft != PromptDraft() {
+			cloud.setMode(.computer)
+		} else {
+			startNewSession()
+		}
+	}
+
 	func startNewSession(in projectCwd: String? = nil) {
 		fill(.newSession(projectCwd: projectCwd))
 	}
@@ -159,21 +163,24 @@ final class Router {
 	}
 
 	/// A deletion arriving in the background must not pull the user out of a cloud chat.
-	func clearDeletedSession() {
-		withoutAnimation { slot = .newSession() }
+	func clearDeletedSession(_ id: String) {
+		withoutAnimation { drafts.forgetSession(id) }
 	}
 
 	/// Back to New Session with what was typed, unless the user already left `sessionId`'s chat.
 	func returnToNewSession(_ start: NewSessionStart, from sessionId: String) {
 		guard slot == .session(sessionId) else { return }
 		failedStart = start
-		withoutAnimation { slot = .newSession(projectCwd: start.projectCwd) }
+		withoutAnimation {
+			drafts.open(.newSession(projectCwd: start.projectCwd))
+			drafts.composer.draft = start.draft
+		}
 	}
 
 	/// Unpaired: nothing of the old desktop stays on screen.
 	func reset() {
 		withoutAnimation {
-			slot = .newSession()
+			drafts = ComputerDrafts()
 			path.removeAll()
 			drawerOpen = false
 			closePresentations()
@@ -195,7 +202,7 @@ final class Router {
 	/// The slot changes at once, under the drawer as it slides away.
 	private func fill(_ next: Slot) {
 		cloud.setMode(.computer)
-		withoutAnimation { slot = next }
+		withoutAnimation { drafts.open(next) }
 		closePresentations()
 		closeDrawer()
 	}
@@ -212,8 +219,10 @@ struct RootView: View {
 	@Environment(CloudChatModel.self) private var cloud
 	@Environment(SessionNotifier.self) private var notifier
 	@State private var router: Router
+	let sharedInbox: SharedDraftInbox?
 
-	init(cloud: CloudChatModel) {
+	init(cloud: CloudChatModel, sharedInbox: SharedDraftInbox?) {
+		self.sharedInbox = sharedInbox
 		_router = State(initialValue: Router(cloud: cloud))
 	}
 
@@ -227,12 +236,12 @@ struct RootView: View {
 				} else {
 					switch router.slot {
 					case let .newSession(projectCwd):
-						NewSessionView(projectCwd: projectCwd).id(router.slot)
+						NewSessionView(projectCwd: projectCwd, composer: router.drafts.composer).id(ObjectIdentifier(router.drafts.composer))
 					case let .session(id):
 						if let session = model.session(model.resolve(id)), session.worktree?.removed == true {
 							RemovedWorktreeView(session: session).id(id)
 						} else {
-							SessionView(sessionId: id).id(id)
+							SessionView(sessionId: id, composer: router.drafts.composer).id(id)
 						}
 					}
 				}
@@ -263,6 +272,8 @@ struct RootView: View {
 		.environment(\.chatFontScale, CGFloat(cloud.textScale.factor))
 		.environment(router)
 		.modifier(DesktopPushRouting(router: router))
+		.modifier(SchedulePushRouting(router: router))
+		.modifier(IncomingShare(router: router, inbox: sharedInbox))
 		.background {
 			if model.paired {
 				Group {
@@ -345,11 +356,14 @@ struct RootView: View {
 				if model.paired { router.openRemote() } else { router.showPairing = true }
 			}
 		}
+		.onChange(of: model.startedSessions) { old, new in
+			for (local, id) in new where old[local] != id { router.drafts.resolveSession(local, as: id) }
+		}
 		// The chat in the slot was deleted, here or on the desktop.
 		.onChange(of: model.sessions.map(\.id)) { old, new in
 			guard case let .session(slotted) = router.slot else { return }
 			let id = model.resolve(slotted)
-			if old.contains(id), !new.contains(id) { router.clearDeletedSession() }
+			if old.contains(id), !new.contains(id) { router.clearDeletedSession(slotted) }
 		}
 		#if DEBUG
 		// Screenshots of a chat without driving the UI: `-AstraviaOpenSession <id>` opens it once paired;
@@ -415,7 +429,7 @@ struct RootView: View {
 		case .memory: MemoryView()
 		case .resources: ResourceLibraryView()
 		case .knowledge: KnowledgeBaseView().id(model.desktop?.pairingId)
-		case .teams: AgentTeamsView()
+		case .teams: AgentTeamsView().id(model.desktop?.pairingId)
 		case .batchTasks: BatchTasksView()
 		case .projectManagement: ProjectManagementView()
 		case .archivedSessions: ArchivedSessionsView()

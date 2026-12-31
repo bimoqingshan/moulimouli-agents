@@ -111,6 +111,7 @@ import org.astravia.android.domain.cloud.CloudMessage
 import org.astravia.android.domain.cloud.CloudModelOption
 import org.astravia.android.domain.cloud.CloudReasoningEffort
 import org.astravia.android.domain.cloud.CloudState
+import org.astravia.android.domain.cloud.CloudTurnFailure
 import org.astravia.android.domain.cloud.CloudToolCallRecord
 import org.astravia.android.domain.remote.AttachmentKind
 import org.astravia.android.domain.work.PromptAttachment
@@ -120,6 +121,8 @@ import org.astravia.android.resources.chat_camera_denied
 import org.astravia.android.resources.chat_camera_unavailable
 import org.astravia.android.resources.cloud_chat_file_invalid
 import org.astravia.android.resources.cloud_chat_preparing
+import org.astravia.android.resources.cloud_chat_fork_failed
+import org.astravia.android.resources.cloud_chat_stop_failed
 import org.astravia.android.resources.cloud_chat_upload_original
 import org.astravia.android.resources.cloud_document_no_text
 import org.astravia.android.resources.cloud_document_unreadable
@@ -306,6 +309,7 @@ fun CloudChatScreen(
     voiceRate: Float = 1.0f,
     voiceAutoRead: Boolean = false,
     onReportMessage: suspend (CloudMessage, String, String) -> Unit = { _, _, _ -> },
+    onWorkspaceFiles: ((String) -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
@@ -366,7 +370,7 @@ fun CloudChatScreen(
         }
     }
 
-    val activeConversation = state.conversations.firstOrNull { it.id == state.activeConversationId }
+    val activeConversation = state.activeChat
 
     Column(
         Modifier
@@ -433,6 +437,8 @@ fun CloudChatScreen(
                 )
             }
         }
+
+        CloudChatHeading(state, onWorkspaceFiles)
 
         // Body
         Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -526,10 +532,12 @@ fun CloudChatScreen(
         }
 
         val lastMessageError = state.messages.lastOrNull()?.error
-        val shouldShowBottomError =
-            !state.error.isNullOrBlank() && (state.lastErrorIsQuota || state.error != lastMessageError)
-        if (shouldShowBottomError) {
-            val err = state.error.orEmpty()
+        val err = when (state.turnFailure) {
+            CloudTurnFailure.Fork -> stringResource(Res.string.cloud_chat_fork_failed)
+            CloudTurnFailure.Stop -> stringResource(Res.string.cloud_chat_stop_failed)
+            null -> state.error?.takeIf { state.lastErrorIsQuota || it != lastMessageError }
+        }
+        if (!err.isNullOrBlank()) {
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -585,7 +593,7 @@ fun CloudChatScreen(
 
         // Attachment chip strip
         if (attachments.isNotEmpty()) {
-            if (remember(attachments) { attachments.any { it.requiresCloudUpload } }) {
+            if (remember(attachments) { attachments.any { it.id !in state.workspaceAttachments && it.requiresCloudUpload } }) {
                 Text(
                     stringResource(Res.string.cloud_chat_upload_original),
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
@@ -743,7 +751,7 @@ fun CloudChatScreen(
                         )
                     }
                 } else {
-                    val canSend = !state.loadingMessages && !state.preparingDraft && (input.isNotBlank() || attachments.isNotEmpty())
+                    val canSend = !state.loadingMessages && !state.preparingDraft && !state.workspaceSaving && (input.isNotBlank() || attachments.isNotEmpty())
                     Box(
                         Modifier
                             .size(36.dp)

@@ -25,8 +25,12 @@ export function createSessionSearchRunner(deps: SearchDependencies): SessionSear
 		signal.throwIfAborted();
 		const sources = await deps.listSources();
 		signal.throwIfAborted();
-		emit({ requestId, sources: sources.map(({ cwd, kind, name }) => ({ cwd, kind, name })), done: !request.query });
-		if (!request.query) return;
+		emit({
+			requestId,
+			sources: sources.map(({ cwd, kind, name }) => ({ cwd, kind, name })),
+			done: !request.query && !visiblePaths,
+		});
+		if (!request.query && !visiblePaths) return;
 		signal.throwIfAborted();
 		await new Promise<void>((done, reject) => {
 			let chain = Promise.resolve();

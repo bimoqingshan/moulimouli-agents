@@ -28,7 +28,9 @@ import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Psychology
@@ -87,7 +89,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
-import org.astravia.android.domain.remote.AttachmentKind
+import org.astravia.android.domain.remote.TranscriptAttachmentKind
 import org.astravia.android.domain.remote.ToolCard
 import org.astravia.android.domain.remote.ToolCardStatus
 import org.astravia.android.domain.remote.TranscriptAttachment
@@ -138,12 +140,18 @@ fun UserBubble(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Icon(
-                            if (attachment.kind == AttachmentKind.Image) Icons.Filled.Image else Icons.Filled.Description,
+                            when (attachment.kind) {
+                                TranscriptAttachmentKind.Image -> Icons.Filled.Image
+                                TranscriptAttachmentKind.File -> Icons.Filled.Description
+                                TranscriptAttachmentKind.Directory -> Icons.Filled.Folder
+                                TranscriptAttachmentKind.Reference -> Icons.Filled.Link
+                            },
                             contentDescription = null,
                             modifier = Modifier.size(14.dp),
                         )
                         Spacer(Modifier.size(4.dp))
-                        Text(attachment.name, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        val name = if (attachment.name.isEmpty()) stringResource(Res.string.chat_media_image) else attachment.name
+                        Text(name, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }

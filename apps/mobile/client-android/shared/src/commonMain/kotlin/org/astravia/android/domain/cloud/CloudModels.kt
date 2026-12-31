@@ -172,6 +172,7 @@ data class CloudConversationSummary(
     val pinned: Boolean = false,
     val messageCount: Int = 0,
     val lastMessagePreview: String = "",
+    val workspaceId: String = "",
     val createdAt: Long = 0,
     val updatedAt: Long = 0,
 )
@@ -246,8 +247,13 @@ enum class CloudDraftResult { Accepted, NoModel, UploadFailed, TooLarge, Cancell
 
 const val MAX_CLOUD_ATTACHMENTS = 4
 
+enum class CloudTurnFailure { Fork, Stop }
+
 data class CloudState(
     val pushRoute: String? = null,
+    val schedulePushRoute: String? = null,
+    val schedulePushRemoving: Boolean = false,
+    val scheduleRemovalFailed: Boolean = false,
     val pushRemovalFailed: Boolean = false,
     val ready: Boolean = false,
     val serverUrl: String = DEFAULT_CLOUD_SERVER_URL,
@@ -258,6 +264,20 @@ data class CloudState(
     val selectedModelId: String = "",
     val defaultTextModelId: String = "",
     val conversations: List<CloudConversationSummary> = emptyList(),
+    val workspaces: List<CloudWorkspace>? = null,
+    val workspaceFilterId: String = "",
+    val workspaceFiles: Boolean = false,
+    val workspaceGit: Boolean = false,
+    val workspaceRun: Boolean = false,
+    val workspaceSchedules: Boolean = false,
+    val workspaceSchedulePush: Boolean = false,
+    val scheduleEnabled: Boolean = false,
+    val scheduleUnread: Map<String, Int> = emptyMap(),
+    val scheduleRefreshFailed: Boolean = false,
+    val conversationOffset: Int? = null,
+    val conversationsFailed: Boolean = false,
+    val workspaceSaving: Boolean = false,
+    val activeDetails: CloudConversationSummary? = null,
     val activeConversationId: String? = null,
     val messages: List<CloudMessage> = emptyList(),
     val streaming: Boolean = false,
@@ -278,13 +298,19 @@ data class CloudState(
     val resourcesError: String? = null,
     val draftText: String = "",
     val draftAttachments: List<PromptAttachment> = emptyList(),
+    val workspaceAttachments: Map<String, CloudAttachment> = emptyMap(),
     val preparingDraft: Boolean = false,
     val lastErrorIsQuota: Boolean = false,
+    val turnFailure: CloudTurnFailure? = null,
     val agentMode: CloudAgentMode = CloudAgentMode.Agent,
     val mediaOptions: CloudMediaOptions = CloudMediaOptions(),
     val webSearchEnabled: Boolean = true,
     val error: String? = null,
 ) {
+    val activeChat get() = activeDetails?.takeIf { it.id == activeConversationId }
+        ?: conversations.firstOrNull { !loadingMessages && it.id == activeConversationId }
+    val activeWorkspaceId get() = if (activeConversationId == null) workspaceFilterId else activeChat?.workspaceId.orEmpty()
+
     val textModels: List<CloudModelOption>
         get() = models.filter { it.category == "text" }
 
@@ -489,7 +515,10 @@ data class CloudResourceAsset(
     val durationSeconds: Int = 0,
     val createdAt: Long = 0L,
     val deletable: Boolean = false,
-)
+) {
+    /** A project link protects the original from deletion without making it an inline message. */
+    val hasOriginal get() = deletable || id.startsWith("casset_")
+}
 
 data class CloudResourceListResult(
     val assets: List<CloudResourceAsset> = emptyList(),

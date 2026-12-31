@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -41,6 +42,12 @@ import org.astravia.android.resources.chat_export_title
 import org.astravia.android.resources.chat_export_description
 import org.astravia.android.resources.chat_export_untitled
 import org.astravia.android.resources.chat_export_file
+import org.astravia.android.resources.chat_export_picker
+import org.astravia.android.resources.chat_export_html
+import org.astravia.android.resources.chat_media_image
+import org.astravia.android.resources.chat_export_html_file
+import org.astravia.android.resources.chat_export_html_description
+import org.astravia.android.resources.chat_export_markdown
 import org.astravia.android.resources.chat_export_share
 import org.astravia.android.resources.chat_export_loading
 import org.astravia.android.resources.chat_export_empty
@@ -54,7 +61,7 @@ import org.astravia.android.resources.timeline_question
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 
-private data class MarkdownDocument(val markdown: String, val preview: List<String>)
+private data class ExportDocument(val content: String, val preview: List<String>)
 
 @Composable
 internal fun ChatExportDialog(
@@ -63,22 +70,30 @@ internal fun ChatExportDialog(
     actions: WorkActions,
     onDismiss: () -> Unit,
     export: FileExport = rememberFileExport(),
+    htmlAvailable: Boolean = false,
 ) {
     val heading = title?.trim()?.takeIf { it.isNotEmpty() } ?: stringResource(Res.string.chat_export_untitled)
+    val imageLabel = stringResource(Res.string.chat_media_image)
     val question = stringResource(Res.string.timeline_question)
     val answer = stringResource(Res.string.timeline_answer)
-    val fileName = stringResource(Res.string.chat_export_file)
+    var html by remember(sessionId, htmlAvailable) { mutableStateOf(false) }
+    val fileName = stringResource(if (html) Res.string.chat_export_html_file else Res.string.chat_export_file)
     val scope = rememberCoroutineScope()
-    var attempt by remember(sessionId) { mutableIntStateOf(0) }
-    var document by remember(sessionId, attempt) { mutableStateOf<MarkdownDocument?>(null) }
-    var problem by remember(sessionId, attempt) { mutableStateOf<StringResource?>(null) }
+    var attempt by remember(sessionId, html) { mutableIntStateOf(0) }
+    var document by remember(sessionId, attempt, html) { mutableStateOf<ExportDocument?>(null) }
+    var problem by remember(sessionId, attempt, html) { mutableStateOf<StringResource?>(null) }
     var sharing by remember(sessionId) { mutableStateOf(false) }
-    LaunchedEffect(sessionId, attempt) {
+    LaunchedEffect(sessionId, attempt, html) {
         try {
-            val chat = actions.exportChat(sessionId)
-            document = withContext(Dispatchers.Default) {
-                val markdown = chat.markdown(heading, question, answer)
-                MarkdownDocument(markdown, textPreview(markdown))
+            document = if (html) {
+                val chat = actions.exportHtml(sessionId)
+                withContext(Dispatchers.Default) { ExportDocument(chat.source, textPreview(chat.preview(imageLabel))) }
+            } else {
+                val chat = actions.exportChat(sessionId)
+                withContext(Dispatchers.Default) {
+                    val markdown = chat.markdown(heading, question, answer)
+                    ExportDocument(markdown, textPreview(markdown))
+                }
             }
         } catch (error: CancellationException) {
             throw error
@@ -95,10 +110,21 @@ internal fun ChatExportDialog(
         ) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(Res.string.chat_export_title), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                    Text(stringResource(if (htmlAvailable) Res.string.chat_export_picker else Res.string.chat_export_title), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
                     TextButton(onClick = onDismiss, modifier = Modifier.testTag("export.close")) { Text(stringResource(Res.string.close)) }
                 }
-                Text(stringResource(Res.string.chat_export_description), style = MaterialTheme.typography.bodySmall)
+                if (htmlAvailable) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(selected = !html, onClick = { html = false }, enabled = !sharing,
+                            label = { Text(stringResource(Res.string.chat_export_markdown)) }, modifier = Modifier.testTag("export.markdown"))
+                        FilterChip(selected = html, onClick = { html = true }, enabled = !sharing,
+                            label = { Text(stringResource(Res.string.chat_export_html)) }, modifier = Modifier.testTag("export.html"))
+                    }
+                }
+                Text(
+                    stringResource(if (html) Res.string.chat_export_html_description else Res.string.chat_export_description),
+                    style = MaterialTheme.typography.bodySmall,
+                )
                 problem?.let {
                     Text(stringResource(it), color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("export.problem"))
                 }
@@ -110,7 +136,7 @@ internal fun ChatExportDialog(
                         LinearProgressIndicator(Modifier.fillMaxWidth())
                         Text(stringResource(Res.string.chat_export_loading))
                     }
-                    current.markdown.isEmpty() -> Text(stringResource(Res.string.chat_export_empty))
+                    current.content.isEmpty() -> Text(stringResource(Res.string.chat_export_empty))
                     else -> {
                         LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("export.preview")) {
                             items(current.preview) { Text(it, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall) }
@@ -121,8 +147,8 @@ internal fun ChatExportDialog(
                                 problem = null
                                 scope.launch {
                                     try {
-                                        val data = withContext(Dispatchers.Default) { current.markdown.encodeToByteArray() }
-                                        if (!export.share(fileName, "text/markdown", data)) problem = Res.string.chat_export_share_failed
+                                        val data = withContext(Dispatchers.Default) { current.content.encodeToByteArray() }
+                                        if (!export.share(fileName, if (html) "text/html" else "text/markdown", data)) problem = Res.string.chat_export_share_failed
                                     } finally {
                                         sharing = false
                                     }

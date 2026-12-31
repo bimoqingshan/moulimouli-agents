@@ -2,6 +2,7 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { getEnvApiKey, getOAuthProvider } from "@astravia/ai";
 import { getAgentDir } from "@astravia/coding-agent/config";
 import {
 	AuthStorage,
@@ -48,6 +49,16 @@ export function getOrCreateSharedModelRuntime(): CodingAgentModelRuntime {
 	sharedModelRuntime = runtime;
 	logSharedModelLoadIssues(runtime);
 	return runtime;
+}
+
+/** Checks credentials outside models.json without resolving provider-supplied configuration values. */
+export function hasSharedModelProviderAccess(provider: string): boolean {
+	return Boolean(
+		sharedModelRuntime?.getRemoteProviders().has(provider) ||
+			sharedModelAuth?.has(provider) ||
+			getOAuthProvider(provider) ||
+			getEnvApiKey(provider),
+	);
 }
 
 export function refreshSharedModelRuntime(): void {

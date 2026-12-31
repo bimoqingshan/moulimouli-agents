@@ -9,6 +9,7 @@ import kotlin.test.assertTrue
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -168,18 +169,126 @@ internal class FakeCloudApi : CloudApi {
     var lastReasoningEffort: CloudReasoningEffort = CloudReasoningEffort.Auto
     var lastAgentMode: CloudAgentMode? = null
     var lastTruncatedFromId: String? = null
+    var lastForkedFromId: String? = null
+    var beforeFork: (suspend () -> Unit)? = null
+    var cancelFails = false
+    val cancelledAssistantIds = mutableListOf<String>()
     var simulateAgent404: Boolean = false
     var agentEventsToEmit: List<CloudAgentEvent> = emptyList()
 
-    override suspend fun listConversations(serverUrl: String, accessToken: String, query: String): List<CloudConversationSummary> =
-        if (query.isBlank()) {
-            createdConversations.toList()
-        } else {
-            createdConversations.filter { it.title.contains(query, ignoreCase = true) }
-        }
+    override suspend fun cancelCloudAgentRun(serverUrl: String, accessToken: String, assistantMessageId: String): String {
+        cancelledAssistantIds += assistantMessageId
+        if (cancelFails) throw CloudApiException(503, 50300, "Offline")
+        return "cancelled"
+    }
 
-    override suspend fun createConversation(serverUrl: String, accessToken: String, model: String, title: String, systemPrompt: String): CloudConversationSummary =
-        CloudConversationSummary(id = "conv-${createdConversations.size + 1}", title = title, model = model).also { createdConversations += it }
+    var spaces: MutableList<CloudWorkspace>? = null
+    var workspaceFiles = false
+    var workspaceGit = false
+    var workspaceRun = false
+    var deletedGit = false
+    val pageQueries = mutableListOf<Pair<String, Int>>()
+    var pageHandler: (suspend (String, Int) -> CloudConversationPage)? = null
+    var createHandler: (suspend (String) -> CloudConversationSummary)? = null
+    val agentSpaces = mutableListOf<String>()
+
+    override suspend fun listConversations(
+        serverUrl: String, accessToken: String, query: String, workspaceId: String, offset: Int,
+    ): CloudConversationPage {
+        pageQueries += workspaceId to offset
+        pageHandler?.let { return it(workspaceId, offset) }
+        val matches = createdConversations.filter {
+            (workspaceId.isEmpty() || it.workspaceId == workspaceId) && it.title.contains(query, ignoreCase = true)
+        }
+        return CloudConversationPage(matches.drop(offset).take(CLOUD_CHAT_PAGE_SIZE), spaces?.toList(), workspaceFiles, workspaceGit, workspaceRun)
+    }
+
+    override suspend fun saveWorkspace(serverUrl: String, accessToken: String, change: CloudWorkspaceChange.Save): CloudWorkspace {
+        val catalog = checkNotNull(spaces)
+        val previous = change.original
+        val old = catalog.firstOrNull { it.id == previous?.id }
+        if (old != previous) throw CloudApiException(409, 40900, "changed")
+        val row = CloudWorkspace(previous?.id ?: "space-" + catalog.size, change.name.trim(), change.instructions.trim(),
+            (previous?.revision ?: 0) + 1, 1, 2)
+        catalog.removeAll { it.id == row.id }
+        catalog.add(row)
+        return row
+    }
+
+    override suspend fun deleteWorkspace(serverUrl: String, accessToken: String, workspace: CloudWorkspace, deleteFiles: Boolean, deleteGit: Boolean): Boolean {
+        deletedGit = deleteGit && deleteFiles
+        if (spaces?.remove(workspace) != true) return false
+        createdConversations.indices.forEach { i ->
+            val row = createdConversations[i]
+            if (row.workspaceId == workspace.id) createdConversations[i] = row.copy(workspaceId = "")
+        }
+        return true
+    }
+
+    var fileList: suspend () -> List<CloudWorkspaceFile> = { emptyList() }
+    override suspend fun listWorkspaceFiles(serverUrl: String, accessToken: String, workspaceId: String) = fileList()
+    override suspend fun readWorkspaceFile(serverUrl: String, accessToken: String, workspaceId: String, fileId: String): CloudWorkspaceFileDetail =
+        error("Unexpected file read")
+    override suspend fun saveWorkspaceFile(serverUrl: String, accessToken: String, workspaceId: String, change: CloudFileSave): CloudWorkspaceFile =
+        error("Unexpected file write")
+    override suspend fun deleteWorkspaceFile(serverUrl: String, accessToken: String, file: CloudWorkspaceFile): Boolean =
+        error("Unexpected file deletion")
+
+    override suspend fun runWorkspaceScript(
+        serverUrl: String, accessToken: String, workspaceId: String, fileId: String, revision: Int,
+        stdin: String, files: List<CloudRunInput>,
+    ): CloudRunResult = error("Unexpected script execution")
+
+    override suspend fun schedulePushStatus(serverUrl: String, accessToken: String, route: String): CloudSchedulePushStatus =
+        error("Unexpected schedule registration lookup")
+    override suspend fun registerSchedulePush(
+        serverUrl: String, accessToken: String, route: String, token: String, language: String,
+    ): CloudSchedulePushStatus = error("Unexpected schedule registration")
+    override suspend fun removeSchedulePush(serverUrl: String, accessToken: String, route: String): CloudSchedulePushStatus =
+        error("Unexpected schedule notification removal")
+
+    var reminders: suspend () -> CloudScheduleReminders = { error("Unexpected reminder request") }
+    override suspend fun scheduleReminders(serverUrl: String, accessToken: String) = reminders()
+
+    override suspend fun listSchedules(serverUrl: String, accessToken: String, workspaceId: String): List<CloudSchedule> = error("Unexpected schedule call")
+    override suspend fun createSchedule(
+        serverUrl: String, accessToken: String, workspaceId: String, name: String, fileId: String, fileRevision: Int,
+        stdin: String, files: List<CloudRunInput>, cycle: String, nextAt: Long,
+    ): CloudSchedule = error("Unexpected schedule call")
+    override suspend fun updateSchedule(
+        serverUrl: String, accessToken: String, workspaceId: String, scheduleId: String, revision: Int, nextAt: Long?,
+    ): CloudSchedule = error("Unexpected schedule call")
+    override suspend fun deleteSchedule(serverUrl: String, accessToken: String, workspaceId: String, scheduleId: String, revision: Int): Boolean = error("Unexpected schedule call")
+    override suspend fun listScheduleRuns(serverUrl: String, accessToken: String, workspaceId: String, scheduleId: String): List<CloudScheduleRun> = error("Unexpected schedule call")
+    override suspend fun markScheduleRead(serverUrl: String, accessToken: String, workspaceId: String, scheduleId: String, runId: String): Boolean = error("Unexpected schedule call")
+
+    override suspend fun workspaceGit(serverUrl: String, accessToken: String, workspaceId: String): CloudGitStatus =
+        error("Unexpected Git status")
+    override suspend fun workspaceGitCommit(serverUrl: String, accessToken: String, workspaceId: String, oid: String): CloudGitCommitDetail =
+        error("Unexpected Git history")
+    override suspend fun workspaceGitChange(
+        serverUrl: String, accessToken: String, workspaceId: String, path: String, snapshot: String?, oid: String?,
+    ): CloudGitChangeDetail = error("Unexpected Git change")
+    override suspend fun commitWorkspaceGit(
+        serverUrl: String, accessToken: String, workspaceId: String, snapshot: String, message: String,
+    ): CloudGitCommit = error("Unexpected Git commit")
+    override suspend fun workspaceGitBundle(serverUrl: String, accessToken: String, workspaceId: String, head: String): ByteArray =
+        error("Unexpected Git export")
+
+    override suspend fun moveConversation(
+        serverUrl: String, accessToken: String, change: CloudWorkspaceChange.Move,
+    ): CloudConversationSummary {
+        val idx = createdConversations.indexOfFirst { it.id == change.chat.id }
+        val row = createdConversations[idx]
+        if (row.workspaceId != change.chat.workspaceId) throw CloudApiException(409, 40900, "changed")
+        return row.copy(workspaceId = change.workspaceId).also { createdConversations[idx] = it }
+    }
+
+    override suspend fun createConversation(
+        serverUrl: String, accessToken: String, model: String, title: String, systemPrompt: String, workspaceId: String,
+    ): CloudConversationSummary =
+        (createHandler?.invoke(workspaceId) ?: CloudConversationSummary(id = "conv-${createdConversations.size + 1}",
+            title = title, model = model, workspaceId = workspaceId)).also { createdConversations += it }
 
     override suspend fun getConversation(serverUrl: String, accessToken: String, conversationId: String): Pair<CloudConversationSummary, List<CloudMessage>> =
         createdConversations.first { it.id == conversationId } to appendedMessages.toList()
@@ -217,6 +326,25 @@ internal class FakeCloudApi : CloudApi {
         return createdConversations.first { it.id == conversationId }.copy(messageCount = appendedMessages.size)
     }
 
+    override suspend fun forkConversation(
+        serverUrl: String,
+        accessToken: String,
+        conversationId: String,
+        fromMessageId: String,
+    ): Pair<CloudConversationSummary, List<CloudMessage>> {
+        lastForkedFromId = fromMessageId
+        beforeFork?.invoke()
+        val source = createdConversations.first { it.id == conversationId }
+        val branch = source.copy(id = "fork-${createdConversations.size + 1}", messageCount = 0, lastMessagePreview = "")
+        createdConversations += branch
+        val history = appendedMessages.filter { it.conversationId == conversationId }
+        val index = history.indexOfFirst { it.id == fromMessageId }
+        val messages = history.take(index).mapIndexed { offset, message ->
+            message.copy(id = "${branch.id}-$offset", conversationId = branch.id)
+        }
+        return branch.copy(messageCount = messages.size, lastMessagePreview = messages.lastOrNull()?.content.orEmpty()) to messages
+    }
+
     override suspend fun listOnlineDesktops(serverUrl: String, accessToken: String): List<CloudOnlineDesktop> = emptyList()
 
     override suspend fun requestDesktopPair(serverUrl: String, accessToken: String, targetDeviceId: String, mobileDeviceId: String, mobileDeviceName: String, mobileIdentityKey: String): CloudPairRequestState =
@@ -243,6 +371,7 @@ internal class FakeCloudApi : CloudApi {
     }
 
     var agentStreamHandler: (suspend (conversationId: String?, userMessageId: String, assistantMessageId: String, onEvent: (CloudAgentEvent) -> Unit) -> Unit)? = null
+    var agentHistory = emptyList<CloudMessage>()
     var lastUserMessageId: String = ""
     var lastAssistantMessageId: String = ""
 
@@ -259,8 +388,11 @@ internal class FakeCloudApi : CloudApi {
         mediaOptions: CloudMediaOptions,
         userMessageId: String,
         assistantMessageId: String,
+        workspaceId: String,
         onEvent: (CloudAgentEvent) -> Unit,
     ) {
+        agentSpaces += workspaceId
+        agentHistory = messages
         lastSystemPrompt = systemPrompt
         lastReasoningEffort = reasoningEffort
         sentFiles = messages.last().attachments
@@ -338,7 +470,7 @@ class CloudChatStoreTest {
         assertEquals(listOf(true, true, false), listOf(pdf, notes, memo).map { it.requiresCloudUpload })
         store.setDraftText("Review")
         assertEquals(0, store.addDraftAttachments(listOf(pdf)))
-        assertEquals(0, store.stageShareForCloud(IncomingShare("also", listOf(notes, memo))))
+        assertTrue(store.stageShareForCloud(IncomingShare("also", listOf(notes, memo))))
         assertEquals(CloudDraftResult.NoModel, store.sendDraft())
         assertTrue(api.uploaded.isEmpty())
         api.available = true
@@ -636,7 +768,9 @@ class CloudChatStoreTest {
         store.regenerateFrom(assistantId)
         runCurrent()
         advanceUntilIdle()
-        assertEquals(firstUserId, api.lastTruncatedFromId)
+        assertEquals(firstUserId, api.lastForkedFromId)
+        assertEquals(null, api.lastTruncatedFromId)
+        assertTrue(api.createdConversations.any { it.id.startsWith("fork-") })
 
         val md = store.exportConversationMarkdown()
         assertTrue(md.contains("## User"))
@@ -717,6 +851,104 @@ class CloudChatStoreTest {
         runCurrent()
         advanceUntilIdle()
         assertEquals("Hello world", store.state.value.messages.last().content)
+    }
+
+    @Test
+    fun editingBranchesFromTheSelectedPromptAndPreservesTheOriginalAfterFailure() = runTest {
+        val api = FakeCloudApi()
+        val store = CloudChatStore(secrets = SettingsSecretStore(MapSettings()), settings = MapSettings(), api = api, scope = this)
+        store.login("alice", "Pass123456!")
+        runCurrent()
+        advanceUntilIdle()
+        store.sendMessage("First")
+        advanceUntilIdle()
+        store.sendMessage("Second")
+        advanceUntilIdle()
+        val sourceId = store.state.value.activeConversationId
+        val original = store.state.value.messages
+        val second = original.last { it.role == "user" }
+        api.beforeFork = { throw CloudApiException(503, 50300, "Offline") }
+        store.editAndResend(second.id, "Edited")
+        advanceUntilIdle()
+        assertEquals(CloudTurnFailure.Fork, store.state.value.turnFailure)
+        assertEquals(sourceId, store.state.value.activeConversationId)
+        assertEquals(original, store.state.value.messages)
+        api.beforeFork = null
+        store.editAndResend(second.id, "Edited")
+        store.editAndResend(second.id, "Duplicate")
+        assertFalse(store.sendMessage("Concurrent"))
+        advanceUntilIdle()
+        assertEquals(2, api.createdConversations.size)
+        assertTrue(sourceId != store.state.value.activeConversationId)
+        assertEquals(listOf("First", "Edited"), store.state.value.messages.filter { it.role == "user" }.map { it.content })
+        assertTrue(api.agentHistory.first().id != original.first().id)
+        assertEquals(original.map { it.id }, api.appendedMessages.filter { it.conversationId == sourceId }.map { it.id })
+    }
+
+    @Test
+    fun stoppingCloudAgentCancelsTheServerRun() = runTest {
+        val api = FakeCloudApi().apply {
+            agentStreamHandler = { _, _, _, emit ->
+                emit(CloudAgentEvent.Text("Partial"))
+                awaitCancellation()
+            }
+        }
+        val store = CloudChatStore(secrets = SettingsSecretStore(MapSettings()), settings = MapSettings(), api = api, scope = this)
+        store.login("alice", "Pass123456!")
+        runCurrent()
+        advanceUntilIdle()
+        store.sendMessage("Long task")
+        runCurrent()
+        val assistantId = api.lastAssistantMessageId
+        assertTrue(assistantId.isNotBlank())
+        store.stopStreaming()
+        store.stopStreaming()
+        assertFalse(store.state.value.streaming)
+        assertFalse(store.state.value.messages.last().streaming)
+        assertEquals("Partial", store.state.value.messages.last().content)
+        advanceUntilIdle()
+        assertEquals(listOf(assistantId), api.cancelledAssistantIds)
+        assertTrue(api.appendedMessages.isEmpty())
+    }
+
+    @Test
+    fun stoppingBeforeStartAllowsTheNextTurnAndSurfacesUnconfirmedCancellation() = runTest {
+        val api = FakeCloudApi()
+        val store = CloudChatStore(secrets = SettingsSecretStore(MapSettings()), settings = MapSettings(), api = api, scope = this)
+        store.login("alice", "Pass123456!")
+        runCurrent()
+        advanceUntilIdle()
+        store.sendMessage("Stop before the task starts")
+        store.stopStreaming()
+        assertFalse(store.state.value.streaming)
+        api.agentStreamHandler = { _, _, _, _ -> awaitCancellation() }
+        api.cancelFails = true
+        assertTrue(store.sendMessage("Next task"))
+        runCurrent()
+        store.stopStreaming()
+        advanceUntilIdle()
+        assertEquals(CloudTurnFailure.Stop, store.state.value.turnFailure)
+        assertEquals(listOf(api.lastAssistantMessageId), api.cancelledAssistantIds)
+        assertFalse(store.state.value.streaming)
+    }
+
+    @Test
+    fun cancellationDoesNotUseCredentialsFromAnotherAccount() = runTest {
+        val api = FakeCloudApi().apply {
+            agentStreamHandler = { _, _, _, _ -> awaitCancellation() }
+        }
+        val store = CloudChatStore(secrets = SettingsSecretStore(MapSettings()), settings = MapSettings(), api = api, scope = this)
+        store.login("alice", "Pass123456!")
+        runCurrent()
+        advanceUntilIdle()
+        store.sendMessage("Long task")
+        runCurrent()
+        store.stopStreaming()
+        store.signOut()
+        store.login("bob", "Pass123456!")
+        advanceUntilIdle()
+        assertTrue(api.cancelledAssistantIds.isEmpty())
+        assertTrue(store.state.value.authenticated)
     }
 
     @Test

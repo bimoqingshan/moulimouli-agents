@@ -379,6 +379,125 @@ MouliMouli / Astravia 不只调用传统 Chat Completions，对接 New API 时�
 
 ---
 
+### 4.6 独立云端工作空间
+
+以下路径相对于 `/api/v1`，沿用云聊登录态、JSON 响应外层和 Agent 流式协议。所有数据均按当前账号隔离。客户端是否展示空间入口以会话列表是否返回 `workspaces` 数组为准，空数组表示可创建。详见[同步与迁移决策](../adr/0264-cloud-agent-workspaces.md)。
+
+| 请求 | 请求与返回数据 |
+| --- | --- |
+| `GET /cloud-chats?include_workspaces=1&limit=50&offset=0` | 返回 `conversations` 和 `workspaces`。可附加 `workspace_id` 筛选空间，可附加 `q` 搜索。省略空间筛选时返回全部归属。 |
+| `POST /cloud-workspaces` | 提交 `name`、可选 `instructions`。返回空间对象，包含 `id`、`name`、`instructions`、从 1 开始的 `revision` 以及毫秒时间戳 `created_at`、`updated_at`。 |
+| `PATCH /cloud-workspaces/:id` | 提交 `name`、`instructions` 和当前 `revision`。清空指令传空字符串。成功后返回更新的空间与递增后的版本。 |
+| `DELETE /cloud-workspaces/:id?revision=N` | 返回 `deleted: true`，在事务内移出所有会话，保留消息及原有排序。含文件时还需确认并附加 `&delete_files=true`，含 Git 历史时需确认并附加 `&delete_git=true`，详见下文。 |
+| `POST /cloud-chats` | 可指定 `workspace_id`。会话摘要中的此字段缺失或为空表示未归入空间。 |
+| `PATCH /cloud-chats/:id` | 单独提交 `workspace_id` 和 `previous_workspace_id` 移动会话。空字符串表示无归属。返回更新后的会话摘要。 |
+| `POST /cloud-chats/:id/fork` | 提交 `from_message_id`，创建一个包含目标消息之前历史的新会话并返回 `conversation` 与复制后的 `messages`。源会话及其后续消息保持不变，新会话继承原空间、模型和提示词，复制消息使用新的 ID。 |
+| `POST /cloud-agent/runs` | 已归入空间的会话需要同时提交 `conversation_id` 与 `workspace_id`。服务端核对归属并在本轮加入共享指令。客户端不得把它复制到会话提示词里。 |
+| `POST /cloud-agent/runs/:assistant_message_id/cancel` | 取消当前账号的后台 Agent 任务。返回值在 `data.status` 中。任务已停止时为 `cancelled`，发送取消信号后等待 2 秒仍未结束时为 `cancelling`，已完成、未知、跨账号或重复取消时为 `already_finished`。 |
+
+只有启动时同时传入 `conversation_id` 和 `assistant_message_id` 的后台任务支持显式取消。同一账号重复启动仍在运行的同一 `assistant_message_id` 会返回 HTTP 409。关闭 SSE 连接不会取消后台任务。显式取消后，服务端保留已生成的内容，仍连接的客户端会收到一次 `done` 事件，其中 `finish_reason` 为 `cancelled`。已提交给外部服务的异步媒体任务可能继续执行。
+
+取消注册表只保存在启动任务的服务进程内。多实例部署需将启动和取消请求路由到同一进程。请求到达其他进程时会返回 `already_finished`，原进程中的任务可能仍在运行。
+
+名称去除首尾空白后为 1 至 80 个 Unicode 码点，不含控制字符。指令去除首尾空白后最多 8000 个码点。请求错误返回 HTTP 400，资源不存在或不属于本账号返回 404，空间版本冲突或会话归属已变化返回 409。冲突后刷新并由用户决定下一步，不自动重放任务。
+
+### 4.7 云端项目文件
+
+`GET /cloud-chats?include_workspaces=1` 在 `data` 中返回 `workspace_files: true` 才显示文件入口。以下路径相对于 `/api/v1/cloud-workspaces/:id/files`，沿用云聊账号认证。列表只含元数据，详情仅在用户选择文件后读取。见[项目文件决策](../adr/0265-cloud-workspace-files.md)。
+
+| 请求 | 请求与返回数据 |
+| --- | --- |
+| GET 集合 | 返回 `files` 摘要数组，按路径排序。 |
+| POST 集合 | 提交 `path`，并提供 `content` 或 `asset_id` 其中一个。返回新摘要。 |
+| `GET /:fid` | 返回 `file` 摘要与 `content` 字符串（可为空），或 `file` 与 `attachment`。原件附件包含 `asset_id`、新签发的 `asset_url`、`name`、`kind`、`mime_type`、`size_bytes` 及适用的 `text_content`、`text_status`。 |
+| `PATCH /:fid` | 提交当前 `revision`，并提供新 `path` 或 `content`，可同时修改。引用只能改路径。返回版本加一后的摘要。 |
+| `DELETE /:fid?revision=N` | 移除文本或引用，返回 `deleted: true`。 |
+
+摘要字段为 `id`、`workspace_id`、`path`、`kind`（`text` 或 `asset`）、`mime_type`、`size_bytes`、`revision`（从 1 开始）和毫秒时间戳 `created_at`、`updated_at`。引用另含 `asset_id`。文件与空间各自维护版本。可编辑文本保留空白，最多 120000 个 UTF-8 字节，禁止 NUL。路径以 `/` 分段，各段至多 120 字节，总计至多 240 字节。禁止空段、段首尾空白、反斜杠、控制字符以及独立的 `.`、`..` 段。目录从路径推导。相同路径与文件占用目录前缀均视为冲突，区分大小写。
+
+输入无效返回 HTTP 400，缺失或跨账号访问返回 404。HTTP 409 中，`40900` 表示版本已变化，`40901` 表示路径冲突，`40902` 表示删除含文件的空间时缺少确认，`40903` 表示原件仍被引用。原件通过 `POST /cloud-assets` 上传或从云资源库选取，`casset_` 标识原件，`msgatt:` 标识内联消息。仍被引用的原件返回 `deletable: false`。确认删除空间时同时删除文本与引用，保留原件和会话。用户主动加入草稿并发送后，沿用消息附件协议。
+
+### 4.8 云端 Git
+
+`GET /cloud-chats?include_workspaces=1` 同时返回 `workspace_files: true` 与 `workspace_git: true` 时启用入口。全部调用使用云聊登录态，服务端校验工作空间归属。以下记 `B = /api/v1/cloud-workspaces/:id/git`。除仓库包外，响应均沿用 JSON 外层。详见[历史存储与兼容性](../adr/0266-cloud-workspace-git.md)。
+
+| 请求 | 请求与返回数据 |
+| --- | --- |
+| `GET B` | 返回 `head`（首次提交前为空字符串）、`snapshot`（客户端按不透明值处理）、`changes`、`excluded_assets`（排除的引用数）和按新到旧排列的 `history`。不含文件正文。 |
+| `GET B/change?path=…&snapshot=…` | 查看待提交变更。将 `snapshot` 换成 `oid` 可查看一次历史提交中的变更。两者必须且只能指定一项。路径按单个查询参数编码。返回变更摘要与适用的 `before`、`after` 字符串。缺失的一侧表示当时文件不存在，空字符串表示空文件。 |
+| `POST B/commits` | 提交已审阅的 `snapshot` 与 `message`，提交说明去首尾空白后为 1 到 200 个 Unicode 码点，不能含控制字符。原子提交所有已保存的文本变更，返回新提交摘要。 |
+| `GET B/commits/:oid` | 返回 `commit` 与 `changes`。 |
+| `GET B/bundle?head=…` | 按用户确认的最新提交导出完整历史，响应为 `application/x-git-bundle`，文件名 `workspace.bundle`。v2 包含 `refs/heads/main` 和 `HEAD`，最大 30 MiB。失败仍按 JSON 返回。 |
+
+变更摘要含 `path`、`status`（`added`、`modified`、`deleted`）。提交摘要含 `oid`（40 位小写十六进制）、`parent`（首次为空）、`sequence`（从 1 开始）、`message`、`created_at`（毫秒）与 `changed`（路径数）。主分支固定为 `main`。不应用 `.gitignore`，文件路径按 UTF-8 字节比较。
+
+受阻时 `GET B` 继续返回 200、真实历史和引用数，`snapshot` 为空字符串，`changes` 为空数组。`blocked_reason=invalid_path` 附首个 `blocked_path`，`blocked_reason=too_large` 表示超过文本数量或容量上限。此时隐藏提交入口，仍允许查看历史、导出。正常状态不发送这两个字段。
+
+非法输入或没有变更的提交返回 HTTP 400，不存在或跨账号返回 404。快照或导出目标已变化时返回 HTTP 409、业务码 `40900`，必须重新审阅。删除有历史的空间未确认时返回 `40904`。超限提交返回 HTTP 413。删除工作空间内文本不会改写历史，删除工作空间与注销账号均清理其历史。
+
+### 4.9 云端脚本运行
+
+当 `GET /cloud-chats?include_workspaces=1` 同时返回 `workspace_files: true` 和 `workspace_run: true` 时显示运行入口。旧服务或未配置运行器时隐藏。启用与回退见[脚本运行决策](../adr/0267-cloud-workspace-scripts.md)。
+
+`POST /api/v1/cloud-workspaces/:id/files/:fid/run` 使用云聊登录态。路径指定已保存的脚本，正文示例如下。
+
+```json
+{
+  "revision": 2,
+  "stdin": "合计",
+  "files": [{ "id": "input-file-id", "revision": 3 }]
+}
+```
+
+- 主文件必须是当前用户在该工作空间中的普通文本，后缀为 `.js` 或 `.ts`，大小写不限，排除 `.d.ts`。脚本内容来自服务端。每个修订号均为正整数。
+- `stdin` 可省略，默认为空字符串，限 16384 个 UTF-8 字节且不得含空字符。`files` 可省略，最多四个同空间的其他文本，ID 不可重复。请求体上限 128 KiB。执行时 `files["data/数量.txt"]` 提供所选路径的文本，未选路径取值为 `undefined`。
+- HTTP 200 时，`data` 含 `file_id`、`revision`、`status`、`stdout`、`stderr`、布尔值 `truncated` 和毫秒耗时 `duration_ms`。状态为 `ok`、`compile_error`、`runtime_error`、`timeout` 或 `memory_limit`。后四项表示脚本未成功完成。两路原文输出共限 65536 个 UTF-8 字节。运行时间上限 5 秒，耗时包含进程启动和回收。
+- 参数或类型非法返回 400，登录失效返回 401，文件不存在或不属于当前账号和空间返回 404，版本变化返回 409（`40900`）。并发已满或触发限速返回 429，未启用或无法启动返回 503，运行器进程或协议错误返回 500。收到中断或不确定结果后不自动重跑。
+- 运行不会直接保存结果。另存使用普通新建文本接口，受同一套路径和内容限制。输入、标准输出、错误输出不会自动进入云聊。
+
+### 4.10 云端脚本定时任务
+
+在 `GET /cloud-chats?include_workspaces=1` 中，`workspace_schedules: true` 表示支持管理计划，`schedule_enabled: true` 表示可以创建或重新启用。`schedule_unread` 按空间 ID 返回有未读结果的数量，例 `{"cws_example":2}`。关闭调度后仍给有任务的用户返回管理入口。未返回能力时隐藏入口。
+
+前台更新未读数用已登录的 `GET /api/v1/cloud-schedule-reminders`，返回的 `data` 只包含 `workspace_schedules`、`schedule_enabled` 和 `schedule_unread`，即使关闭且没有任务也会分别返回 `false`、`false`、`{}`。不读取或返回会话、指令和脚本输出。
+
+以下 `B = /api/v1/cloud-workspaces/:id/schedules`。均沿用云聊登录态和 JSON 外层。所有时间均为 Unix 毫秒，文件版本和任务版本独立。详见[调度、结果保留与迁移](../adr/0268-cloud-workspace-schedules.md)。
+
+| 请求 | 请求体及返回的 `data` |
+| --- | --- |
+| `GET B` | `{items: Schedule[]}`，按创建时间从新到旧。 |
+| `POST B` | 提交 `name`、`file_id`、`file_revision`、`stdin`、`files`、`cycle`、`next_at`，返回已启用的 Schedule。 |
+| `PATCH B/:sid` | 提交 `revision` 与 `state`。暂停用 `paused`，恢复或重新安排用 `active` 并提供新的 `next_at`。返回 Schedule。 |
+| `DELETE B/:sid?revision=N` | 同时删除任务和它的所有记录，返回 `{deleted:true}`。 |
+| `GET B/:sid/runs` | `{items: Run[]}`，按执行顺序从新到旧，最多 20 条。读取列表不更改未读状态。 |
+| `POST B/:sid/runs/:rid/read` | 提交 `{}`，只标记该次结果已读，重复调用仍返回 `{read:true}`。 |
+
+- 创建时，`name` 去首尾空白后为 1 到 80 个 Unicode 码点，不含控制字符。脚本、`stdin` 和 `files` 使用 4.9 节限制。`file_revision` 指当前脚本版本，`files` 只提交 `id` 和 `revision`。`cycle` 为 `once`、`daily` 或 `weekly`，周期分别为单次、固定 24 小时或固定 7 天。`next_at` 必须晚于服务器当前时间。
+- Schedule 返回创建字段、`id`、`workspace_id`、主脚本 `path`、`state`、`started_at`、`created_at`、任务 `revision` 和未读数 `unread`。每个输入文件另含服务器确认的 `path`。仅 `active` 的 `next_at` 为下次计划时间。`running` 不可修改和删除。`paused` 与 `completed` 允许重新安排。
+- Run 含 `id`、`workspace_id`、`schedule_id`、`due_at`、`started_at`、布尔值 `unread` 和 4.9 节的 `status`、`stdout`、`stderr`、`duration_ms`、`truncated`。另有 `busy`（本次繁忙）、`stale`（文件缺失或版本变化）、`unavailable`（账号或运行器不可用）及 `interrupted`（执行中断）。后三种会暂停任务。脚本变更后需重新选择并新建任务。
+- 身份与空间归属、输入及限速错误沿用 4.9 节。HTTP 409 的业务码 `40900` 表示任务或文件版本冲突、状态不允许当前操作，`40905` 表示删除空间前必须先删除任务，`40906` 表示已达每空间 20 个任务的上限。关闭执行时创建、恢复或重新安排返回 503，管理和清理不受影响。
+
+### 4.11 云端定时任务系统通知
+
+`GET /api/v1/cloud-chats?include_workspaces=1` 的 `workspace_schedule_push: true` 表示提供通知登记接口。新开启需要同时支持 `workspace_schedules`。已登记的手机在调度关闭后仍可移除登记。缺少该字段时不自动登记。4.10 节的前台未读接口维持三个字段。
+
+以下路径均为 `/api/v1/cloud-schedule-push/:route/:platform`，要求云端登录态。手机生成的 `route` 为 `sp_` 加 32 位小写十六进制字符，`platform` 为 `ios` 或 `android`。成功时 `data` 只返回 `registered`（本账号是否登记）和 `delivery_enabled`（该平台服务端是否配置投递），不回显令牌。
+
+| 方法 | 行为 |
+| --- | --- |
+| GET | 查询本机地址。其他账号的地址与不存在的地址均显示未登记。 |
+| PUT | 请求体最多 4096 字节。提交 `token` 和 `language`（`en` 或 `zh`）。iOS 使用 32 至 512 位十六进制 APNs 令牌，服务端转为小写。Android 使用 1 至 512 个非空白可打印 ASCII 字符的 FCM 令牌，保留大小写。重新登记会更新版本，同平台同令牌只归最近登记的账号所有。 |
+| DELETE | 仅移除当前账号该地址和平台的登记，可重复调用，投递关闭时仍可使用。 |
+
+参数无效返回 400，缺少登录态返回 401。每个账号最多 10 台设备，超限为 409（`40907`），登记冲突为 409（`40908`）。平台未配置时 PUT 返回 503。部署和回退见[系统通知决策](../adr/0269-cloud-schedule-push.md)。
+
+调度器保存结果后发起投递。APNs 的 `cloudSchedule` 与 FCM 的 `data` 均含五个字符串字段。
+
+- `route` 与本机登记匹配。事件 `kind` 为 `schedule_completed` 或 `schedule_failed`。
+- `workspaceId`、`scheduleId`、`runId` 分别为 `cws_`、`csched_`、`crun_` 加 24 位小写十六进制字符。
+
+点击后按 4.10 节重新获取相应任务历史，读取匹配记录后才发起已读请求。通知无法授予访问权限。电脑的 `remote-alerts` 接口不接受这两种事件。
+
 ## 5. New API 映射模型与后续阶段路线图
 
 ### 5.1 推荐的 BFF ↔ New API 数据映射

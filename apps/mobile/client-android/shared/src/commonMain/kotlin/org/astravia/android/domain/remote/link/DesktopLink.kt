@@ -207,6 +207,7 @@ class DesktopLink(
         method: RemoteRequestMethod,
         payload: JsonElement? = null,
         sessionId: String? = null,
+        timeoutMs: Long = options.requestTimeoutMs,
     ): JsonElement? {
         val candidate = active
         if (candidate == null || !_snapshot.value.isUsable) throw LinkOfflineException()
@@ -222,7 +223,7 @@ class DesktopLink(
         if (connection.state.value != RemoteConnectionState.Online) throw LinkOfflineException()
         // Not taken as the latency: a request's round trip includes the desktop's work on it,
         // hundreds of milliseconds for a session list, which made the figure jump.
-        return connection.request(method, payload, sessionId)
+        return connection.request(method, payload, sessionId, timeoutMs)
     }
 
     private fun launchAttempt() {

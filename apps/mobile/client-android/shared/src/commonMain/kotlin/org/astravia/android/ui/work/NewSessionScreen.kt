@@ -110,7 +110,7 @@ fun NewSessionScreen(
     draft: PromptDraft,
     onDraftChange: (PromptDraft) -> Unit,
     initialTarget: ProjectScope.Target,
-    /** What a failed start had, put back so nothing typed or chosen is lost. */
+    /** The choices to reopen after a failed start. The view model has already restored the draft. */
     restored: NewSessionStart?,
     onPrepare: suspend () -> Unit,
     onStart: (NewSessionStart) -> Unit,
@@ -167,10 +167,7 @@ fun NewSessionScreen(
         )
     }
     LaunchedEffect(restored) {
-        restored?.let {
-            onDraftChange(it.draft)
-            goalOpen = it.asGoal && goalsAvailable
-        }
+        if (restored?.asGoal == true && draft.canStartGoal && goalsAvailable) goalOpen = true
     }
     LaunchedEffect(state.online) { if (state.online) onPrepare() }
 

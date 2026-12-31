@@ -48,6 +48,7 @@ struct AutomationsView: View {
 	@State private var createOpen = false
 	@State private var deleting: RemoteAutomationTask?
 	@State private var editing: RemoteAutomationTask?
+	@State private var notifying: RemoteAutomationTask?
 	@State private var history: AutomationHistorySelection?
 	@State private var query = ""
 	@State private var filter = AutomationListFilter.all
@@ -156,6 +157,12 @@ struct AutomationsView: View {
 				.id(model.desktop?.pairingId)
 			AutomationRunControls(task: task)
 				.id(model.desktop?.pairingId)
+			if model.link.desktop?.automationNotifications == true {
+				Button(L10n.TaskNotifications.title, systemImage: "bell") { notifying = task }
+					.font(.caption.weight(.medium))
+					.disabled(!model.online)
+					.accessibilityIdentifier("automation.notifications.\(task.id)")
+			}
 			if model.link.desktop?.automationManagement == true {
 				HStack {
 					Button(L10n.Scheduled.history, systemImage: "clock.arrow.circlepath") {
@@ -290,6 +297,7 @@ struct AutomationsView: View {
 			filter = .all
 			scope = nil
 			editing = nil
+			notifying = nil
 			focusedTaskID = nil
 			history = nil
 			deleting = nil
@@ -300,6 +308,9 @@ struct AutomationsView: View {
 				if !req.enabled, filter == .enabled || filter == .done { filter = .paused }
 				return .saved
 			}
+		}
+		.sheet(item: $notifying) { task in
+			TaskNotificationsSheet(task: task)
 		}
 		.sheet(item: $editing) { task in
 			AutomationEditor(projects: model.projects, editing: task) { req in
@@ -516,6 +527,18 @@ struct AbilitiesView: View {
 
 	var body: some View {
 		VStack(spacing: 10) {
+			if model.link.desktop?.desktopIntegrations == true {
+				NavigationLink {
+					DesktopIntegrationsView()
+				} label: {
+					Label(L10n.Integrations.title, systemImage: "puzzlepiece.extension")
+						.font(.subheadline.weight(.medium))
+						.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+				}
+				.padding(.horizontal)
+				.disabled(!model.online)
+				.accessibilityIdentifier("abilities.integrations")
+			}
 			Picker("", selection: $tab) {
 				Text(L10n.MouliUI.abilitiesTabMarket).tag(0)
 				Text(L10n.MouliUI.abilitiesTabComputer).tag(1)
@@ -820,18 +843,22 @@ struct GlobalSearchView: View {
 	@State private var query = ""
 	@State private var tab = 0
 	@State private var desktopSearch = DesktopSessionSearch()
+	@State private var filters = DesktopSearchFilters()
+	@State private var showFilters = false
 
 	var body: some View {
 		let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-		let cloudHits = (tab == 0 || tab == 1) && !q.isEmpty
+		let includesDesktop = tab == 0 || tab == 2
+		let advanced = includesDesktop && model.online && model.link.desktop?.advancedSearch == true && model.link.desktop?.sessionSearch == true
+		let activeFilters = advanced ? filters : DesktopSearchFilters()
+		let cloudHits = !activeFilters.active && (tab == 0 || tab == 1) && !q.isEmpty
 			? cloud.conversations.filter { $0.title.lowercased().contains(q) || $0.lastMessagePreview.lowercased().contains(q) }
 			: []
-		let includesDesktop = tab == 0 || tab == 2
-		let request = DesktopSessionSearch.Request(query, model: model, enabled: includesDesktop)
+		let request = DesktopSessionSearch.Request(query, model: model, enabled: includesDesktop, filters: activeFilters)
 		let status = desktopSearch.status(for: request)
 		let desktopHits = desktopSearch.hits(for: request, in: model.sessions)
 		let desktopKey = model.desktop?.desktopIdentityKey
-		let projectHits = (tab == 0 || tab == 3) && !q.isEmpty
+		let projectHits = !activeFilters.active && (tab == 0 || tab == 3) && !q.isEmpty
 			? model.projects.filter { !$0.isConversation && ($0.name.lowercased().contains(q) || $0.cwd.lowercased().contains(q)) }
 			: []
 
@@ -845,7 +872,15 @@ struct GlobalSearchView: View {
 			.pickerStyle(.segmented)
 			.padding(.horizontal, 16)
 
-			if q.isEmpty {
+			if advanced {
+				HStack {
+					Button(L10n.SessionTags.filter, systemImage: "line.3.horizontal.decrease.circle") { showFilters = true }
+						.accessibilityIdentifier("search.filters")
+					if filters.active { Button(L10n.SessionTags.clear) { filters = DesktopSearchFilters() } }
+				}
+				.font(.subheadline)
+			}
+			if q.isEmpty && !activeFilters.active {
 				Spacer()
 				Text(includesDesktop && model.online && model.link.desktop?.sessionSearch == true ? L10n.MouliUI.searchMessages : L10n.MouliUI.searchEmptyPrompt)
 					.font(.subheadline)
@@ -856,7 +891,7 @@ struct GlobalSearchView: View {
 			} else if cloudHits.isEmpty && desktopHits.isEmpty && projectHits.isEmpty {
 				Spacer()
 				searchFeedback(status, request: request, empty: true)
-				if includesDesktop, status == .idle || status == .failed { MoreDesktopSessionsButton() }
+				if includesDesktop, !activeFilters.active, status == .idle || status == .failed { MoreDesktopSessionsButton() }
 				Spacer()
 			} else {
 				List {
@@ -873,6 +908,9 @@ struct GlobalSearchView: View {
 										SettingsIconBadge(systemName: "bubble.left", color: MouliBadgeColors.blue, size: 32)
 										VStack(alignment: .leading, spacing: 2) {
 											Text(conv.title.isEmpty ? L10n.Cloud.untitled : conv.title).foregroundStyle(Theme.ink).lineLimit(1)
+											if let name = cloud.workspace(conv.workspaceId)?.name {
+												Label(name, systemImage: "folder").font(.caption).foregroundStyle(Theme.dim).lineLimit(1)
+											}
 											if !conv.lastMessagePreview.isEmpty {
 												Text(conv.lastMessagePreview).font(.caption).foregroundStyle(Theme.dim).lineLimit(1)
 											}
@@ -923,12 +961,18 @@ struct GlobalSearchView: View {
 							}
 						}
 					}
-					if includesDesktop, status == .idle || status == .failed { MoreDesktopSessionsButton() }
+					if includesDesktop, !activeFilters.active, status == .idle || status == .failed { MoreDesktopSessionsButton() }
 				}
 				.listStyle(.insetGrouped)
 				.scrollContentBackground(.hidden)
 			}
 		}
+		.sheet(isPresented: $showFilters) {
+			if let desktopKey {
+				SessionTagsView(sessionId: nil, desktopKey: desktopKey, apply: { filters = $0 }, filters: filters)
+			}
+		}
+		.onChange(of: desktopKey) { _, _ in filters = DesktopSearchFilters(); showFilters = false }
 		.task(id: request) { await desktopSearch.search(request, using: model) }
 		.searchable(text: $query, prompt: L10n.MouliUI.searchPlaceholder)
 		.background(Theme.pageSettings.ignoresSafeArea())
@@ -951,7 +995,16 @@ struct GlobalSearchView: View {
 		case .tooLong:
 			Text(L10n.MouliUI.searchTooLong).foregroundStyle(Theme.dim)
 		case let .loaded(result) where result.hasMore:
-			Text(L10n.MouliUI.searchLimit).font(.footnote).foregroundStyle(Theme.dim)
+			if model.link.desktop?.advancedSearch == true && !result.results.isEmpty {
+				if desktopSearch.pageFailed { Text(L10n.SessionTags.searchFailed).foregroundStyle(Theme.dim) }
+				Button(desktopSearch.pageFailed ? L10n.Common.retry : L10n.SessionTags.more) {
+					Task { await desktopSearch.more(request, using: model) }
+				}
+				.disabled(desktopSearch.paging)
+				.accessibilityIdentifier("search.more")
+			} else {
+				Text(L10n.MouliUI.searchLimit).font(.footnote).foregroundStyle(Theme.dim)
+			}
 		case .idle, .loaded:
 			if empty { Text(L10n.MouliUI.searchNoResults).foregroundStyle(Theme.dim) }
 		}
@@ -1681,8 +1734,9 @@ private func decodeInlineResourceImage(_ dataUrl: String) -> UIImage? {
 	return UIImage(data: data)
 }
 
-private struct CloudResourcePreviewSheet: View {
+struct CloudResourcePreviewSheet: View {
 	let item: ResourceLibraryItem
+	var signedFile = false
 	@Environment(CloudChatModel.self) private var cloud
 	@Environment(\.dismiss) private var dismiss
 	@State private var localURL: URL?
@@ -1699,7 +1753,7 @@ private struct CloudResourcePreviewSheet: View {
 					ProgressView(L10n.Files.loading)
 				} else if let loadError {
 					ContentUnavailableView(loadError, systemImage: "exclamationmark.triangle")
-				} else if item.category == .video, let url = URL(string: item.cloudAssetUrl), !item.cloudAssetUrl.isEmpty {
+				} else if !signedFile, item.category == .video, let url = URL(string: item.cloudAssetUrl), !item.cloudAssetUrl.isEmpty {
 					VideoPlayer(player: AVPlayer(url: url))
 						.ignoresSafeArea(edges: .bottom)
 				} else if let imagePreview {
@@ -1756,7 +1810,7 @@ private struct CloudResourcePreviewSheet: View {
 	}
 
 	private func loadContent() async {
-		if item.category == .video && !item.cloudAssetUrl.isEmpty {
+		if !signedFile && item.category == .video && !item.cloudAssetUrl.isEmpty {
 			return
 		}
 		loading = true
@@ -1791,7 +1845,7 @@ private struct CloudResourcePreviewSheet: View {
 		}
 
 		do {
-			let data = try await cloud.downloadCloudAssetData(url: targetURL)
+			let data = try await cloud.downloadCloudAssetData(url: targetURL, signed: signedFile)
 			let saved = try writeTempResource(name: item.name, data: data)
 			localURL = saved
 			let ext = FileNames.extensionOf(item.name)
@@ -1800,7 +1854,8 @@ private struct CloudResourcePreviewSheet: View {
 			} else if (item.kind == "html" || item.kind == "slides" || ext == "html" || ext == "htm"),
 			          let text = FileText.decode(data)
 			{
-				htmlPreview = text
+				if signedFile { textPreview = text }
+				else { htmlPreview = text }
 			} else if (item.category == .code || ["md", "markdown", "mdx", "txt"].contains(ext)),
 			          let text = FileText.decode(data)
 			{
@@ -1992,6 +2047,7 @@ struct KnowledgeBaseView: View {
 	@State private var deletingBase: RemoteKnowledgeBase?
 	@State private var renamingBase: RemoteKnowledgeBase?
 	@State private var renameBaseDraft = ""
+	@State private var showSettings = false
 
 	private var supported: Bool { model.paired && model.online && model.link.desktop?.knowledge == true }
 
@@ -2048,7 +2104,21 @@ struct KnowledgeBaseView: View {
 		}
 		.frame(maxWidth: .infinity, maxHeight: .infinity)
 		.background(Theme.pageSettings.ignoresSafeArea())
-		.safeAreaInset(edge: .top, spacing: 0) { KnowledgeRecordsLink().id(model.desktop?.pairingId) }
+		.safeAreaInset(edge: .top, spacing: 0) {
+			HStack(spacing: 0) {
+				KnowledgeRecordsLink().id(model.desktop?.pairingId)
+				if supported, model.link.desktop?.knowledgeSettings == true {
+					Button { showSettings = true } label: {
+						Label(L10n.KnowledgeSettings.title, systemImage: "gearshape")
+							.font(.subheadline.weight(.medium))
+							.frame(maxWidth: .infinity, minHeight: 44)
+					}
+					.accessibilityIdentifier("knowledge.settings")
+				}
+			}
+			.background(.bar)
+		}
+		.sheet(isPresented: $showSettings) { KnowledgeSettingsSheet() }
 		.navigationTitle(L10n.MouliUI.knowledgeTitle)
 		.navigationBarTitleDisplayMode(.inline)
 		.toolbar {
@@ -2489,6 +2559,9 @@ struct AgentTeamsView: View {
 	@Environment(Router.self) private var router
 	@State private var tab = 0
 	@State private var editingTeam: RemoteTeamSummary?
+	@State private var creatingTeam = false
+	@State private var editingAgent: RemoteAgentProfileSummary?
+	@State private var creatingAgent = false
 	@State private var activeSession: RemoteTeamSessionSummary?
 	@State private var renamingSession: RemoteTeamSessionSummary?
 	@State private var renameSessionDraft = ""
@@ -2536,8 +2609,8 @@ struct AgentTeamsView: View {
 									.buttonStyle(.borderedProminent)
 									.controlSize(.small)
 								}
-								if model.link.desktop?.teamMembers == true && team.canEditMembers {
-									Button(L10n.TeamEditor.title, systemImage: "person.2.badge.gearshape") { editingTeam = team }
+								if (model.link.desktop?.teamMembers == true || model.link.desktop?.teamManagement == true) && team.canEditMembers {
+									Button(model.link.desktop?.teamManagement == true ? L10n.TeamEditor.manageTeam : L10n.TeamEditor.title, systemImage: "person.2.badge.gearshape") { editingTeam = team }
 										.buttonStyle(.borderless)
 										.accessibilityIdentifier("team.edit.\(team.id)")
 								}
@@ -2608,9 +2681,16 @@ struct AgentTeamsView: View {
 								SettingsIconBadge(systemName: "person.fill", color: MouliBadgeColors.violet, size: 36)
 								VStack(alignment: .leading, spacing: 2) {
 									Text(agent.name).font(.headline)
+									if let handle = agent.libraryHandle { Text("@" + handle).font(.caption) }
 									if !agent.description.isEmpty {
 										Text(agent.description).font(.caption).foregroundStyle(Theme.dim).lineLimit(2)
 									}
+								}
+								if model.link.desktop?.teamManagement == true, agent.editableRevision != nil, agent.libraryHandle != nil {
+									Spacer()
+									Button(L10n.TeamEditor.editAgent, systemImage: "pencil") { editingAgent = agent }
+										.labelStyle(.iconOnly)
+										.accessibilityIdentifier("agent.edit.\(agent.id)")
 								}
 							}
 						}
@@ -2626,6 +2706,19 @@ struct AgentTeamsView: View {
 		.task(id: supported) {
 			if supported { await model.refreshTeams() }
 		}
+		.toolbar {
+			if supported, model.link.desktop?.teamManagement == true, tab != 1 {
+				ToolbarItem(placement: .topBarTrailing) {
+					Button(tab == 0 ? L10n.TeamEditor.createTeam : L10n.TeamEditor.createAgent, systemImage: "plus") {
+						if tab == 0 { creatingTeam = true } else { creatingAgent = true }
+					}
+					.accessibilityIdentifier(tab == 0 ? "team.create" : "agent.create")
+				}
+			}
+		}
+		.sheet(isPresented: $creatingTeam) { TeamMembersEditor() }
+		.sheet(isPresented: $creatingAgent) { AgentProfileEditor() }
+		.sheet(item: $editingAgent) { agent in AgentProfileEditor(agent) }
 		.sheet(item: $editingTeam) { team in TeamMembersEditor(team: team) }
 		.sheet(item: $activeSession) { session in
 			TeamChatSheet(session: session)
@@ -2662,7 +2755,9 @@ private struct TeamChatSheet: View {
 	@Environment(AppModel.self) private var model
 	@Environment(\.dismiss) private var dismiss
 	@State private var snapshot: RemoteTeamSessionSnapshot?
-	@State private var draft = ""
+	@State private var draft = PromptDraft()
+	@State private var attaching = false
+	@State private var sendFailed = false
 	@State private var sending = false
 
 	private var teamMembers: [RemoteTeamMemberSummary] {
@@ -2696,12 +2791,17 @@ private struct TeamChatSheet: View {
 									Text(sender).font(.caption2.weight(.semibold)).foregroundStyle(Theme.dim)
 								}
 								if msg.role == "user" {
-									Text(msg.content)
-										.font(.subheadline)
-										.padding(.horizontal, 12)
-										.padding(.vertical, 8)
-										.background(Theme.userBubble, in: .rect(cornerRadius: 14))
-										.foregroundStyle(.white)
+									ForEach(msg.attachmentNames.indices, id: \.self) { index in
+										Label(msg.attachmentNames[index], systemImage: "paperclip").font(.caption)
+									}
+									if !msg.content.isEmpty {
+										Text(msg.content)
+											.font(.subheadline)
+											.padding(.horizontal, 12)
+											.padding(.vertical, 8)
+											.background(Theme.userBubble, in: .rect(cornerRadius: 14))
+											.foregroundStyle(.white)
+									}
 								} else {
 									MarkdownView(text: msg.content)
 										.padding(.horizontal, 12)
@@ -2719,10 +2819,11 @@ private struct TeamChatSheet: View {
 						HStack(spacing: 6) {
 							ForEach(teamMembers) { member in
 								Button("@\(member.handle)") {
-									draft += (draft.isEmpty || draft.hasSuffix(" ") ? "" : " ") + "@\(member.handle) "
+									draft.text += (draft.text.isEmpty || draft.text.hasSuffix(" ") ? "" : " ") + "@\(member.handle) "
 								}
 								.font(.caption)
 								.buttonStyle(.bordered)
+								.disabled(sending)
 								.controlSize(.mini)
 							}
 						}
@@ -2730,28 +2831,41 @@ private struct TeamChatSheet: View {
 						.padding(.vertical, 4)
 					}
 				}
+				if sendFailed { Text(L10n.TeamEditor.sendFailed).font(.footnote).foregroundStyle(Theme.red) }
+				if !draft.attachments.isEmpty {
+					AttachmentStrip(attachments: draft.attachments) { draft.remove($0) }.disabled(sending)
+				}
 				HStack(spacing: 8) {
-					TextField(L10n.MouliUI.teamsMessagePlaceholder, text: $draft, axis: .vertical)
+					if model.link.desktop?.teamAttachments == true {
+						Button(L10n.Chat.attach, systemImage: "paperclip") { attaching = true }
+							.labelStyle(.iconOnly)
+							.disabled(draft.attachments.count >= PromptDraft.maxAttachments)
+							.accessibilityIdentifier("team.attach")
+					}
+					TextField(L10n.MouliUI.teamsMessagePlaceholder, text: $draft.text, axis: .vertical)
 						.textFieldStyle(.roundedBorder)
 						.lineLimit(1...4)
 					Button(L10n.MouliUI.teamsSend) {
-						let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-						guard !text.isEmpty else { return }
-						let targetIds = teamMembers.compactMap { member -> String? in
-							let token = "@\(member.handle)"
-							return text.contains(token) ? member.id : nil
-						}
-						draft = ""
+						let text = draft.trimmedText
+						let mentions = teamMessageMentions(text: text, members: teamMembers)
+						let targetIds = mentions.map(\.participantId)
 						sending = true
+						sendFailed = false
 						Task {
-							_ = await model.sendTeamMessage(sessionId: session.id, text: text, targetMemberIds: targetIds)
+							defer { sending = false }
+							guard await model.sendTeamMessage(sessionId: session.id, text: text, targetMemberIds: targetIds, memberMentions: mentions, attachments: draft.attachments) else {
+								sendFailed = true
+								return
+							}
+							draft = PromptDraft()
 							snapshot = await model.getTeamSession(sessionId: session.id, coordinationSessionPath: session.coordinationSessionPath)
-							sending = false
 						}
 					}
 					.buttonStyle(.borderedProminent)
-					.disabled(sending || draft.trimmingCharacters(in: .whitespaces).isEmpty)
+					.disabled(!model.online || draft.isEmpty)
 				}
+				.disabled(sending)
+				.sheet(isPresented: $attaching) { AttachmentSheet(draft: $draft, onSkills: nil) }
 				.padding(12)
 			}
 			.navigationTitle(session.title.isEmpty ? session.teamName : session.title)
@@ -2846,6 +2960,9 @@ struct BatchTasksView: View {
 									.buttonStyle(.borderless)
 									.accessibilityLabel(L10n.MouliUI.batchDeleteProject)
 								}
+								if model.link.desktop?.batchConfiguration == true {
+									BatchProjectActions(project: project)
+								}
 							}
 							.padding(.vertical, 4)
 							ForEach(project.tasks) { task in
@@ -2873,6 +2990,8 @@ struct BatchTasksView: View {
 										}
 										.controlSize(.mini)
 										.buttonStyle(.bordered)
+									} else if task.status == "paused", model.link.desktop?.batchConfiguration == true {
+										BatchResumeActions(project: project, task: task)
 									} else if task.status == "paused" {
 										Button(L10n.MouliUI.batchResume) {
 											Task { _ = await model.runBatchAction(action: "resume_task", projectId: project.id, taskId: task.id) }

@@ -25,12 +25,18 @@ data class RemoteSessionSearch(val results: List<RemoteSessionHit>, val hasMore:
         const val LIMIT = 50
         const val QUERY_LIMIT = 200
 
-        fun request(text: String): JsonObject? {
+        fun request(text: String, filters: SearchFilters = SearchFilters(), before: String? = null): JsonObject? {
             val query = text.trim()
-            if (query.isEmpty() || query.length > QUERY_LIMIT) return null
+            if ((query.isEmpty() && !filters.active) || query.length > QUERY_LIMIT || !filters.valid) return null
             return buildJsonObject {
                 put("query", query)
                 put("limit", LIMIT)
+                filters.sourceKind?.let { put("sourceKind", it) }
+                filters.projectCwd?.let { put("projectCwd", it) }
+                filters.modifiedFrom?.let { put("modifiedFrom", it) }
+                filters.modifiedBefore?.let { put("modifiedBefore", it) }
+                filters.tagId?.let { put("tagId", it) }
+                before?.let { put("before", it) }
             }
         }
     }

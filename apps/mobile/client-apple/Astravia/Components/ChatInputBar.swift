@@ -1,22 +1,6 @@
 import SwiftUI
 import AstraviaKit
 
-/// Isolated draft holder so typing and IME composition only re-evaluate `ChatInputBar`,
-/// never rebuilding the parent `SessionView` (and its message rows) or `NewSessionView`.
-@Observable
-final class ComposerController {
-	var draft = PromptDraft()
-
-	func accepted(_ sent: PromptDraft) {
-		if draft == sent { draft.clear() }
-		else if let materials = sent.materials, draft.materials == materials { draft.materials = nil }
-	}
-
-	func restoreIfEmpty(_ failed: PromptDraft) {
-		if draft.isEmpty { draft = failed }
-	}
-}
-
 /// The composer shared by New Session and the chat, laid out like Telegram:
 /// a round attach button, then the message field that grows with its text
 /// (Return adds a line). Referenced skills sit above it as chips. Send appears
@@ -369,7 +353,7 @@ private struct SkillStrip: View {
 }
 
 /// Thumbnails for pictures and name chips for files, each with a remove button.
-private struct AttachmentStrip: View {
+struct AttachmentStrip: View {
 	var attachments: [PromptAttachment]
 	var onRemove: (String) -> Void
 

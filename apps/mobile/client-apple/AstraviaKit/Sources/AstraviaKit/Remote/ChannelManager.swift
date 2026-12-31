@@ -238,7 +238,7 @@ public final class ChannelManager {
 		publish(.offline)
 	}
 
-	public func request(_ method: RemoteRequestMethod, payload: JSONValue? = nil, sessionId: String? = nil) async throws -> JSONValue? {
+	public func request(_ method: RemoteRequestMethod, payload: JSONValue? = nil, sessionId: String? = nil, timeoutMs: Double? = nil) async throws -> JSONValue? {
 		guard let active, snapshot.status == .online, snapshot.peerOnline else { throw LinkOfflineError() }
 		// A sequence gap puts the connection into `recovering` until the desktop
 		// replays the missing tail, which is typical right after a (re)connect.
@@ -248,7 +248,7 @@ public final class ChannelManager {
 		}
 		// Not taken as the latency: a request's round trip includes the desktop's work on it,
 		// hundreds of milliseconds for a session list, which made the figure jump.
-		return try await active.connection.request(method, payload: payload, sessionId: sessionId)
+		return try await active.connection.request(method, payload: payload, sessionId: sessionId, timeoutMs: timeoutMs)
 	}
 
 	private func attempt() async {

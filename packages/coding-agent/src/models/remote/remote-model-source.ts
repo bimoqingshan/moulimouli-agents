@@ -41,25 +41,36 @@ export async function loadRemoteModelSource(
 	}
 }
 
+function resolveRemoteGatewayUrl(api: string, providerUrl: string, upstreamBaseUrl?: string): string | undefined {
+	// The Messages SDK appends /v1/messages. Keep the catalog URL intact for cloud auth and other APIs.
+	if (api === "anthropic-messages" && URL.canParse(providerUrl)) {
+		const url = new URL(providerUrl);
+		if (url.pathname === "/llm/v1" || url.pathname === "/llm/v1/") {
+			url.pathname = "/llm";
+			return url.href;
+		}
+	}
+	return upstreamBaseUrl ? providerUrl : undefined;
+}
+
 function parseRemoteModels(response: RemoteModelsResponse): RemoteModelLoadResult {
 	const models: Model<Api>[] = [];
 	const modelKeys = new Set<string>();
 	for (const [providerName, provider] of Object.entries(response.data.providers)) {
+		const providerUrl = provider.baseUrl ?? "";
 		for (const definition of provider.models) {
 			if (!isRemoteTextChatModel(definition)) continue;
 			const api = definition.api || provider.api;
 			if (!api) continue;
 			modelKeys.add(`${providerName}/${definition.id}`);
-			const raw = definition as typeof definition & { upstreamBaseUrl?: string };
-			const gatewayUrl = provider.baseUrl || "";
 			models.push({
 				id: definition.id,
 				modelId: definition.modelId ?? definition.id,
 				name: definition.name || definition.id,
 				api: api as Api,
 				provider: providerName,
-				baseUrl: raw.upstreamBaseUrl || gatewayUrl,
-				gatewayUrl: raw.upstreamBaseUrl ? gatewayUrl : undefined,
+				baseUrl: definition.upstreamBaseUrl || providerUrl,
+				gatewayUrl: resolveRemoteGatewayUrl(api, providerUrl, definition.upstreamBaseUrl),
 				reasoning: definition.reasoning ?? Boolean(definition.reasoningLevels?.length),
 				...(definition.reasoningLevels === undefined ? {} : { reasoningLevels: [...definition.reasoningLevels] }),
 				...(definition.defaultReasoningLevel === undefined

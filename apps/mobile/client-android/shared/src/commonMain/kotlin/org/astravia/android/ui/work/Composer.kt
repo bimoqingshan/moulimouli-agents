@@ -154,6 +154,7 @@ fun Composer(
     /** The desktop's skills to reference; null leaves them out. */
     skills: ComposerSkills? = null,
     references: ComposerReferences? = null,
+    allowAttachmentOnly: Boolean = false,
 ) {
     val colors = MaterialTheme.workColors
     val hint = if (draft.materials != null && draft.skills.isEmpty()) stringResource(Res.string.recalled_add_prompt) else placeholder
@@ -336,7 +337,7 @@ fun Composer(
             val buttonColors = IconButtonDefaults.filledIconButtonColors(containerColor = colors.pill, contentColor = colors.pillInk)
             // Width is part of the transition: the field narrows in 250ms as the button arrives and widens in 300ms as it leaves.
             AnimatedVisibility(
-                visible = busy || (enabled && draft.canSend),
+                visible = busy || (enabled && (draft.canSend || (allowAttachmentOnly && draft.attachments.isNotEmpty()))),
                 enter = fadeIn(tween(250)) + scaleIn(tween(250)) + expandHorizontally(tween(250), expandFrom = Alignment.End),
                 exit = fadeOut(tween(300)) + scaleOut(tween(300)) + shrinkHorizontally(tween(300), shrinkTowards = Alignment.End),
             ) {

@@ -1,5 +1,6 @@
 package org.astravia.android.ui.design
 
+import androidx.compose.animation.core.withInfiniteAnimationFrameNanos
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -25,7 +26,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -599,7 +599,7 @@ fun MouliDynamicLogo(
         }
         startNanos = 0L
         while (true) {
-            withFrameNanos { nanos ->
+            withInfiniteAnimationFrameNanos { nanos ->
                 lastFrameNanos = nanos
                 if (startNanos == 0L) startNanos = nanos
                 if (pendingPulse) {

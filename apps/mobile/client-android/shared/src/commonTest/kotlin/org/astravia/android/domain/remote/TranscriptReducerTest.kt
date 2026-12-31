@@ -80,6 +80,69 @@ class TranscriptReducerTest {
     }
 
     @Test
+    fun authoritativeMaterialsOverrideOptimisticFilesAndLeaveOlderDesktopEchoesIntact() {
+        val local = listOf(TranscriptAttachment(AttachmentKind.File, "local.txt"))
+        fun echo(materials: List<VersionMaterial>?) = run(
+            TranscriptAction.LocalUser("prompt", 1, local),
+            TranscriptAction.Message(RemoteMessageEvent.User("prompt", 2, materials)),
+        ).items.single() as TranscriptItem.User
+
+        assertEquals(local, echo(null).attachments)
+        assertTrue(echo(emptyList()).attachments.isEmpty())
+        val replacement = VersionMaterial(TranscriptAttachmentKind.Reference, "Main.kt")
+        assertEquals(listOf(TranscriptAttachment(TranscriptAttachmentKind.Reference, "Main.kt")), echo(listOf(replacement)).attachments)
+    }
+
+    @Test
+    fun clearedOrReplacedMaterialsNeverMoveToAnotherMessageWithTheSameText() {
+        val first = TranscriptAttachment(AttachmentKind.File, "first.pdf")
+        val second = TranscriptAttachment(AttachmentKind.File, "second.pdf")
+        val original = TranscriptState.Empty.copy(items = listOf(
+            TranscriptItem.User("first", "same", 1, listOf(first)),
+            TranscriptItem.User("second", "same", 2, listOf(second)),
+        ))
+        val refreshed = run(
+            TranscriptAction.History(
+                listOf(
+                    RemoteTranscriptEntry.User("first", "same", 1, emptyList()),
+                    RemoteTranscriptEntry.User("second", "same", 2),
+                    RemoteTranscriptEntry.User("third", "same", 3),
+                ),
+                RemoteSessionState(RemoteSessionStatus.Idle),
+            ),
+            from = original,
+        )
+        val rows = refreshed.items.filterIsInstance<TranscriptItem.User>()
+        assertEquals(listOf(emptyList(), listOf(second), emptyList()), rows.map { it.attachments })
+    }
+
+    @Test
+    fun pagedHistoryKeepsItsOwnFilesAndConsumesLiveEchoesInOrder() {
+        val file = TranscriptAttachment(AttachmentKind.File, "from-phone.pdf")
+        val state = RemoteSessionState(RemoteSessionStatus.Idle)
+        val original = run(
+            TranscriptAction.History(listOf(RemoteTranscriptEntry.User("edge", "before", 2)), state, hasMore = true),
+            TranscriptAction.Older("edge", listOf(RemoteTranscriptEntry.User(
+                "earlier", "same", 1, listOf(VersionMaterial(TranscriptAttachmentKind.File, "older.pdf")),
+            )), hasMore = false),
+            TranscriptAction.Message(RemoteMessageEvent.User("same", 3, emptyList())),
+            TranscriptAction.LocalUser("same", 4, listOf(file)),
+        )
+        val refreshed = run(
+            TranscriptAction.History(listOf(
+                RemoteTranscriptEntry.User("edge", "before", 2),
+                RemoteTranscriptEntry.User("echo", "same", 3, emptyList()),
+                RemoteTranscriptEntry.User("local", "same", 4),
+            ), state, hasMore = true),
+            from = original,
+        )
+        assertEquals(
+            listOf(listOf("older.pdf"), emptyList(), emptyList(), listOf("from-phone.pdf")),
+            refreshed.items.filterIsInstance<TranscriptItem.User>().map { user -> user.attachments.map { it.name } },
+        )
+    }
+
+    @Test
     fun replacesTheOptimisticLocalBubble() {
         val replaced = run(TranscriptAction.LocalUser("同样的话", 1), TranscriptAction.Message(RemoteMessageEvent.User("同样的话", 2)))
         assertEquals(1, replaced.items.size)

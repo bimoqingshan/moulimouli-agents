@@ -5,11 +5,15 @@ struct CloudAgentSettingsView: View {
 	@Environment(CloudChatModel.self) private var cloud
 	@State private var systemPrompt = ""
 	@State private var serverInput = ""
+	@State private var serverChange: CloudChatModel.ServerChange?
 	@State private var savedBanner = false
 	@State private var pickingCategory: String? = nil
 
 	var body: some View {
 		Form {
+			if cloud.schedulePush.visible {
+				Section { SchedulePushSetting() }
+			}
 			if savedBanner {
 				Section {
 					Text(L10n.Cloud.agentSaved)
@@ -115,17 +119,15 @@ struct CloudAgentSettingsView: View {
 					.textInputAutocapitalization(.never)
 				HStack {
 					Button(L10n.Cloud.agentServerReset) {
-						serverInput = defaultCloudServerUrl
-						cloud.updateServerUrl(defaultCloudServerUrl)
-						savedBanner = true
+						saveServer(defaultCloudServerUrl)
 					}
 					Spacer()
 					Button(L10n.Cloud.save) {
-						cloud.updateServerUrl(serverInput)
-						savedBanner = true
+						saveServer(serverInput)
 					}
 					.disabled(!serverInput.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("http"))
 				}
+				.buttonStyle(.borderless)
 			}
 		}
 		.navigationTitle(L10n.Cloud.settingsAgentTitle)
@@ -133,6 +135,18 @@ struct CloudAgentSettingsView: View {
 		.onAppear {
 			systemPrompt = cloud.defaultSystemPrompt
 			serverInput = cloud.serverUrl
+		}
+		.alert(L10n.Cloud.agentServerChange, isPresented: Binding(
+			get: { serverChange != nil },
+			set: { if !$0 { serverChange = nil } }
+		), presenting: serverChange) { change in
+			Button(L10n.Common.cancel, role: .cancel) {}
+			Button(L10n.Cloud.agentServerApply, role: .destructive) {
+				savedBanner = cloud.confirmServerChange(change)
+				serverInput = cloud.serverUrl
+			}
+		} message: { change in
+			Text(verbatim: L10n.Cloud.agentServerWarning + "\n\n" + change.destination)
 		}
 		.sheet(isPresented: Binding(
 			get: { pickingCategory != nil },
@@ -167,6 +181,12 @@ struct CloudAgentSettingsView: View {
 				pickingCategory = nil
 			}
 		}
+	}
+
+	private func saveServer(_ url: String) {
+		serverChange = cloud.updateServerUrl(url)
+		savedBanner = serverChange == nil
+		if savedBanner { serverInput = cloud.serverUrl }
 	}
 
 	private func defaultModelRow(category: String, label: String, value: String?) -> some View {

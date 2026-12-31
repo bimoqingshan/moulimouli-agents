@@ -333,7 +333,7 @@ export async function updateProject(
 	data: Partial<{
 		name: string;
 		prompt: string;
-		modelKey: string;
+		modelKey: string | null;
 		concurrency: number;
 		executionMode: ExecutionModeOverride;
 		artifactPatterns: string[];
@@ -348,7 +348,7 @@ export async function updateProject(
 	if (!meta) return;
 
 	if (data.prompt !== undefined) meta.prompt = data.prompt;
-	if (data.modelKey !== undefined) meta.modelKey = data.modelKey;
+	if (data.modelKey !== undefined) meta.modelKey = data.modelKey ?? undefined;
 	if (data.concurrency !== undefined) meta.concurrency = data.concurrency;
 	if (data.executionMode !== undefined) meta.executionMode = normalizeExecutionModeOverride(data.executionMode);
 	if (data.artifactPatterns !== undefined) {
@@ -385,7 +385,7 @@ export async function updateProject(
 		}
 	}
 
-	meta.updatedAt = Date.now();
+	meta.updatedAt = Math.max(Date.now(), meta.updatedAt + 1);
 	await writeProjectMeta(projectDir, meta);
 }
 

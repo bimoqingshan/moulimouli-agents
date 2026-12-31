@@ -75,7 +75,7 @@
                     android:pathPrefix="/callback"
                     android:scheme="ASTRAVIA" />
             </intent-filter>
-            <!-- Text, pictures and files shared from other apps start a session. -->
+            <!-- Preview text, pictures and files before adding them to a draft. -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />

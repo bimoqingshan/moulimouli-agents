@@ -35,11 +35,12 @@ struct CloudChatView: View {
 	@State private var dictation = SpeechDictation()
 
 	private var activeConversation: CloudConversationSummary? {
-		cloud.conversations.first { $0.id == cloud.activeConversationId }
+		cloud.activeConversation
 	}
 
 	var body: some View {
 		VStack(spacing: 0) {
+			CloudChatWorkspaceHeader()
 			if cloud.loadingMessages {
 				Spacer()
 				ProgressView()
@@ -249,6 +250,7 @@ struct CloudChatView: View {
 			}
 
 			composer
+				.disabled(cloud.loadingMessages || cloud.workspaceBusy)
 		}
 		.background(Theme.page.ignoresSafeArea())
 		.navigationBarTitleDisplayMode(.inline)
@@ -344,8 +346,7 @@ struct CloudChatView: View {
 		.onChange(of: selectedPhotos) { _, items in
 			guard !items.isEmpty else { return }
 			selectedPhotos = []
-			let account = cloud.user?.id
-			let server = cloud.serverUrl
+			let target = cloud.draftTarget
 			readingFiles = true
 			uploadError = nil
 			Task {
@@ -357,7 +358,7 @@ struct CloudChatView: View {
 						uploadError = L10n.MouliUI.cloudFileInvalid
 						continue
 					}
-					guard cloud.user?.id == account, cloud.serverUrl == server else { return }
+					guard cloud.draftTarget == target else { return }
 					cloud.addDraftAttachment(name: "photo_\(Int(Date().timeIntervalSince1970))_\(index).jpg", mimeType: "image/jpeg", data: jpeg)
 				}
 			}
@@ -378,8 +379,7 @@ struct CloudChatView: View {
 			}
 			let mime = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
 			let maxBytes = CloudDraftAttachment.maxBytes
-			let account = cloud.user?.id
-			let server = cloud.serverUrl
+			let target = cloud.draftTarget
 			readingFiles = true
 			uploadError = nil
 			Task {
@@ -391,7 +391,7 @@ struct CloudChatView: View {
 					uploadError = L10n.MouliUI.cloudFileInvalid
 					return
 				}
-				guard cloud.user?.id == account, cloud.serverUrl == server else { return }
+				guard cloud.draftTarget == target else { return }
 				cloud.addDraftAttachment(name: url.lastPathComponent, mimeType: mime, data: data)
 			}
 		}
@@ -403,6 +403,10 @@ struct CloudChatView: View {
 			{
 				ReadAloud.shared.toggle(turnId: last.id, markdown: last.content, rate: cloud.voiceRate)
 			}
+		}
+		.onChange(of: cloud.draftTarget) { _, _ in
+			dictation.cancel()
+			uploadError = nil
 		}
 		.sheet(item: $reportingMessage) { targetMsg in
 			NavigationStack {
@@ -622,10 +626,11 @@ struct CloudChatView: View {
 			.accessibilityIdentifier("cloud.composer")
 
 			Button {
+				let target = cloud.draftTarget
 				Task {
 					if dictation.listening {
 						let heard = await dictation.stop().trimmingCharacters(in: .whitespacesAndNewlines)
-						if !heard.isEmpty {
+						if cloud.draftTarget == target, !heard.isEmpty {
 							cloud.setDraftText(input.isEmpty ? heard : "\(input) \(heard)")
 						}
 					} else {

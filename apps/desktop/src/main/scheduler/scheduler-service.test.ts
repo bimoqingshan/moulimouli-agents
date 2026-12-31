@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ScheduledTask, TaskExecutionRecord } from "../../shared/automation.js";
+import { remoteAutomationNotifications } from "../remote-control/remote-automation-notifications.js";
 import {
 	createRemoteAutomations,
 	parseAutomationUpdate,
@@ -48,6 +49,115 @@ describe("SchedulerService", () => {
 	beforeEach(() => {
 		stored.tasks = [];
 		stored.records = [];
+	});
+
+	it("configures delivery from a phone without exposing credentials, changing the prompt or running the schedule", async () => {
+		const scheduler = service();
+		const task = await scheduler.createTask({
+			name: "Digest",
+			prompt: "Summarize",
+			schedule: { kind: "daily", hour: 9, minute: 0 },
+			runTarget: { mode: "new-session" },
+			enabled: false,
+			precheck: { command: "private command" },
+		});
+		const targets = [
+			{
+				id: "one",
+				name: "Editors",
+				enabled: true,
+				updatedAt: "1",
+				urlMask: "private",
+				dingtalk: { atMobiles: ["private"] },
+			},
+		];
+		let approve = false;
+		const handle = remoteAutomationNotifications({
+			scheduler,
+			endpoints: () => targets,
+			confirm: async () => approve,
+		});
+		const get = () => handle({ action: "get", id: task.id }, () => true, new AbortController().signal);
+		const initial = await get();
+		expect(initial).toMatchObject({
+			status: "ready",
+			settings: { notification: null, notifyClaw: false, webhooks: [{ name: "Editors" }] },
+		});
+		expect(JSON.stringify(initial)).not.toContain("private");
+		const notification = { when: "failure", webhookIds: ["one"], template: "{{name}} · {{error}}" };
+		const save = { action: "save", id: task.id, updatedAt: task.updatedAt, notification, notifyClaw: true };
+		const change = (patch: object = {}) => handle({ ...save, ...patch }, () => true, new AbortController().signal);
+		await expect(change()).resolves.toEqual({ status: "cancelled" });
+		expect(await scheduler.getTask(task.id)).toEqual(task);
+		approve = true;
+		for (const patch of [
+			{ precheck: { command: "new" } },
+			{ notification: { ...notification, url: "https://example.invalid" } },
+			{ notification: { ...notification, webhookIds: ["one", "one"] } },
+			{ notification: { ...notification, template: "x".repeat(8193) } },
+			{ notification: { ...notification, when: "maybe" } },
+			{ notification: undefined },
+		]) {
+			await expect(change(patch)).rejects.toMatchObject({ code: "invalid_frame" });
+		}
+		await expect(change({ notification: { ...notification, webhookIds: ["missing"] } })).resolves.toEqual({
+			status: "conflict",
+		});
+		targets[0]!.enabled = false;
+		await expect(change()).resolves.toEqual({ status: "conflict" });
+		targets[0]!.enabled = true;
+		await expect(change()).resolves.toMatchObject({ status: "saved", settings: { notification, notifyClaw: true } });
+		const saved = await scheduler.getTask(task.id);
+		expect(saved).toMatchObject({
+			notification,
+			notifyClaw: true,
+			prompt: task.prompt,
+			precheck: task.precheck,
+			enabled: false,
+		});
+		await expect(change()).resolves.toEqual({ status: "conflict" });
+		approve = false;
+		await expect(get()).resolves.toEqual({ status: "cancelled" });
+		approve = true;
+		await expect(get()).resolves.toMatchObject({ status: "ready", settings: { notification } });
+		await expect(
+			change({ updatedAt: saved.updatedAt, notification: null, notifyClaw: false }),
+		).resolves.toMatchObject({ status: "saved", settings: { notification: null, notifyClaw: false } });
+		expect((await scheduler.getTask(task.id)).notification).toBeUndefined();
+	});
+
+	it("rechecks notification recipients and phone access after approval before writing", async () => {
+		const scheduler = service();
+		const task = await scheduler.createTask({
+			name: "Report",
+			prompt: "Read",
+			schedule: { kind: "daily", hour: 0, minute: 0 },
+			runTarget: { mode: "new-session" },
+			enabled: false,
+		});
+		let endpoint = { id: "one", name: "Team", enabled: true, updatedAt: "1" };
+		let authorized = true;
+		const request = {
+			action: "save",
+			id: task.id,
+			updatedAt: task.updatedAt,
+			notifyClaw: false,
+			notification: { webhookIds: ["one"], when: "always", template: "{{reply}}" },
+		};
+		const handle = remoteAutomationNotifications({
+			scheduler,
+			endpoints: () => [endpoint],
+			confirm: async (_name, _input, recipients) => {
+				expect(recipients).toEqual(["Team"]);
+				if (endpoint.updatedAt === "1") endpoint = { ...endpoint, updatedAt: "2" };
+				else authorized = false;
+				return true;
+			},
+		});
+		const save = () => handle(request, () => authorized, new AbortController().signal);
+		await expect(save()).resolves.toEqual({ status: "conflict" });
+		await expect(save()).resolves.toEqual({ status: "cancelled" });
+		expect(await scheduler.getTask(task.id)).toEqual(task);
 	});
 
 	it("puts automations without a project into the default conversation", async () => {

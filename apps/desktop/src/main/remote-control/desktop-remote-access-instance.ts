@@ -2,8 +2,9 @@ import { randomUUID } from "node:crypto";
 import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import path, { basename, join, relative } from "node:path";
+import { parseSendTeamMessageInput } from "@astravia/agent-team";
 import { getUserMemoryPath } from "@astravia/coding-agent/config";
-import type { RemoteTeamSessionSnapshot } from "@astravia/remote-control";
+import type { RemoteTeamMessageMention, RemoteTeamSessionSnapshot } from "@astravia/remote-control";
 import * as knowledgePkg from "@astravia/runtime-knowledge";
 import { dialog, shell } from "electron";
 import { getOrCreateSharedModelRuntime } from "../agent-runtime/host-services.js";
@@ -51,6 +52,7 @@ import {
 	writeMemoryFile,
 } from "../memory/memory-files.js";
 import { forgetMessageAnnotations } from "../message-annotations/host.js";
+import { probeModelProvider } from "../models/probe.js";
 import { notify } from "../notifications/index.js";
 import { cancelClone, cloneProject } from "../projects/project-clone.js";
 import { getDesktopProjectService } from "../projects/project-service-instance.js";
@@ -63,17 +65,21 @@ import { getRunningTask } from "../scheduler/task-executor.js";
 import { installSkillFromMarketSlug } from "../skills/skill-market-install.js";
 import { getDesktopSkillService } from "../skills/skill-service.js";
 import { getSpaceStore, onSpaceStoreChanged } from "../spaces/space-store-instance.js";
+import { TerminalService } from "../terminal/terminal-service.js";
+import { getWebhookManager } from "../webhook/index.js";
 import { sessionWorktreeLabel } from "../worktrees/session-worktree-label.js";
 import { onWorktreesChanged } from "../worktrees/worktree-git.js";
 import { desktopDeviceId, desktopDisplayName, desktopHardware, formatOsLabel } from "./desktop-host-info.js";
 import type { DesktopRemoteDesktopController } from "./desktop-remote-access-manager.js";
 import { DesktopRemoteAccessManager } from "./desktop-remote-access-manager.js";
-import { DesktopRemoteMirror } from "./desktop-remote-mirror.js";
+import { DesktopRemoteMirror, type RemoteSettingsHandlers } from "./desktop-remote-mirror.js";
 import { readMacCursor } from "./mac-cursor.js";
 import type { RemoteActionHost } from "./remote-actions.js";
 import { RemoteApprovalInbox } from "./remote-approvals.js";
+import { remoteAutomationNotifications } from "./remote-automation-notifications.js";
 import { createRemoteAutomations } from "./remote-automations.js";
 import { createRemoteBatchTasks } from "./remote-batch-tasks.js";
+import { conversationHtml } from "./remote-conversation-html.js";
 import { RemoteDeviceStore } from "./remote-device-store.js";
 import { RemoteOperationError } from "./remote-error-mapping.js";
 import { RemoteFileEditor } from "./remote-file-editor.js";
@@ -85,6 +91,7 @@ import { scaleImageForPhone } from "./remote-image-scale.js";
 import { RemoteKnowledgeDirectory } from "./remote-knowledge-batch.js";
 import { readKnowledgeContent } from "./remote-knowledge-read.js";
 import { readProcessingRecord } from "./remote-knowledge-records.js";
+import { remoteKnowledgeSettings } from "./remote-knowledge-settings.js";
 import { remoteModelOptions } from "./remote-models.js";
 import type { RemotePluginViewsHost } from "./remote-plugin-views.js";
 import { RemoteProjectManagement } from "./remote-project-management.js";
@@ -92,8 +99,21 @@ import { desktopPush } from "./remote-push.js";
 import { RemoteQueueDrafts } from "./remote-queue-drafts.js";
 import { desktopScreenPermissions } from "./remote-screen-permissions.js";
 import { createRemoteSessionSearch } from "./remote-session-search.js";
+import { RemoteSessionTagStore } from "./remote-session-tags.js";
+import { RemoteSessionTerminals } from "./remote-session-terminals.js";
+import {
+	confirmAutomationNotifications,
+	confirmKnowledgeSettings,
+	confirmSessionTerminal,
+} from "./remote-settings-dialog.js";
 import { toRemoteSkillOptions } from "./remote-skills.js";
-import { sessionAgentCatalog, teamMemberCatalog, updateRemoteTeamMembers } from "./remote-team-members.js";
+import { createRemoteSsh } from "./remote-ssh-host.js";
+import {
+	manageRemoteTeam,
+	sessionAgentCatalog,
+	teamMemberCatalog,
+	updateRemoteTeamMembers,
+} from "./remote-team-members.js";
 import { textOf } from "./remote-transcript.js";
 import { saveRemoteUpload } from "./remote-upload-store.js";
 
@@ -112,6 +132,7 @@ export function getDesktopRemoteAccessManager(
 	pluginViews?: RemotePluginViewsHost,
 	schedulerService?: SchedulerService,
 	batchTaskService?: BatchTaskService,
+	integrations?: RemoteSettingsHandlers["desktop.integrations"],
 ): DesktopRemoteAccessManager {
 	if (manager) return manager;
 	const approvalInbox =
@@ -126,6 +147,20 @@ export function getDesktopRemoteAccessManager(
 		getKnowledgeService,
 	);
 	const sessionAgents = async () => sessionAgentCatalog(await agentTeamStore.read());
+	const textModels = () =>
+		remoteModelOptions(
+			getOrCreateSharedModelRuntime()
+				.getAvailable()
+				.filter((model) => model.input.includes("text")),
+		);
+	const listSkills = async (cwd?: string) => {
+		const skillService = getDesktopSkillService();
+		return toRemoteSkillOptions(
+			await skillService.list(cwd),
+			getAppMonitorSnapshot().inputPromptRefs.byRef,
+			skillService.getManifest(),
+		);
+	};
 	const queueDrafts = new RemoteQueueDrafts();
 	const projectManagement = new RemoteProjectManagement({
 		projects: getDesktopProjectService(),
@@ -187,13 +222,40 @@ export function getDesktopRemoteAccessManager(
 			screenPermissionMissing: ({ deviceName, screen, input }) =>
 				void notify({ type: "remote-screen-permission", deviceName, screen, input }),
 		},
-		createMirror: (emit, deviceStatus, emitTo) =>
+		createMirror: (emit, deviceStatus, emitTo, phoneName) =>
 			new DesktopRemoteMirror({
 				queueDrafts,
+				terminals: new RemoteSessionTerminals(new TerminalService(), (id, cwd, signal) =>
+					confirmSessionTerminal(phoneName(id), cwd, signal),
+				),
+				settings: {
+					"desktop.ssh": createRemoteSsh(),
+					"desktop.integrations": integrations,
+					"knowledge.settings": remoteKnowledgeSettings({
+						service: getKnowledgeService,
+						models: textModels,
+						probe: probeModelProvider,
+						confirm: confirmKnowledgeSettings,
+					}),
+					"automation.notifications":
+						schedulerService &&
+						remoteAutomationNotifications({
+							scheduler: schedulerService,
+							endpoints: () => getWebhookManager().list(),
+							confirm: confirmAutomationNotifications,
+						}),
+				},
+				exportHtml: (history) =>
+					conversationHtml(history, {
+						user: mainT("remote.htmlUser"),
+						assistant: mainT("remote.htmlAssistant"),
+						image: mainT("remote.htmlImage"),
+					}),
 				projectManagement,
 				runtime: getSharedRuntime(),
 				conversations: getDesktopConversationService(),
 				searchSessions: createRemoteSessionSearch(runDesktopSessionSearch),
+				sessionTags: new RemoteSessionTagStore(),
 				questions: getDesktopUserQuestionBroker(),
 				listProjects: async () => {
 					const snapshot = await getDesktopProjectService().list();
@@ -202,14 +264,7 @@ export function getDesktopRemoteAccessManager(
 						name: project.name?.trim() || basename(project.path) || project.path,
 					}));
 				},
-				listSkills: async (cwd) => {
-					const skillService = getDesktopSkillService();
-					return toRemoteSkillOptions(
-						await skillService.list(cwd),
-						getAppMonitorSnapshot().inputPromptRefs.byRef,
-						skillService.getManifest(),
-					);
-				},
+				listSkills,
 				conversationCwd: DEFAULT_CONVERSATION_CWD,
 				conversationLabel: mainT("remote.conversationProject"),
 				isConversationCwd,
@@ -307,12 +362,7 @@ export function getDesktopRemoteAccessManager(
 				automations: schedulerService
 					? createRemoteAutomations(schedulerService, {
 							agents: sessionAgents,
-							models: () =>
-								remoteModelOptions(
-									getOrCreateSharedModelRuntime()
-										.getAvailable()
-										.filter((model) => model.input.includes("text")),
-								),
+							models: textModels,
 							getRunningTask,
 							isConversationCwd,
 							conversationName: () => mainT("remote.conversationProject"),
@@ -436,6 +486,7 @@ export function getDesktopRemoteAccessManager(
 				sessionAgents,
 				teams: {
 					updateMembers: (payload) => updateRemoteTeamMembers(agentTeamStore, payload),
+					manage: (payload) => manageRemoteTeam(agentTeamStore, payload),
 					catalog: async () => {
 						const doc = await agentTeamStore.read();
 						const sessions: RemoteTeamSessionSnapshot["session"][] = [];
@@ -484,6 +535,9 @@ export function getDesktopRemoteAccessManager(
 									role: msg.kind === "user" ? "user" : "assistant",
 									...(senderId ? { senderId, senderName: memberName(senderId) } : {}),
 									content: textOf(msg.message.content),
+									...(msg.kind === "user" && msg.attachments?.length
+										? { attachmentNames: msg.attachments.map((item) => basename(item.path)) }
+										: {}),
 									timestamp: msg.timestamp,
 								};
 							}),
@@ -517,12 +571,19 @@ export function getDesktopRemoteAccessManager(
 							activities: [],
 						};
 					},
-					sendMessage: async (sessionId, text, targetMemberIds) => {
-						await agentTeamSessionService.send(sessionId, {
-							text,
-							requestId: randomUUID(),
-							targetMemberIds: targetMemberIds ? [...targetMemberIds] : [],
-						});
+					sendMessage: async (sessionId, text, targetMemberIds, attachments, memberMentions) => {
+						await agentTeamSessionService.send(
+							sessionId,
+							parseSendTeamMessageInput({
+								text,
+								requestId: randomUUID(),
+								targetMemberIds: targetMemberIds ? [...targetMemberIds] : [],
+								memberMentions: memberMentions
+									? memberMentions.map((mention: RemoteTeamMessageMention) => ({ ...mention }))
+									: undefined,
+								attachments,
+							}),
+						);
 					},
 					abortSession: async (sessionId) => {
 						await agentTeamSessionService.abort(sessionId);
@@ -540,7 +601,9 @@ export function getDesktopRemoteAccessManager(
 						});
 					},
 				},
-				batchTasks: batchTaskService ? createRemoteBatchTasks(batchTaskService) : undefined,
+				batchTasks: batchTaskService
+					? createRemoteBatchTasks(batchTaskService, { models: textModels, listSkills })
+					: undefined,
 			}),
 	});
 	return manager;

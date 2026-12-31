@@ -51,6 +51,11 @@ import org.jetbrains.compose.resources.stringResource
 import org.astravia.android.domain.cloud.CloudConversationSummary
 import org.astravia.android.domain.remote.RemoteProjectSummary
 import org.astravia.android.domain.remote.RemoteSessionSearch
+import org.astravia.android.domain.remote.SearchFilters
+import org.astravia.android.resources.session_tags_filter
+import org.astravia.android.resources.session_tags_clear
+import org.astravia.android.resources.session_tags_more
+import org.astravia.android.resources.session_tags_search_failed
 import org.astravia.android.domain.remote.RemoteSessionSummary
 import org.astravia.android.domain.work.desktopSearchHits
 import org.astravia.android.resources.Res
@@ -104,7 +109,9 @@ fun GlobalSearchScreen(
     onOpenDesktopSession: (String) -> Unit,
     onOpenProject: (String) -> Unit,
     desktopId: String? = null,
-    onSearchDesktop: suspend (String, String) -> RemoteSessionSearch? = { _, _ -> null },
+    onSearchDesktop: suspend (String, String, SearchFilters, String?) -> RemoteSessionSearch? = { _, _, _, _ -> null },
+    advancedSearch: Boolean = false,
+    onTags: TagRequest? = null,
 ) {
     var query by remember { mutableStateOf("") }
     var tab by remember { mutableStateOf(SearchTab.All) }
@@ -115,35 +122,51 @@ fun GlobalSearchScreen(
     }
 
     val term = query.trim()
-    val target = desktopId?.takeIf { term.isNotEmpty() && (tab == SearchTab.All || tab == SearchTab.Computer) }
+    val includesDesktop = tab == SearchTab.All || tab == SearchTab.Computer
+    val advanced = desktopId != null && includesDesktop && advancedSearch
+    var selected by remember(desktopId) { mutableStateOf(SearchFilters()) }
+    var openFilters by remember(desktopId) { mutableStateOf(false) }
+    val filters = if (advanced) selected else SearchFilters()
+    if (openFilters && desktopId != null) {
+        SessionTagsDialog(
+            desktopId = desktopId, onTags = onTags, projects = projects, initial = selected,
+            onApply = { selected = it }, onDismiss = { openFilters = false },
+        )
+    }
+    val target = desktopId?.takeIf { (term.isNotEmpty() || filters.active) && includesDesktop }
     val tooLong = target != null && term.length > RemoteSessionSearch.QUERY_LIMIT
-    var retry by remember(term, target) { mutableStateOf(0) }
-    // Each request owns its own state, so a late response cannot populate another search or computer.
-    var remote by remember(term, target, retry) { mutableStateOf<RemoteSessionSearch?>(null) }
-    var searching by remember(term, target, retry) { mutableStateOf(target != null && !tooLong) }
-    LaunchedEffect(term, target, retry) {
+    // A page belongs to one query and one computer. Failed paging keeps the previous results.
+    var request by remember(term, target, filters) { mutableStateOf(0) }
+    var remote by remember(term, target, filters) { mutableStateOf<RemoteSessionSearch?>(null) }
+    var searching by remember(term, target, filters, request) { mutableStateOf(target != null && !tooLong) }
+    var failed by remember(term, target, filters, request) { mutableStateOf(false) }
+    LaunchedEffect(term, target, filters, request) {
         if (target != null && !tooLong) {
-            delay(300)
-            remote = onSearchDesktop(term, target)
+            if (request == 0) delay(300)
+            val previous = remote?.results.orEmpty()
+            val page = onSearchDesktop(term, target, filters, previous.lastOrNull()?.session?.id)
+            if (page == null) failed = true else {
+                val combined = (previous + page.results).distinctBy { it.session.id }
+                remote = RemoteSessionSearch(combined, page.hasMore && combined.size > previous.size)
+            }
             searching = false
         }
     }
-    val failed = target != null && !tooLong && !searching && remote == null
 
     val hits =
-        remember(query, tab, conversations, sessions, projects, remote) {
+        remember(query, tab, conversations, sessions, projects, remote, filters) {
             val q = query.trim().lowercase()
-            if (q.isEmpty()) return@remember emptyList<SearchHit>()
+            if (q.isEmpty() && !filters.active) return@remember emptyList<SearchHit>()
             buildList {
-                if (tab == SearchTab.All || tab == SearchTab.Cloud) {
+                if (!filters.active && q.isNotEmpty() && (tab == SearchTab.All || tab == SearchTab.Cloud)) {
                     conversations.filter {
                         it.title.lowercase().contains(q) || it.lastMessagePreview.lowercase().contains(q)
                     }.forEach { add(SearchHit.Cloud(it)) }
                 }
                 if (tab == SearchTab.All || tab == SearchTab.Computer) {
-                    desktopSearchHits(term, sessions, remote).forEach { add(SearchHit.Session(it.session, it.snippet)) }
+                    (if (filters.active) remote?.results.orEmpty() else desktopSearchHits(term, sessions, remote)).forEach { add(SearchHit.Session(it.session, it.snippet)) }
                 }
-                if (tab == SearchTab.All || tab == SearchTab.Projects) {
+                if (!filters.active && q.isNotEmpty() && (tab == SearchTab.All || tab == SearchTab.Projects)) {
                     projects.filter {
                         !it.isConversation && (it.name.lowercase().contains(q) || it.cwd.lowercase().contains(q))
                     }.forEach { add(SearchHit.Project(it)) }
@@ -196,18 +219,28 @@ fun GlobalSearchScreen(
             )
         }
 
+        if (advanced) {
+            Row {
+                TextButton(onClick = { openFilters = true }, modifier = Modifier.testTag("search.filters")) {
+                    Text(stringResource(Res.string.session_tags_filter))
+                }
+                if (selected.active) TextButton(onClick = { selected = SearchFilters() }) {
+                    Text(stringResource(Res.string.session_tags_clear))
+                }
+            }
+        }
         when {
             searching -> LinearProgressIndicator(Modifier.fillMaxWidth().testTag("search.loading"))
             failed -> Row(
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(stringResource(Res.string.search_computer_failed), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-                TextButton(onClick = { retry++ }, modifier = Modifier.testTag("search.retry")) {
+                Text(stringResource(if (filters.active || remote != null) Res.string.session_tags_search_failed else Res.string.search_computer_failed), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                TextButton(onClick = { request++ }, modifier = Modifier.testTag("search.retry")) {
                     Text(stringResource(Res.string.files_retry))
                 }
             }
-            tooLong || remote?.hasMore == true -> Text(
+            tooLong || (!advanced && remote?.hasMore == true) -> Text(
                 if (tooLong) stringResource(Res.string.search_computer_limit, RemoteSessionSearch.QUERY_LIMIT)
                 else stringResource(Res.string.search_computer_more, RemoteSessionSearch.LIMIT),
                 style = MaterialTheme.typography.bodySmall,
@@ -216,7 +249,7 @@ fun GlobalSearchScreen(
         }
 
         when {
-            query.isBlank() -> {
+            query.isBlank() && !filters.active -> {
                 Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
                     Text(
                         stringResource(Res.string.search_empty_prompt),
@@ -331,6 +364,13 @@ fun GlobalSearchScreen(
                                         }
                                     }
                                 }
+                            }
+                        }
+                    }
+                    if (advanced && remote?.hasMore == true && !failed) {
+                        item {
+                            TextButton(enabled = !searching, onClick = { request++ }, modifier = Modifier.testTag("search.more")) {
+                                Text(stringResource(Res.string.session_tags_more))
                             }
                         }
                     }

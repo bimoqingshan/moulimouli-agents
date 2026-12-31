@@ -227,6 +227,32 @@ struct SettingsView: View {
 				}
 				.accessibilityIdentifier("settings.computer")
 
+				if model.link.desktop?.desktopIntegrations == true {
+					NavigationLink {
+						DesktopIntegrationsView()
+					} label: {
+						settingsRow(
+							systemName: "puzzlepiece.extension", color: MouliBadgeColors.violet,
+							title: L10n.Integrations.title, value: nil
+						)
+					}
+					.disabled(!model.online)
+					.accessibilityIdentifier("settings.integrations")
+				}
+
+				if model.link.desktop?.allowsSSH == true {
+					NavigationLink {
+						DesktopSSHView()
+					} label: {
+						settingsRow(
+							systemName: "network", color: MouliBadgeColors.teal,
+							title: L10n.SSH.title, value: nil
+						)
+					}
+					.disabled(!model.online)
+					.accessibilityIdentifier("settings.ssh")
+				}
+
 				DesktopPushSetting()
 
 				NavigationLink {

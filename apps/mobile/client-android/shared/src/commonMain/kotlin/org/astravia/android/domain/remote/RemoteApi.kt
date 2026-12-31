@@ -221,7 +221,7 @@ data class RemoteToolEvent(
 )
 
 sealed interface RemoteMessageEvent {
-    data class User(val text: String, val at: Long) : RemoteMessageEvent
+    data class User(val text: String, val at: Long, val materials: List<VersionMaterial>? = null) : RemoteMessageEvent
 
     data class AssistantDelta(val text: String) : RemoteMessageEvent
 
@@ -243,7 +243,12 @@ data class RemoteToolCallSummary(
 sealed interface RemoteTranscriptEntry {
     val id: String
 
-    data class User(override val id: String, val text: String, val at: Long?) : RemoteTranscriptEntry
+    data class User(
+        override val id: String,
+        val text: String,
+        val at: Long?,
+        val materials: List<VersionMaterial>? = null,
+    ) : RemoteTranscriptEntry
 
     data class Assistant(
         override val id: String,
@@ -295,6 +300,8 @@ data class RemoteDeviceStatus(
     val workspaceAdmin: Boolean = false,
     val chunkedUploads: Boolean = false,
     val sessionSearch: Boolean = false,
+    val sessionTags: Boolean = false,
+    val advancedSearch: Boolean = false,
     val sessionQueue: Boolean = false,
     /** null on older desktops, false when editing is disabled for this phone. */
     val fileWrite: Boolean? = null,
@@ -305,9 +312,16 @@ data class RemoteDeviceStatus(
     val queueAttachments: Boolean? = null,
     val automationAbort: Boolean? = null,
     val knowledgeRecords: Boolean? = null,
+    val knowledgeSettings: Boolean? = null,
+    val automationNotifications: Boolean? = null,
+    val desktopIntegrations: Boolean? = null,
+    val desktopSsh: Boolean? = null,
+    val sessionTerminal: Boolean? = null,
+    val sessionDiagnostics: Boolean? = null,
     val messageDeletion: Boolean? = null,
     val sessionTimeline: Boolean? = null,
     val sessionExport: Boolean? = null,
+    val sessionExportHtml: Boolean? = null,
     val automationBinding: Boolean? = null,
     val sessionAgents: Boolean? = null,
     val automationModels: Boolean? = null,
@@ -324,14 +338,20 @@ data class RemoteDeviceStatus(
     val messageVersions: Boolean? = null,
     val queueEditing: Boolean? = null,
     val teamMembers: Boolean? = null,
+    val teamManagement: Boolean? = null,
+    val teamAttachments: Boolean? = null,
     val batchCreate: Boolean? = null,
+    val batchConfiguration: Boolean? = null,
     val automationManagement: Boolean? = null,
     val approvals: Boolean? = null,
     val approvalRevision: Long? = null,
     val pushRoute: String? = null,
     val pushEnabled: Boolean = false,
     val gitDiff: Boolean = false,
-)
+) {
+    val canOpenTerminal get() = sessionTerminal == true && desktopControl != false
+    val canManageSsh get() = desktopSsh == true && projectManagement != false
+}
 
 @Serializable
 data class RemoteResourceItem(
@@ -811,6 +831,26 @@ object RemoteApi {
     /** Raw bytes per sealed upload frame, also the whole-file limit on older desktops. */
     const val MAX_UPLOAD_BYTES = 700 * 1024
 
+    private fun readMaterials(value: JsonElement): List<VersionMaterial>? {
+        val entries = value as? JsonArray ?: return null
+        if (entries.size > 100) return null
+        return entries.map { raw ->
+            val part = raw as? JsonObject ?: return null
+            val kind = when (part.string("kind")) {
+                "file" -> TranscriptAttachmentKind.File
+                "directory" -> TranscriptAttachmentKind.Directory
+                "image" -> TranscriptAttachmentKind.Image
+                "reference" -> TranscriptAttachmentKind.Reference
+                else -> return null
+            }
+            val name = part.string("name")
+            if (name == null) {
+                if (kind != TranscriptAttachmentKind.Image || "name" in part) return null
+            } else if (name.length !in 1..256 || '/' in name || '\\' in name) return null
+            VersionMaterial(kind, name)
+        }
+    }
+
     fun versionPage(value: JsonElement?, previous: MessageVersions?): MessageVersionResult {
         val failed = MessageVersionResult.Failed
         val obj = value as? JsonObject ?: return failed
@@ -831,7 +871,9 @@ object RemoteApi {
             val index = (row["index"] as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull ?: return failed
             val count = (row["count"] as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull ?: return failed
             if (!seen.add(id) || index !in 0 until count) return failed
-            items += MessageVersion(id, text, canEdit, index, count)
+            val materials = row["materials"]?.let { readMaterials(it) ?: return failed }
+            if (materials != null && materials.isEmpty() != canEdit) return failed
+            items += MessageVersion(id, text, canEdit, index, count, materials)
         }
         return MessageVersionResult.Ready(MessageVersions(version, items, more))
     }
@@ -998,7 +1040,11 @@ object RemoteApi {
     fun readMessageEvent(value: JsonElement?, now: () -> Long): RemoteMessageEvent? {
         val obj = value as? JsonObject ?: return null
         return when (obj.string("kind")) {
-            "user" -> RemoteMessageEvent.User(obj.string("text") ?: return null, obj.long("at") ?: now())
+            "user" -> RemoteMessageEvent.User(
+                obj.string("text") ?: return null,
+                obj.long("at") ?: now(),
+                obj["materials"]?.let { readMaterials(it) ?: return null },
+            )
             "assistant_delta" -> obj.string("text")?.let(RemoteMessageEvent::AssistantDelta)
             "thinking_delta" -> obj.string("text")?.let(RemoteMessageEvent::ThinkingDelta)
             "turn_end" -> RemoteMessageEvent.TurnEnd(obj.long("at") ?: now())
@@ -1011,7 +1057,12 @@ object RemoteApi {
             val entry = element as? JsonObject ?: return@mapNotNull null
             val id = entry.text("id") ?: return@mapNotNull null
             when (entry.string("kind")) {
-                "user" -> RemoteTranscriptEntry.User(id, entry.string("text").orEmpty(), entry.long("at"))
+                "user" -> RemoteTranscriptEntry.User(
+                    id,
+                    entry.string("text").orEmpty(),
+                    entry.long("at"),
+                    entry["materials"]?.let { readMaterials(it) ?: return@mapNotNull null },
+                )
                 "assistant" ->
                     RemoteTranscriptEntry.Assistant(
                         id = id,
@@ -1062,6 +1113,8 @@ object RemoteApi {
             workspaceAdmin = obj.bool("workspaceAdmin") == true,
             chunkedUploads = obj.bool("chunkedUploads") == true,
             sessionSearch = obj.bool("sessionSearch") == true,
+            sessionTags = obj.bool("sessionTags") == true,
+            advancedSearch = obj.bool("advancedSearch") == true,
             sessionQueue = obj.bool("sessionQueue") == true,
             fileWrite = obj.bool("fileWrite"),
             projectManagement = obj.bool("projectManagement"),
@@ -1071,9 +1124,16 @@ object RemoteApi {
             queueAttachments = obj.bool("queueAttachments"),
             automationAbort = obj.bool("automationAbort"),
             knowledgeRecords = obj.bool("knowledgeRecords"),
+            knowledgeSettings = obj.bool("knowledgeSettings"),
+            automationNotifications = obj.bool("automationNotifications"),
+            desktopIntegrations = obj.bool("desktopIntegrations"),
+            desktopSsh = obj.bool("desktopSsh"),
+            sessionTerminal = obj.bool("sessionTerminal"),
+            sessionDiagnostics = obj.bool("sessionDiagnostics"),
             messageDeletion = obj.bool("messageDeletion"),
             sessionTimeline = obj.bool("sessionTimeline"),
             sessionExport = obj.bool("sessionExport"),
+            sessionExportHtml = obj.bool("sessionExportHtml"),
             automationBinding = obj.bool("automationBinding"),
             sessionAgents = obj.bool("sessionAgents"),
             automationModels = obj.bool("automationModels"),
@@ -1090,7 +1150,10 @@ object RemoteApi {
             messageVersions = obj.bool("messageVersions"),
             queueEditing = obj.bool("queueEditing"),
             teamMembers = obj.bool("teamMembers"),
+            teamManagement = obj.bool("teamManagement"),
+            teamAttachments = obj.bool("teamAttachments"),
             batchCreate = obj.bool("batchCreate"),
+            batchConfiguration = obj.bool("batchConfiguration"),
             automationManagement = obj.bool("automationManagement"),
             approvals = obj.bool("approvals"),
             approvalRevision = obj.long("approvalRevision"),

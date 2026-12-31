@@ -116,6 +116,14 @@ data class RemoteKnowledgeReadResponse(
 
 // ---- Agent Teams ----
 
+data class TeamDeleteImpact(
+    val teamId: String,
+    val teamRevision: Long,
+    val teamName: String,
+    val deletesTeam: Boolean,
+    val nextLeaderName: String?,
+)
+
 data class RemoteAgentProfileSummary(
     val id: String,
     val name: String,
@@ -123,6 +131,8 @@ data class RemoteAgentProfileSummary(
     val description: String = "",
     val modelKey: String? = null,
     val libraryHandle: String? = null,
+    val editableRevision: Long? = null,
+    val deleteImpact: List<TeamDeleteImpact>? = null,
 )
 
 data class RemoteTeamMemberSummary(
@@ -141,6 +151,7 @@ data class RemoteTeamSummary(
     val description: String = "",
     val leaderMemberId: String = "",
     val members: List<RemoteTeamMemberSummary> = emptyList(),
+    val maxAutomaticRetries: Int? = null,
     val editableRevision: Long? = null,
 )
 
@@ -158,6 +169,7 @@ data class RemoteTeamMessage(
     val role: String = "assistant",
     val senderId: String? = null,
     val senderName: String? = null,
+    val attachmentNames: List<String> = emptyList(),
     val content: String = "",
     val timestamp: Long = 0L,
 )
@@ -194,23 +206,32 @@ data class RemoteBatchCreateRequest(
     val folders: List<String>,
     val concurrency: Int,
     val fullAccess: Boolean,
+    val configuration: RemoteBatchConfiguration? = null,
+    val inheritAccess: Boolean = false,
 ) {
     val nameIsValid: Boolean
         get() = name.isNotBlank() && name.trim() !in listOf(".", "..") &&
             name.trim().none { it.isISOControl() || it in "/\\:" }
 
-    fun isValid(projects: List<RemoteProjectSummary>): Boolean {
+    fun isValid(projects: List<RemoteProjectSummary>, editing: Boolean = false): Boolean {
         val available = projects.filter { it.canBeBatchSource }.mapTo(mutableSetOf()) { it.cwd }
-        return nameIsValid && prompt.isNotBlank() && concurrency in 1..64 && folders.isNotEmpty() &&
+        val fieldsValid = if (editing) configuration != null else nameIsValid && folders.isNotEmpty() && !inheritAccess
+        return fieldsValid && configuration?.valid != false && prompt.isNotBlank() && concurrency in 1..64 &&
             folders.distinct().size == folders.size && folders.all { it in available }
     }
 
-    fun toJson() = buildJsonObject {
-        put("name", name.trim())
+    fun toJson(editing: RemoteBatchProjectSummary? = null) = buildJsonObject {
+        if (editing == null) {
+            put("name", name.trim())
+        } else {
+            put("projectId", editing.id)
+            put("updatedAt", editing.updatedAt)
+        }
         put("prompt", prompt.trim())
         put("folders", JsonArray(folders.map(::JsonPrimitive)))
         put("concurrency", concurrency)
-        put("executionMode", if (fullAccess) "full-access" else "sandbox")
+        put("executionMode", if (inheritAccess) "inherit" else if (fullAccess) "full-access" else "sandbox")
+        configuration?.let { put("configuration", it.toJson()) }
     }
 }
 
@@ -423,6 +444,20 @@ object RemoteWorkspaceFeaturesApi {
         return agents
     }
 
+    private fun deleteImpact(value: JsonElement?): List<TeamDeleteImpact>? {
+        val rows = value as? JsonArray ?: return null
+        return rows.map { element ->
+            val row = element as? JsonObject ?: return null
+            TeamDeleteImpact(
+                teamId = row.str("teamId") ?: return null,
+                teamRevision = (row["teamRevision"] as? JsonPrimitive)?.longOrNull ?: return null,
+                teamName = row.str("teamName") ?: return null,
+                deletesTeam = (row["deletesTeam"] as? JsonPrimitive)?.booleanOrNull ?: return null,
+                nextLeaderName = row.str("nextLeaderName"),
+            )
+        }
+    }
+
     fun readTeamCatalog(value: JsonElement?): RemoteTeamCatalogResponse {
         val obj = value as? JsonObject ?: return RemoteTeamCatalogResponse()
         val agents =
@@ -436,6 +471,8 @@ object RemoteWorkspaceFeaturesApi {
                     description = a.rawStr("description"),
                     modelKey = a.str("modelKey"),
                     libraryHandle = a.str("libraryHandle"),
+                    editableRevision = (a["editableRevision"] as? JsonPrimitive)?.longOrNull,
+                    deleteImpact = deleteImpact(a["deleteImpact"]),
                 )
             }
         val teams =
@@ -461,6 +498,7 @@ object RemoteWorkspaceFeaturesApi {
                     name = t.str("name") ?: id,
                     description = t.rawStr("description"),
                     leaderMemberId = t.rawStr("leaderMemberId"),
+                    maxAutomaticRetries = (t["maxAutomaticRetries"] as? JsonPrimitive)?.longOrNull?.takeIf { it in 0L..10L }?.toInt(),
                     members = members,
                     editableRevision = t.num("editableRevision")
                         ?.takeIf { it.isFinite() && it % 1 == 0.0 && members.size == t.arr("members").size }
@@ -507,6 +545,7 @@ object RemoteWorkspaceFeaturesApi {
                     role = m.str("role") ?: "assistant",
                     senderId = m.str("senderId"),
                     senderName = m.str("senderName"),
+                    attachmentNames = m.arr("attachmentNames").mapNotNull { (it as? JsonPrimitive)?.takeIf { name -> name.isString }?.content },
                     content = m.rawStr("content"),
                     timestamp = m.num("timestamp")?.toLong() ?: 0L,
                 )

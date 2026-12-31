@@ -26,6 +26,13 @@ export interface RemoteCapabilities {
 	readonly messageDeletion?: boolean;
 	readonly sessionTimeline?: boolean;
 	readonly sessionExport?: boolean;
+	readonly sessionExportHtml?: boolean;
+	readonly knowledgeSettings?: boolean;
+	readonly automationNotifications?: boolean;
+	readonly desktopIntegrations?: boolean;
+	readonly sessionTerminal?: boolean;
+	readonly sessionDiagnostics?: boolean;
+	readonly desktopSsh?: boolean;
 	readonly automationBinding?: boolean;
 	readonly sessionAgents?: boolean;
 	readonly automationModels?: boolean;
@@ -42,7 +49,10 @@ export interface RemoteCapabilities {
 	readonly messageVersions?: boolean;
 	readonly queueEditing?: boolean;
 	readonly teamMembers?: boolean;
+	readonly teamManagement?: boolean;
+	readonly teamAttachments?: boolean;
 	readonly batchCreate?: boolean;
+	readonly batchConfiguration?: boolean;
 	readonly automationManagement?: boolean;
 	readonly approvals?: boolean;
 	readonly gitDiff?: boolean;
@@ -62,6 +72,8 @@ export interface RemoteCapabilities {
 	readonly workspaceAdmin?: boolean;
 	readonly chunkedUploads?: boolean;
 	readonly sessionSearch?: boolean;
+	readonly sessionTags?: boolean;
+	readonly advancedSearch?: boolean;
 	readonly sessionQueue?: boolean;
 }
 
@@ -123,6 +135,7 @@ export type RemoteRequestMethod =
 	| "session.open"
 	| "session.history"
 	| "session.search"
+	| "session.tags"
 	| "session.queue"
 	| "session.versions"
 	| "session.versions.change"
@@ -154,6 +167,12 @@ export type RemoteRequestMethod =
 	| "knowledge.records"
 	| "session.timeline"
 	| "session.export"
+	| "knowledge.settings"
+	| "automation.notifications"
+	| "desktop.integrations"
+	| "session.terminal"
+	| "session.diagnostics"
+	| "desktop.ssh"
 	| "session.agents"
 	| "session.agent.create"
 	| "automation.models"
@@ -204,6 +223,8 @@ export type RemoteRequestMethod =
 	| "knowledge.read"
 	| "team.catalog"
 	| "team.members.update"
+	| "team.manage"
+	| "team.session.upload"
 	| "team.session.get"
 	| "team.session.create"
 	| "team.session.send"
@@ -212,6 +233,9 @@ export type RemoteRequestMethod =
 	| "team.session.delete"
 	| "batch.list"
 	| "batch.create"
+	| "batch.options"
+	| "batch.update"
+	| "batch.recover"
 	| "batch.action"
 	| "session.archive"
 	| "session.archived.list"

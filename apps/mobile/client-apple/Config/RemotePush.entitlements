@@ -4,5 +4,9 @@
 <dict>
 	<key>aps-environment</key>
 	<string>$(MOULI_APNS_ENVIRONMENT)</string>
+	<key>com.apple.security.application-groups</key>
+	<array>
+		<string>group.com.astravia.mobile</string>
+	</array>
 </dict>
 </plist>

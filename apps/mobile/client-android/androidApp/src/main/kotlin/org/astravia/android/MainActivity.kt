@@ -10,11 +10,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.tooling.preview.Preview
-import androidx.lifecycle.lifecycleScope
-import kotlinx.coroutines.launch
 import org.astravia.android.app.AndroidAppContainer
 import org.astravia.android.app.SessionNotifier
-import org.astravia.android.domain.work.IncomingShare
 import org.astravia.android.domain.work.LaunchTarget
 import org.astravia.android.ui.work.isShareIntent
 import org.astravia.android.ui.work.readShare
@@ -22,7 +19,6 @@ import org.astravia.android.ui.work.readShare
 class MainActivity : ComponentActivity() {
     private var pendingPairingInvite by mutableStateOf<String?>(null)
     private var pendingOAuthCallback by mutableStateOf<String?>(null)
-    private var pendingShare by mutableStateOf<IncomingShare?>(null)
     private var pendingSession by mutableStateOf<String?>(null)
     private var pendingLaunch by mutableStateOf<LaunchTarget?>(null)
 
@@ -38,7 +34,9 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) pendingLaunch = LaunchTarget.fromAction(intent.action)
 
         val container = AndroidAppContainer.get(this)
-        installPush(container)
+        val app = applicationContext
+        installPush(container) { SessionNotifier.scheduleAllowed(app) }
+        SessionNotifier.takeSchedulePush(intent)?.let(container.schedulePush::request)
         SessionNotifier.takePush(intent)?.let(container.push::request)
         setContent {
             App(
@@ -47,8 +45,6 @@ class MainActivity : ComponentActivity() {
                 onPairingInviteHandled = ::clearHandledPairingInvite,
                 oauthCallback = pendingOAuthCallback,
                 onOAuthCallbackHandled = ::clearHandledOAuthCallback,
-                incomingShare = pendingShare,
-                onShareHandled = { pendingShare = null },
                 openSession = pendingSession,
                 onOpenSessionHandled = {
                     pendingSession = null
@@ -63,7 +59,9 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        SessionNotifier.takePush(intent)?.let(AndroidAppContainer.get(this).push::request)
+        val container = AndroidAppContainer.get(this)
+        SessionNotifier.takeSchedulePush(intent)?.let(container.schedulePush::request)
+        SessionNotifier.takePush(intent)?.let(container.push::request)
         pendingPairingInvite = pairingInviteFrom(intent)
         oauthCallbackFrom(intent)?.let { pendingOAuthCallback = it }
         takeShare(intent)
@@ -74,10 +72,8 @@ class MainActivity : ComponentActivity() {
     /** Reads what another app shared, off the main thread, and hands it to the app once. */
     private fun takeShare(intent: Intent) {
         if (!isShareIntent(intent)) return
-        lifecycleScope.launch {
-            val share = readShare(this@MainActivity, intent)
-            if (share != null && !share.isEmpty) pendingShare = share
-        }
+        val context = applicationContext
+        AndroidAppContainer.get(context).shares.enqueue { readShare(context, intent) }
     }
 
     private fun clearHandledPairingInvite() {

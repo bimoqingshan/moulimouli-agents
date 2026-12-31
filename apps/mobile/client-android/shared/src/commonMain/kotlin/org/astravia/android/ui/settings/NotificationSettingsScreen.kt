@@ -22,6 +22,7 @@ import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import org.astravia.android.app.PushProblem
+import org.astravia.android.ui.cloud.SchedulePushOption
 import org.astravia.android.ui.LocalAppContainer
 import org.astravia.android.resources.push_title
 import org.astravia.android.resources.push_detail
@@ -105,6 +106,7 @@ fun NotificationSettingsScreen(
         Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(FormMetrics.SectionGap)) {
             val container = LocalAppContainer.current
             val cloud by container.cloud.state.collectAsState()
+            SchedulePushOption(cloud, container.schedulePush)
             val push by container.push.state.collectAsState()
             val access = rememberNotificationAccess { granted ->
                 if (granted) container.push.setEnabled(true) else container.push.denied()

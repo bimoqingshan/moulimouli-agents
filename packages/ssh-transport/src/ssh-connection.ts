@@ -664,17 +664,17 @@ export class SshConnection {
 	 * 那种情况下 `-O forward` 会失败，这里如实抛出：否则界面会连上一个转发不过去的本机端口，
 	 * 表现为莫名其妙的 connection reset。
 	 */
-	async forwardPort(localPort: number, remotePort: number, signal?: AbortSignal): Promise<void> {
+	async forwardPort(localPort: number, remotePort: number, signal?: AbortSignal, loopbackOnly = false): Promise<void> {
 		// 先把连接建起来：复用时 `-O forward` 只对已建立的 master 有效；不复用时认证也已
 		// 在这一步完成，不会落进下面那段等待。
 		await this.probePlatform(signal);
 		const controlPath = this.options.controlPath;
 		if (controlPath === undefined) {
-			await this.forwardPortWithOwnProcess(localPort, remotePort, signal);
+			await this.forwardPortWithOwnProcess(localPort, remotePort, loopbackOnly, signal);
 			return;
 		}
 		const result = await this.options.runner.run({
-			argv: buildPortForwardArgv(this.requireSshHost(), { controlPath }, { localPort, remotePort }),
+			argv: buildPortForwardArgv(this.requireSshHost(), { controlPath }, { localPort, remotePort, loopbackOnly }),
 			signal,
 			env: this.commandEnvironment(),
 		});
@@ -682,7 +682,7 @@ export class SshConnection {
 	}
 
 	/** 撤掉一条转发。失败不抛：转发会随 master 一起消失，清理不掉不该拖累调用方收尾。 */
-	async cancelPortForward(localPort: number, remotePort: number): Promise<void> {
+	async cancelPortForward(localPort: number, remotePort: number, loopbackOnly = false): Promise<void> {
 		const controlPath = this.options.controlPath;
 		if (controlPath === undefined) {
 			const key = `${localPort}:${remotePort}`;
@@ -692,7 +692,11 @@ export class SshConnection {
 		}
 		await this.options.runner
 			.run({
-				argv: buildPortForwardArgv(this.requireSshHost(), { controlPath }, { localPort, remotePort, cancel: true }),
+				argv: buildPortForwardArgv(
+					this.requireSshHost(),
+					{ controlPath },
+					{ localPort, remotePort, cancel: true, loopbackOnly },
+				),
 				env: this.commandEnvironment(),
 			})
 			.catch(() => undefined);
@@ -704,7 +708,12 @@ export class SshConnection {
 	 * `ssh -N` 建好转发也不会说一声，所以「成功」的判据是本机端口能连上；在那之前进程
 	 * 先退出就是失败（`ExitOnForwardFailure`），stderr 里是 ssh 给的原因。
 	 */
-	private async forwardPortWithOwnProcess(localPort: number, remotePort: number, signal?: AbortSignal): Promise<void> {
+	private async forwardPortWithOwnProcess(
+		localPort: number,
+		remotePort: number,
+		loopbackOnly: boolean,
+		signal?: AbortSignal,
+	): Promise<void> {
 		const key = `${localPort}:${remotePort}`;
 		if (this.forwardProcesses.has(key)) return;
 		if (!this.options.runner.open) {
@@ -714,7 +723,7 @@ export class SshConnection {
 			argv: buildPortForwardProcessArgv(
 				this.requireSshHost(),
 				{ connectTimeoutSeconds: this.options.connectTimeoutSeconds },
-				{ localPort, remotePort },
+				{ localPort, remotePort, loopbackOnly },
 			),
 			onStdout: () => {},
 			env: this.commandEnvironment(),

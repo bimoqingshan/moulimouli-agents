@@ -24,6 +24,7 @@ import org.astravia.android.domain.remote.pairing.SecretStore
 import org.astravia.android.domain.remote.pairing.SettingsSecretStore
 import org.astravia.android.domain.work.DesktopMirror
 import org.astravia.android.domain.work.MirrorPlatform
+import org.astravia.android.domain.work.ShareInbox
 
 /**
  * The process-wide dependencies. [scope] is bound to the main thread: the desktop
@@ -51,6 +52,14 @@ class AppContainer(
         ),
 ) {
     val push = DesktopPush(scope, cloud, mirror)
+    val schedulePush = SchedulePush(scope, cloud)
+
+    fun installPush(allowed: () -> Boolean, source: (suspend () -> String)?) {
+        push.install(source)
+        schedulePush.install(allowed, source)
+    }
+
+    val shares = ShareInbox(scope)
     private val _visible = MutableStateFlow(false)
     private var screensOnView = 0
 

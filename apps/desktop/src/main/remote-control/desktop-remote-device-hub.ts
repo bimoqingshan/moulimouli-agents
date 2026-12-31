@@ -21,6 +21,8 @@ export interface RemoteDeviceHubHandlers {
 	readonly toRemoteError: (error: unknown) => RemoteError;
 	/** The first link of a device came online. */
 	readonly onDeviceOnline?: (deviceId: string, link: RemoteDeviceLink) => void;
+	/** Live authorizations end immediately, even if the device returns during the offline grace period. */
+	readonly onLastLinkLost?: (deviceId: string) => void;
 	/** The last link of a device went away (after the grace period). */
 	readonly onDeviceOffline?: (deviceId: string) => void;
 	/** A link on this device just completed its handshake (also fires for extra links). */
@@ -102,6 +104,7 @@ export class DesktopRemoteDeviceHub {
 		const entry = this.devices.get(deviceId);
 		if (!entry) return;
 		if (entry.offlineTimer) clearTimeout(entry.offlineTimer);
+		else if (entry.online) this.handlers.onLastLinkLost?.(deviceId);
 		for (const link of [...entry.links]) {
 			entry.unsubscribes.get(link)?.();
 			await link.connection.close().catch(() => undefined);
@@ -213,6 +216,7 @@ export class DesktopRemoteDeviceHub {
 		if (!entry.online) return;
 		const anyOnline = [...entry.links].some((link) => link.connection.getSnapshot().state === "online");
 		if (anyOnline || entry.offlineTimer) return;
+		this.handlers.onLastLinkLost?.(deviceId);
 		entry.offlineTimer = setTimeout(() => {
 			entry.offlineTimer = undefined;
 			const stillOnline = [...entry.links].some((link) => link.connection.getSnapshot().state === "online");

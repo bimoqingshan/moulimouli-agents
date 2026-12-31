@@ -80,6 +80,10 @@ import org.astravia.android.domain.cloud.DEFAULT_CLOUD_SERVER_URL
 import org.astravia.android.domain.work.MirrorPreferences
 import org.astravia.android.domain.work.MirrorState
 import org.astravia.android.resources.Res
+import org.astravia.android.resources.desktop_integrations_title
+import org.astravia.android.resources.ssh_title
+import androidx.compose.material.icons.outlined.Terminal
+import androidx.compose.material.icons.filled.Extension
 import org.astravia.android.resources.appearance_font_large
 import org.astravia.android.resources.appearance_font_small
 import org.astravia.android.resources.appearance_font_standard
@@ -165,6 +169,8 @@ fun SettingsScreen(
     onOpenAppearance: () -> Unit = {},
     onOpenMemory: () -> Unit = {},
     onOpenComputerSettings: () -> Unit = {},
+    onOpenIntegrations: (() -> Unit)? = null,
+    onOpenSsh: (() -> Unit)? = null,
     onOpenAutomations: () -> Unit = {},
     onOpenSearch: () -> Unit = {},
     cloudServerUrl: String = DEFAULT_CLOUD_SERVER_URL,
@@ -349,6 +355,24 @@ fun SettingsScreen(
                     tag = "settings.computer",
                     onClick = onOpenComputerSettings,
                 )
+                if (state.paired && state.online && state.link.desktop?.canManageSsh == true && onOpenSsh != null) {
+                    SettingsRowDivider()
+                    SettingsNavRow(
+                        leading = { SettingsIconBadge(Icons.Outlined.Terminal, MouliBadgeColors.Blue) },
+                        title = stringResource(Res.string.ssh_title),
+                        tag = "settings.ssh",
+                        onClick = onOpenSsh,
+                    )
+                }
+                if (state.paired && state.online && state.link.desktop?.desktopIntegrations == true && onOpenIntegrations != null) {
+                    SettingsRowDivider()
+                    SettingsNavRow(
+                        leading = { SettingsIconBadge(Icons.Filled.Extension, MouliBadgeColors.Teal) },
+                        title = stringResource(Res.string.desktop_integrations_title),
+                        tag = "settings.integrations",
+                        onClick = onOpenIntegrations,
+                    )
+                }
                 SettingsRowDivider()
                 SettingsNavRow(
                     leading = { SettingsIconBadge(Icons.Filled.Schedule, MouliBadgeColors.Teal) },

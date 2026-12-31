@@ -55,6 +55,30 @@ describe("Agent Team domain", () => {
 				memberMentions: [{ participantId: "member-2", handle: "Researcher", start: 6, end: 17 }],
 			}),
 		).not.toThrow();
+		const supplementary = "𐐀@Researcher @Researcher𐐀";
+		expect(() =>
+			validateTeamMessageMentions(team, {
+				requestId: "request",
+				text: supplementary,
+				targetMemberIds: ["member-2"],
+				memberMentions: [{ participantId: "member-2", handle: "Researcher", start: 2, end: 13 }],
+			}),
+		).toThrow("Invalid member mention boundary");
+		const prefixTeam = {
+			...team,
+			members: [
+				...team.members,
+				{ id: "member-3", handle: "Research", binding: { kind: "reference" as const, agentProfileId: "agent-2" } },
+			],
+		};
+		expect(() =>
+			validateTeamMessageMentions(prefixTeam, {
+				requestId: "request",
+				text: "Ask @Researcher",
+				targetMemberIds: ["member-3"],
+				memberMentions: [{ participantId: "member-3", handle: "Research", start: 4, end: 13 }],
+			}),
+		).toThrow("Invalid member mention boundary");
 		expect(() =>
 			validateTeamMessageMentions(team, {
 				requestId: "request",

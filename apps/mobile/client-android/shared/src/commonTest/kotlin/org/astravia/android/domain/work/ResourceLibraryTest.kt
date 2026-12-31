@@ -17,6 +17,23 @@ class ResourceLibraryTest {
     }
 
     @Test
+    fun linkedCloudOriginalKeepsItsIdentityAndPreviewButCannotBeDeleted() {
+        val original = CloudResourceAsset("casset_report", name = "report.pdf", assetUrl = "https://example.test/download", deletable = false)
+        val legacy = original.copy(id = "legacy", deletable = true)
+        val inline = original.copy(id = "message", assetUrl = "", textContent = "inline")
+        val catalog = ResourceLibraryCatalog.merge(listOf(original, legacy, inline), emptyList()).associateBy { it.id }
+        val linked = catalog.getValue("cloud:casset_report")
+        assertEquals(original.id, linked.cloudAssetId)
+        assertEquals(original.assetUrl, linked.cloudAssetUrl)
+        assertEquals(ResourceOrigin.Generated, linked.origin)
+        assertEquals(false, linked.deletable)
+        assertEquals(legacy.id, catalog.getValue("cloud:legacy").cloudAssetId)
+        val message = catalog.getValue("cloud:message")
+        assertEquals("", message.cloudAssetId)
+        assertEquals(ResourceOrigin.Upload, message.origin)
+    }
+
+    @Test
     fun mergesFiltersCountsAndGroupsCloudAndDesktopItems() {
         val cloudAssets =
             listOf(

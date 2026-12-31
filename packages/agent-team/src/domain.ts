@@ -40,6 +40,11 @@ export function validateTeamMessageMentions(team: TeamDefinition, input: SendTea
 		) {
 			throw new Error(`Invalid member mention annotation: ${mention.participantId}`);
 		}
+		const before = codePointBefore(input.text, mention.start);
+		const after = codePointAfter(input.text, mention.end);
+		if (isMentionWordCharacter(before) || isMentionWordCharacter(after)) {
+			throw new Error(`Invalid member mention boundary: ${mention.participantId}`);
+		}
 		previousEnd = mention.end;
 	}
 	const mentionedIds = [...new Set(input.memberMentions.map((mention) => mention.participantId))];
@@ -49,6 +54,30 @@ export function validateTeamMessageMentions(team: TeamDefinition, input: SendTea
 	) {
 		throw new Error("Member mention annotations do not match message targets");
 	}
+}
+
+function isMentionWordCharacter(value: string | undefined): boolean {
+	return value !== undefined && /[\p{L}\p{N}_]/u.test(value);
+}
+
+function codePointBefore(text: string, offset: number): string | undefined {
+	if (offset <= 0) return undefined;
+	const low = text.charCodeAt(offset - 1);
+	if (low >= 0xdc00 && low <= 0xdfff && offset >= 2) {
+		const high = text.charCodeAt(offset - 2);
+		if (high >= 0xd800 && high <= 0xdbff) return text.slice(offset - 2, offset);
+	}
+	return text[offset - 1];
+}
+
+function codePointAfter(text: string, offset: number): string | undefined {
+	if (offset >= text.length) return undefined;
+	const high = text.charCodeAt(offset);
+	if (high >= 0xd800 && high <= 0xdbff && offset + 1 < text.length) {
+		const low = text.charCodeAt(offset + 1);
+		if (low >= 0xdc00 && low <= 0xdfff) return text.slice(offset, offset + 2);
+	}
+	return text[offset];
 }
 export function resolveMemberProfile(document: Pick<AgentTeamDocument, "agents">, member: TeamMember): AgentProfile {
 	const profile = document.agents.find((candidate) => candidate.id === member.binding.agentProfileId);

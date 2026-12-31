@@ -367,6 +367,19 @@ describe("远端端口与进程", () => {
 	});
 });
 
+it("sends paired open and cancel requests to the same loopback binding on a shared master", async () => {
+	const { connection, calls } = connect(() => ok("Linux\nx86_64\n"));
+	await connection.forwardPort(5100, 5000, undefined, true);
+	await connection.cancelPortForward(5100, 5000, true);
+	const specs = calls
+		.filter(({ argv }) => argv.includes("-L"))
+		.map(({ argv }) => [argv[argv.indexOf("-O") + 1], argv[argv.indexOf("-L") + 1]]);
+	expect(specs).toEqual([
+		["forward", "127.0.0.1:5100:127.0.0.1:5000"],
+		["cancel", "127.0.0.1:5100:127.0.0.1:5000"],
+	]);
+});
+
 describe("不复用连接时的端口转发", () => {
 	/** 一个能开通道的执行器：`ssh -N` 被替换成 `behave` 描述的行为。 */
 	function connectWithChannels(

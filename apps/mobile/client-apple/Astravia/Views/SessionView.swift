@@ -3,13 +3,18 @@ import UniformTypeIdentifiers
 import SwiftUI
 import AstraviaKit
 
+private enum SessionUtility: String, Identifiable {
+	case terminal, diagnostics
+	var id: Self { self }
+}
+
 struct SessionView: View {
 	let sessionId: String
 	@Environment(AppModel.self) private var model
 	@Environment(CloudChatModel.self) private var cloud
 	@Environment(Router.self) private var router
 	@Environment(\.slotWidth) private var slotWidth
-	@State private var composer = ComposerController()
+	let composer: ComposerController
 	@State private var pageWidth: CGFloat = 0
 	@State private var renaming = false
 	@State private var newTitle = ""
@@ -20,8 +25,10 @@ struct SessionView: View {
 	@State private var showGoal = false
 	@State private var showQueue = false
 	@State private var showVersions = false
+	@State private var showTags = false
 	@State private var showTimeline = false
-	@State private var showExport = false
+	@State private var exportFormat: ChatExportFormat?
+	@State private var utility: SessionUtility?
 	@State private var scheduling: RemoteSessionSummary?
 	@State private var timelineTarget: String?
 	@State private var submittingFollowUp = false
@@ -68,7 +75,7 @@ struct SessionView: View {
 	}
 
 	private func openPendingReview() {
-		guard pendingReview, box.state.pendingQuestion == nil, panel == nil, links.file == nil, !showGoal, !showVersions, !showTimeline, !showExport, !showQueue, scheduling == nil else { return }
+		guard pendingReview, box.state.pendingQuestion == nil, panel == nil, links.file == nil, !showGoal, !showVersions, !showTimeline, !showTags, exportFormat == nil, utility == nil, !showQueue, scheduling == nil else { return }
 		panel = .plan
 	}
 
@@ -203,15 +210,35 @@ struct SessionView: View {
 					if !starting, let chat = model.session(id) {
 						SessionAutomationButton(chat: chat, selection: $scheduling)
 					}
+					if !starting, model.link.desktop?.allowsSessionTerminal == true {
+						Button(L10n.Terminal.title, systemImage: "terminal") { utility = .terminal }
+							.disabled(!model.online)
+							.accessibilityIdentifier("chat.terminal")
+					}
+					if !starting, model.link.desktop?.sessionDiagnostics == true {
+						Button(L10n.Diagnostics.title, systemImage: "ladybug") { utility = .diagnostics }
+							.disabled(!model.online)
+							.accessibilityIdentifier("chat.diagnostics")
+					}
+					if !starting, model.link.desktop?.sessionTags == true {
+						Button(L10n.SessionTags.title, systemImage: "tag") { showTags = true }
+							.disabled(!model.online)
+							.accessibilityIdentifier("chat.tags")
+					}
 					if !starting, model.link.desktop?.sessionTimeline == true {
 						Button(L10n.Timeline.title, systemImage: "magnifyingglass") { showTimeline = true }
 							.disabled(!model.online)
 							.accessibilityIdentifier("chat.timeline")
 					}
 					if !starting, model.link.desktop?.sessionExport == true {
-						Button(L10n.ChatExport.title, systemImage: "square.and.arrow.up") { showExport = true }
+						Button(L10n.ChatExport.title, systemImage: "square.and.arrow.up") { exportFormat = .markdown }
 							.disabled(!model.online)
 							.accessibilityIdentifier("chat.export")
+					}
+					if !starting, model.link.desktop?.sessionExportHtml == true {
+						Button(L10n.ChatExport.htmlTitle, systemImage: "doc.richtext") { exportFormat = .html }
+							.disabled(!model.online)
+							.accessibilityIdentifier("chat.exportHTML")
 					}
 					if model.link.desktop?.messageVersions == true {
 						Button(L10n.Versions.title, systemImage: "clock.arrow.circlepath") { showVersions = true }
@@ -256,8 +283,17 @@ struct SessionView: View {
 			GoalModeSheet(composer: composer, target: .session(id))
 		}
 		.sessionAutomationEditor($scheduling, model: model, onDismiss: openPendingReview)
-		.sheet(isPresented: $showExport, onDismiss: openPendingReview) {
-			ChatExportSheet(sessionId: id)
+		.sheet(item: $utility, onDismiss: openPendingReview) { item in
+			switch item {
+			case .terminal: SessionTerminalSheet(sessionId: id)
+			case .diagnostics: SessionDiagnosticsSheet(sessionId: id)
+			}
+		}
+		.sheet(item: $exportFormat, onDismiss: openPendingReview) { format in
+			ChatExportSheet(sessionId: id, format: format)
+		}
+		.sheet(isPresented: $showTags, onDismiss: openPendingReview) {
+			if let key = model.desktop?.desktopIdentityKey { SessionTagsView(sessionId: id, desktopKey: key) }
 		}
 		.sheet(isPresented: $showTimeline, onDismiss: openPendingReview) {
 			SessionTimelineSheet(sessionId: id, viewTools: viewTools) { timelineTarget = $0 }
@@ -913,6 +949,21 @@ private struct ModelMenu: View {
 	}
 }
 
+private enum ChatExportFormat: String, Identifiable {
+	case markdown, html
+	var id: Self { self }
+}
+
+private nonisolated struct HTMLShare: Transferable {
+	let html: String
+	let name: String
+
+	static var transferRepresentation: some TransferRepresentation {
+		DataRepresentation(exportedContentType: .html) { item in Data(item.html.utf8) }
+			.suggestedFileName { $0.name }
+	}
+}
+
 private nonisolated struct MarkdownShare: Transferable {
 	let markdown: String
 	let name: String
@@ -927,17 +978,23 @@ private nonisolated struct MarkdownShare: Transferable {
 
 private struct ChatExportSheet: View {
 	let sessionId: String
+	let format: ChatExportFormat
 	@Environment(AppModel.self) private var model
 	@Environment(\.dismiss) private var dismiss
-	@State private var document: ChatMarkdown?
+	@State private var document: (source: String, preview: [String])?
 	@State private var problem: String?
 	@State private var attempt = 0
+
+	private var shareLabel: some View {
+		Label(L10n.ChatExport.share, systemImage: "square.and.arrow.up").frame(maxWidth: .infinity)
+	}
 
 	var body: some View {
 		NavigationStack {
 			VStack(alignment: .leading, spacing: 16) {
-				Text(L10n.ChatExport.description).font(.footnote).foregroundStyle(Theme.dim)
-				if let document, !document.markdown.isEmpty {
+				Text(format == .html ? L10n.ChatExport.htmlDescription : L10n.ChatExport.description)
+					.font(.footnote).foregroundStyle(Theme.dim)
+				if let document, !document.source.isEmpty {
 					ScrollView {
 						LazyVStack(alignment: .leading, spacing: 0) {
 							ForEach(document.preview.indices, id: \.self) { index in
@@ -948,11 +1005,18 @@ private struct ChatExportSheet: View {
 						}
 					}
 					.accessibilityIdentifier("export.preview")
-					ShareLink(
-						item: MarkdownShare(markdown: document.markdown, name: L10n.ChatExport.file),
-						preview: SharePreview(L10n.ChatExport.file)
-					) {
-						Label(L10n.ChatExport.share, systemImage: "square.and.arrow.up").frame(maxWidth: .infinity)
+					Group {
+						if format == .html {
+							ShareLink(
+								item: HTMLShare(html: document.source, name: L10n.ChatExport.htmlFile),
+								preview: SharePreview(L10n.ChatExport.htmlFile)
+							) { shareLabel }
+						} else {
+							ShareLink(
+								item: MarkdownShare(markdown: document.source, name: L10n.ChatExport.file),
+								preview: SharePreview(L10n.ChatExport.file)
+							) { shareLabel }
+						}
 					}
 					.buttonStyle(.borderedProminent)
 					.accessibilityIdentifier("export.share")
@@ -967,7 +1031,7 @@ private struct ChatExportSheet: View {
 			}
 			.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
 			.padding()
-			.navigationTitle(L10n.ChatExport.title)
+			.navigationTitle(format == .html ? L10n.ChatExport.htmlTitle : L10n.ChatExport.title)
 			.navigationBarTitleDisplayMode(.inline)
 			.toolbar {
 				ToolbarItem(placement: .cancellationAction) {
@@ -977,8 +1041,14 @@ private struct ChatExportSheet: View {
 			.task(id: attempt) {
 				problem = nil
 				do {
-					let chat = try await model.exportChat(sessionId)
-					if !Task.isCancelled { document = chat }
+					switch format {
+					case .html:
+						let chat = try await model.exportChatHTML(sessionId)
+						if !Task.isCancelled { document = (chat.html, chat.preview) }
+					case .markdown:
+						let chat = try await model.exportChat(sessionId)
+						if !Task.isCancelled { document = (chat.markdown, chat.preview) }
+					}
 				} catch {
 					if !Task.isCancelled {
 						problem = (error as? ToolOutputProblem) == .tooLarge ? L10n.ChatExport.tooLarge : L10n.ChatExport.failed

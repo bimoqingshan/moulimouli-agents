@@ -271,7 +271,7 @@ public struct RemoteToolEvent: Equatable, Sendable {
 }
 
 public enum RemoteMessageEvent: Equatable, Sendable {
-	case user(text: String, at: Double)
+	case user(text: String, at: Double, materials: [VersionMaterial]? = nil)
 	case assistantDelta(String)
 	case thinkingDelta(String)
 	case turnEnd(at: Double)
@@ -298,7 +298,7 @@ public struct RemoteToolCallSummary: Equatable, Sendable {
 }
 
 public enum RemoteTranscriptEntry: Equatable, Sendable {
-	case user(id: String, text: String, at: Double?)
+	case user(id: String, text: String, at: Double?, materials: [VersionMaterial]? = nil)
 	case assistant(id: String, text: String, thinking: String?, toolCalls: [RemoteToolCallSummary], at: Double?, error: String?)
 	case marker(id: String, text: String, at: Double?)
 }
@@ -325,6 +325,13 @@ public struct RemoteDeviceStatus: Equatable, Sendable {
 	public var messageDeletion: Bool? = nil
 	public var sessionTimeline: Bool? = nil
 	public var sessionExport: Bool? = nil
+	public var sessionExportHtml: Bool? = nil
+	public var desktopIntegrations: Bool? = nil
+	public var sessionTerminal: Bool? = nil
+	public var sessionDiagnostics: Bool? = nil
+	public var desktopSsh: Bool? = nil
+	public var knowledgeSettings: Bool? = nil
+	public var automationNotifications: Bool? = nil
 	public var automationBinding: Bool? = nil
 	public var sessionAgents: Bool? = nil
 	public var automationModels: Bool? = nil
@@ -341,7 +348,10 @@ public struct RemoteDeviceStatus: Equatable, Sendable {
 	public var messageVersions: Bool? = nil
 	public var queueEditing: Bool? = nil
 	public var teamMembers: Bool? = nil
+	public var teamManagement: Bool? = nil
+	public var teamAttachments: Bool? = nil
 	public var batchCreate: Bool? = nil
+	public var batchConfiguration: Bool? = nil
 	public var automationManagement: Bool? = nil
 	public var approvals: Bool? = nil
 	public var approvalRevision: Double? = nil
@@ -378,6 +388,8 @@ public struct RemoteDeviceStatus: Equatable, Sendable {
 	public var workspaceAdmin: Bool = false
 	public var chunkedUploads: Bool = false
 	public var sessionSearch: Bool = false
+	public var sessionTags: Bool = false
+	public var advancedSearch: Bool = false
 	public var sessionQueue: Bool = false
 }
 
@@ -842,12 +854,19 @@ public enum RemoteAPI {
 		)
 	}
 
+	private static func readUserMessage(_ value: JSONValue, defaultText: String? = nil) -> (text: String, materials: [VersionMaterial]?)? {
+		guard let text = value["text"]?.stringValue ?? defaultText else { return nil }
+		guard let field = value["materials"] else { return (text, nil) }
+		guard let materials = VersionMaterial.readList(field) else { return nil }
+		return (text, materials)
+	}
+
 	public static func readMessageEvent(_ value: JSONValue?, now: () -> Double = WallClock.nowMs) -> RemoteMessageEvent? {
 		guard let value, value.isObject else { return nil }
 		switch value["kind"]?.stringValue {
 		case "user":
-			guard let text = value["text"]?.stringValue else { return nil }
-			return .user(text: text, at: value["at"]?.numberValue ?? now())
+			guard let message = readUserMessage(value) else { return nil }
+			return .user(text: message.text, at: value["at"]?.numberValue ?? now(), materials: message.materials)
 		case "assistant_delta":
 			return value["text"]?.stringValue.map(RemoteMessageEvent.assistantDelta)
 		case "thinking_delta":
@@ -864,7 +883,8 @@ public enum RemoteAPI {
 			guard entry.isObject, let id = nonEmpty(entry["id"]?.stringValue) else { return nil }
 			switch entry["kind"]?.stringValue {
 			case "user":
-				return .user(id: id, text: entry["text"]?.stringValue ?? "", at: entry["at"]?.numberValue)
+				guard let message = readUserMessage(entry, defaultText: "") else { return nil }
+				return .user(id: id, text: message.text, at: entry["at"]?.numberValue, materials: message.materials)
 			case "assistant":
 				let calls = (entry["toolCalls"]?.arrayValue ?? []).filter(\.isObject).compactMap { call -> RemoteToolCallSummary? in
 					guard let toolCallId = nonEmpty(call["toolCallId"]?.stringValue),
@@ -917,6 +937,13 @@ public enum RemoteAPI {
 			messageDeletion: value["messageDeletion"]?.boolValue,
 			sessionTimeline: value["sessionTimeline"]?.boolValue,
 			sessionExport: value["sessionExport"]?.boolValue,
+			sessionExportHtml: value["sessionExportHtml"]?.boolValue,
+			desktopIntegrations: value["desktopIntegrations"]?.boolValue,
+			sessionTerminal: value["sessionTerminal"]?.boolValue,
+			sessionDiagnostics: value["sessionDiagnostics"]?.boolValue,
+			desktopSsh: value["desktopSsh"]?.boolValue,
+			knowledgeSettings: value["knowledgeSettings"]?.boolValue,
+			automationNotifications: value["automationNotifications"]?.boolValue,
 			automationBinding: value["automationBinding"]?.boolValue,
 			sessionAgents: value["sessionAgents"]?.boolValue,
 			automationModels: value["automationModels"]?.boolValue,
@@ -933,7 +960,10 @@ public enum RemoteAPI {
 			messageVersions: value["messageVersions"]?.boolValue,
 			queueEditing: value["queueEditing"]?.boolValue,
 			teamMembers: value["teamMembers"]?.boolValue,
+			teamManagement: value["teamManagement"]?.boolValue,
+			teamAttachments: value["teamAttachments"]?.boolValue,
 			batchCreate: value["batchCreate"]?.boolValue,
+			batchConfiguration: value["batchConfiguration"]?.boolValue,
 			automationManagement: value["automationManagement"]?.boolValue,
 			approvals: value["approvals"]?.boolValue,
 			approvalRevision: value["approvalRevision"]?.numberValue,
@@ -954,6 +984,8 @@ public enum RemoteAPI {
 			workspaceAdmin: value["workspaceAdmin"]?.boolValue == true,
 			chunkedUploads: value["chunkedUploads"]?.boolValue == true,
 			sessionSearch: value["sessionSearch"]?.boolValue == true,
+			sessionTags: value["sessionTags"]?.boolValue == true,
+			advancedSearch: value["advancedSearch"]?.boolValue == true,
 			sessionQueue: value["sessionQueue"]?.boolValue == true
 		)
 	}

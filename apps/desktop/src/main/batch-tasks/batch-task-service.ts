@@ -50,7 +50,7 @@ export interface CreateBatchProjectInput {
 export type UpdateBatchProjectInput = Partial<{
 	name: string;
 	prompt: string;
-	modelKey: string;
+	modelKey: string | null;
 	concurrency: number;
 	executionMode: ExecutionModeOverride;
 	artifactPatterns: string[];
@@ -157,7 +157,7 @@ function assertUpdateProjectInput(value: unknown): asserts value is UpdateBatchP
 		Object.keys(input).every((key) => UPDATE_PROJECT_KEYS.has(key)) &&
 		(input.name === undefined || isNonBlankString(input.name)) &&
 		(input.prompt === undefined || typeof input.prompt === "string") &&
-		(input.modelKey === undefined || isNonBlankString(input.modelKey)) &&
+		(input.modelKey === undefined || input.modelKey === null || isNonBlankString(input.modelKey)) &&
 		(input.concurrency === undefined ||
 			(Number.isInteger(input.concurrency) && Number(input.concurrency) >= 1 && Number(input.concurrency) <= 64)) &&
 		(input.executionMode === undefined || isExecutionMode(input.executionMode)) &&
@@ -234,16 +234,32 @@ export class BatchTaskService {
 		return project;
 	}
 
-	async updateProject(projectId: string, data: UpdateBatchProjectInput): Promise<BatchProject> {
+	private readonly updating = new Set<string>();
+
+	async updateProject(
+		projectId: string,
+		data: UpdateBatchProjectInput,
+		expectedUpdatedAt?: number,
+	): Promise<BatchProject> {
 		assertUpdateProjectInput(data);
-		await this.requireProject(projectId);
-		if (data.newFolders) {
-			await this.assertDirectories(data.newFolders);
+		if (this.updating.has(projectId))
+			throw new BatchTaskServiceError("BATCH_PROJECT_CHANGED", "Batch project is being updated.");
+		this.updating.add(projectId);
+		try {
+			await this.requireProject(projectId, expectedUpdatedAt);
+			if (data.newFolders) {
+				await this.assertDirectories(data.newFolders);
+			}
+			// 旧入参只有 `skill`：先并成 `skills` 再落存储；两者都没提到时保持原值不动。
+			const resolvedSkills = resolveProjectSkills(data);
+			await updateProjectStorage(
+				projectId,
+				resolvedSkills === undefined ? data : { ...data, skills: resolvedSkills },
+			);
+			return await this.requireProject(projectId);
+		} finally {
+			this.updating.delete(projectId);
 		}
-		// 旧入参只有 `skill`：先并成 `skills` 再落存储；两者都没提到时保持原值不动。
-		const resolvedSkills = resolveProjectSkills(data);
-		await updateProjectStorage(projectId, resolvedSkills === undefined ? data : { ...data, skills: resolvedSkills });
-		return await this.requireProject(projectId);
 	}
 
 	async deleteProject(projectId: string): Promise<BatchTaskCommandResult> {
@@ -388,10 +404,18 @@ export class BatchTaskService {
 		);
 	}
 
-	async resetFailedTasks(projectId: string, taskIds: string[]): Promise<BatchTaskCommandResult> {
-		const project = await this.requireProject(projectId);
+	async resetFailedTasks(
+		projectId: string,
+		taskIds: string[],
+		retry = false,
+		expectedUpdatedAt?: number,
+	): Promise<BatchTaskCommandResult> {
+		const project = await this.requireProject(projectId, expectedUpdatedAt);
 		const idSet = new Set(taskIds);
 		const targets = project.tasks.filter((task) => idSet.has(task.id) && task.status === "failed");
+		if (expectedUpdatedAt !== undefined && targets.length !== idSet.size) {
+			throw new BatchTaskServiceError("BATCH_PROJECT_CHANGED", "Failed tasks changed.");
+		}
 		const runtime = this.getRuntime();
 		const queueActive = project.tasks.some((task) => isTaskRunning(task.id) || isTaskQueued(task.id));
 
@@ -402,10 +426,11 @@ export class BatchTaskService {
 			}),
 		);
 
-		if (queueActive && targets.length > 0) {
-			const refreshed = await this.requireProject(projectId);
+		if ((queueActive || retry) && targets.length > 0) {
+			const resetIds = new Set(targets.map((task) => task.id));
+			const refreshed = await this.requireProject(projectId, expectedUpdatedAt);
 			for (const task of refreshed.tasks) {
-				if (idSet.has(task.id)) enqueueRunTask(refreshed, task, runtime);
+				if (resetIds.has(task.id)) enqueueRunTask(refreshed, task, runtime);
 			}
 		}
 		return this.result(
@@ -414,8 +439,13 @@ export class BatchTaskService {
 		);
 	}
 
-	async resumeTask(projectId: string, taskId: string, text?: string): Promise<BatchTaskCommandResult> {
-		const { project, task } = await this.requireTask(projectId, taskId);
+	async resumeTask(
+		projectId: string,
+		taskId: string,
+		text?: string,
+		expectedUpdatedAt?: number,
+	): Promise<BatchTaskCommandResult> {
+		const { project, task } = await this.requireTask(projectId, taskId, expectedUpdatedAt);
 		if (task.status !== "paused") {
 			throw new BatchTaskServiceError("BATCH_TASK_NOT_PAUSED", "只有已暂停的任务可以继续。", {
 				projectId,
@@ -459,16 +489,23 @@ export class BatchTaskService {
 		await this.getRuntime().deleteSession(sessionPath);
 	}
 
-	private async requireProject(projectId: string): Promise<BatchProject> {
+	private async requireProject(projectId: string, expectedUpdatedAt?: number): Promise<BatchProject> {
 		const project = await getProjectStorage(projectId);
 		if (!project) {
 			throw new BatchTaskServiceError("BATCH_PROJECT_NOT_FOUND", "批量项目不存在。", { projectId });
 		}
+		if (expectedUpdatedAt !== undefined && project.updatedAt !== expectedUpdatedAt) {
+			throw new BatchTaskServiceError("BATCH_PROJECT_CHANGED", "Batch project changed.");
+		}
 		return project;
 	}
 
-	private async requireTask(projectId: string, taskId: string): Promise<{ project: BatchProject; task: BatchTask }> {
-		const project = await this.requireProject(projectId);
+	private async requireTask(
+		projectId: string,
+		taskId: string,
+		expectedUpdatedAt?: number,
+	): Promise<{ project: BatchProject; task: BatchTask }> {
+		const project = await this.requireProject(projectId, expectedUpdatedAt);
 		const task = project.tasks.find((candidate) => candidate.id === taskId);
 		if (!task) {
 			throw new BatchTaskServiceError("BATCH_TASK_NOT_FOUND", "批量任务不存在。", {

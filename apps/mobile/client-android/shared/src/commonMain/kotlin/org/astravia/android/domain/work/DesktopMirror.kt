@@ -32,6 +32,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import org.astravia.android.data.remote.SessionCache
 import org.astravia.android.domain.remote.MAIN_SPACE_ID
@@ -39,8 +40,13 @@ import org.astravia.android.domain.remote.QueueAction
 import org.astravia.android.domain.remote.QueueRecall
 import org.astravia.android.domain.remote.RemoteAgentProfileSummary
 import org.astravia.android.domain.remote.RemoteApi
+import org.astravia.android.domain.remote.DesktopSettingsClient
+import org.astravia.android.domain.remote.SessionTerminal
+import org.astravia.android.domain.remote.SessionDiagnostics
 import org.astravia.android.domain.remote.RemoteArchivedSession
 import org.astravia.android.domain.remote.BatchCreationResult
+import org.astravia.android.domain.remote.BatchOptions
+import org.astravia.android.domain.remote.BatchRecovery
 import org.astravia.android.domain.remote.RemoteBatchCreateRequest
 import org.astravia.android.domain.remote.AutomationStopResult
 import org.astravia.android.domain.remote.AutomationChatResult
@@ -53,6 +59,7 @@ import org.astravia.android.domain.remote.WorkspaceSaveResult
 import org.astravia.android.domain.remote.TranscriptAttachment
 import org.astravia.android.domain.remote.AttachmentKind
 import org.astravia.android.domain.remote.TeamMembersDraft
+import org.astravia.android.domain.remote.TeamChange
 import org.astravia.android.domain.remote.RemoteBatchProjectSummary
 import org.astravia.android.domain.remote.RemoteFileEntry
 import org.astravia.android.domain.remote.RemoteFileInfo
@@ -77,6 +84,9 @@ import org.astravia.android.domain.remote.MessageVersionAction
 import org.astravia.android.domain.remote.MessageVersionResult
 import org.astravia.android.domain.remote.RemoteSessionQueue
 import org.astravia.android.domain.remote.RemoteSessionSearch
+import org.astravia.android.domain.remote.SearchFilters
+import org.astravia.android.domain.remote.TagChange
+import org.astravia.android.domain.remote.TagCatalog
 import org.astravia.android.domain.remote.GoalAction
 import org.astravia.android.domain.remote.GoalResult
 import org.astravia.android.domain.remote.GoalSnapshot
@@ -88,6 +98,7 @@ import org.astravia.android.domain.remote.RemoteSpace
 import org.astravia.android.domain.remote.RemoteTeamSessionSnapshot
 import org.astravia.android.domain.remote.RemoteTeamSessionSummary
 import org.astravia.android.domain.remote.RemoteTeamSummary
+import org.astravia.android.domain.remote.RemoteTeamMessageMention
 import org.astravia.android.domain.remote.RemoteWorkspaceFeaturesApi
 import org.astravia.android.domain.pluginviews.PluginAssetCache
 import org.astravia.android.domain.pluginviews.PluginAssetChunk
@@ -849,16 +860,93 @@ class DesktopMirror(
     // Actions
 
     /** Search is scoped to the computer shown when the debounce started. Errors stay inline with local matches. */
-    suspend fun searchSessions(query: String, desktopId: String): RemoteSessionSearch? {
+    suspend fun searchSessions(query: String, desktopId: String, filters: SearchFilters = SearchFilters(), before: String? = null): RemoteSessionSearch? {
         val current = link ?: return null
         if (_state.value.searchDesktopId != desktopId) return null
-        val payload = RemoteSessionSearch.request(query) ?: return null
+        val caps = _state.value.link.desktop
+        if ((filters.active || before != null) && caps?.advancedSearch != true) return null
+        if (filters.tagId != null && caps?.sessionTags != true) return null
+        val payload = RemoteSessionSearch.request(query, filters, before) ?: return null
         return try {
             val result = current.request(RemoteRequestMethod.SessionSearch, payload)
             if (current === link && _state.value.searchDesktopId == desktopId) RemoteApi.readSessionSearch(result) else null
         } catch (error: CancellationException) {
             throw error
         } catch (_: Throwable) {
+            null
+        }
+    }
+
+    suspend fun diagnostics(sessionId: String): SessionDiagnostics? {
+        val owner = link ?: return null
+        fun available() = owner === link && state.value.paired && state.value.online &&
+            state.value.link.desktop?.sessionDiagnostics == true
+        if (!available()) return null
+        return try {
+            val reply = owner.request(RemoteRequestMethod.SessionDiagnostics, buildJsonObject {}, state.value.resolve(sessionId))
+            if (!available()) return null
+            SessionDiagnostics.read(reply)
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun terminal(sessionId: String): SessionTerminal? {
+        val owner = link ?: return null
+        val id = state.value.resolve(sessionId)
+        val since = owner.snapshot.value.onlineSince
+        fun available(): Boolean = owner === link && state.value.paired && owner.snapshot.value.let {
+            it.isUsable && it.onlineSince == since && it.desktop?.canOpenTerminal == true
+        }
+        if (!available()) return null
+        return SessionTerminal(scope) { payload ->
+            if (!available()) return@SessionTerminal null
+            val method = RemoteRequestMethod.SessionTerminal
+            val response = if (payload["action"] == JsonPrimitive("open")) owner.request(method, payload, id, 120_000)
+            else owner.request(method, payload, id)
+            response.takeIf { available() }
+        }
+    }
+
+    fun desktopSettings(): DesktopSettingsClient {
+        val owner = state.value.desktop
+        return DesktopSettingsClient { method, payload ->
+            val current = link ?: return@DesktopSettingsClient null
+            fun available(): Boolean {
+                val snapshot = state.value
+                val status = snapshot.link.desktop ?: return false
+                if (owner == null || current !== link || !snapshot.paired || !snapshot.online ||
+                    snapshot.desktop?.desktopIdentityKey != owner.desktopIdentityKey || snapshot.desktop.pairingId != owner.pairingId
+                ) return false
+                return when (method) {
+                    RemoteRequestMethod.KnowledgeSettings -> status.knowledge && status.knowledgeSettings == true
+                    RemoteRequestMethod.AutomationNotifications -> status.automations && status.automationNotifications == true
+                    RemoteRequestMethod.DesktopIntegrations -> status.desktopIntegrations == true
+                    RemoteRequestMethod.DesktopSsh -> status.canManageSsh
+                    else -> false
+                }
+            }
+            if (!available()) return@DesktopSettingsClient null
+            val action = (payload["action"] as? JsonPrimitive)?.content
+            val response = if (action == "list" || action == "get" && method == RemoteRequestMethod.KnowledgeSettings) current.request(method, payload)
+            else current.request(method, payload, timeoutMs = 120_000)
+            response.takeIf { available() }
+        }
+    }
+
+    suspend fun sessionTags(desktopId: String, sessionId: String?, change: TagChange): TagCatalog? {
+        val current = link ?: return null
+        fun available() = current === link && _state.value.online && _state.value.desktop?.desktopIdentityKey == desktopId &&
+            _state.value.link.desktop?.sessionTags == true
+        if (!available()) return null
+        return try {
+            val result = current.request(RemoteRequestMethod.SessionTags, change.payload(), sessionId)
+            if (available()) TagCatalog.read(result) else null
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
             null
         }
     }
@@ -1566,6 +1654,22 @@ class DesktopMirror(
         }
     }
 
+    private suspend fun uploadAttachments(
+        current: DesktopLink,
+        target: String,
+        attachments: List<PromptAttachment>,
+        method: RemoteRequestMethod,
+    ): List<String> {
+        val uploadIds = attachments.map { attachment ->
+            val uploaded = RemoteUpload.send(
+                attachment.data, attachment.uploadFields(), _state.value.link.desktop?.chunkedUploads == true, { _state.value.link.channel },
+            ) { current.request(method, it, target) }
+            (uploaded as? JsonObject)?.string("uploadId") ?: throw IllegalStateException("session.upload returned no uploadId")
+        }
+        if (current !== link) throw LinkOfflineException()
+        return uploadIds
+    }
+
     private suspend fun promptPayload(
         current: DesktopLink,
         target: String,
@@ -1574,13 +1678,7 @@ class DesktopMirror(
         references: List<ProjectReference>,
         followUp: Boolean,
     ): JsonObject {
-        val uploadIds = attachments.map { attachment ->
-            val uploaded = RemoteUpload.send(
-                attachment.data, attachment.uploadFields(), _state.value.link.desktop?.chunkedUploads == true, { _state.value.link.channel },
-            ) { current.request(RemoteRequestMethod.SessionUpload, it, target) }
-            (uploaded as? JsonObject)?.string("uploadId") ?: throw IllegalStateException("session.upload returned no uploadId")
-        }
-        if (current !== link) throw LinkOfflineException()
+        val uploadIds = uploadAttachments(current, target, attachments, RemoteRequestMethod.SessionUpload)
         return buildJsonObject {
             put("text", text)
             if (uploadIds.isNotEmpty()) put("attachments", JsonArray(uploadIds.map(::JsonPrimitive)))
@@ -1755,7 +1853,12 @@ class DesktopMirror(
         }
         val payload = action.request(item, page) ?: return MessageVersionResult.Failed
         return versionRequest { current ->
-            val value = current.request(RemoteRequestMethod.SessionVersionsChange, payload, sessionId) as? JsonObject
+            val request = if (action is MessageVersionAction.Revise && action.adding.isNotEmpty()) {
+                checkUploadSupport(action.adding)
+                val uploads = uploadAttachments(current, sessionId, action.adding, RemoteRequestMethod.SessionUpload)
+                JsonObject(payload + ("attachments" to JsonArray(uploads.map(::JsonPrimitive))))
+            } else payload
+            val value = current.request(RemoteRequestMethod.SessionVersionsChange, request, sessionId) as? JsonObject
             when (value?.string("status")) {
                 "changed" -> if (action != MessageVersionAction.Fork) MessageVersionResult.Changed else MessageVersionResult.Failed
                 "busy" -> MessageVersionResult.Busy
@@ -2023,13 +2126,27 @@ class DesktopMirror(
     }
 
     suspend fun exportChat(sessionId: String): ChatExport {
+        val source = exportSource(sessionId, html = false)
+        return withContext(Dispatchers.Default) { ChatExport.read(source) }
+    }
+
+    suspend fun exportHtml(sessionId: String): HtmlChatExport {
+        val source = exportSource(sessionId, html = true)
+        return withContext(Dispatchers.Default) { HtmlChatExport(source) }
+    }
+
+    private suspend fun exportSource(sessionId: String, html: Boolean): String {
         val id = state.value.resolve(sessionId)
-        return readOutput({ state.value.link.desktop?.sessionExport == true }) { current ->
-            val source = readPagedText { payload ->
-                if (current !== link || state.value.link.desktop?.sessionExport != true) throw ToolOutputException(ToolOutputProblem.Unavailable)
-                current.request(RemoteRequestMethod.SessionExport, payload, id)
+        fun supported(): Boolean {
+            val desktop = state.value.link.desktop
+            return desktop?.sessionExport == true && (!html || desktop.sessionExportHtml == true)
+        }
+        return readOutput(::supported) { current ->
+            readPagedText { payload ->
+                if (current !== link || !supported()) throw ToolOutputException(ToolOutputProblem.Unavailable)
+                val request = if (html) JsonObject(payload + ("format" to JsonPrimitive("html"))) else payload
+                current.request(RemoteRequestMethod.SessionExport, request, id)
             }
-            withContext(Dispatchers.Default) { ChatExport.read(source) }
         }
     }
 
@@ -2603,15 +2720,29 @@ class DesktopMirror(
     }
 
     suspend fun updateTeamMembers(draft: TeamMembersDraft): WorkspaceSaveResult {
-        val current = link ?: return WorkspaceSaveResult.Failed
         val state = _state.value
-        if (!state.online || state.link.desktop?.teams != true || state.link.desktop.teamMembers != true) {
-            return WorkspaceSaveResult.Failed
-        }
-        val payload = draft.payload() ?: return WorkspaceSaveResult.Failed
-        if (draft.team !in state.agentTeams) return WorkspaceSaveResult.Conflict
+        val management = state.link.desktop?.teamManagement == true
+        if (!management && state.link.desktop?.teamMembers != true) return WorkspaceSaveResult.Failed
+        val payload = draft.payload(management) ?: return WorkspaceSaveResult.Failed
+        if (draft.team != null && draft.team !in state.agentTeams) return WorkspaceSaveResult.Conflict
+        return sendTeamChange(if (management) RemoteRequestMethod.TeamManage else RemoteRequestMethod.TeamMembersUpdate, payload)
+    }
+
+    suspend fun manageTeam(change: TeamChange): WorkspaceSaveResult {
+        val state = _state.value
+        if (state.link.desktop?.teamManagement != true) return WorkspaceSaveResult.Failed
+        val payload = change.payload() ?: return WorkspaceSaveResult.Failed
+        val agent = change.profile
+        if (agent != null && agent !in state.agentProfiles) return WorkspaceSaveResult.Conflict
+        if (change is TeamChange.DeleteTeam && change.team !in state.agentTeams) return WorkspaceSaveResult.Conflict
+        return sendTeamChange(RemoteRequestMethod.TeamManage, payload)
+    }
+
+    private suspend fun sendTeamChange(method: RemoteRequestMethod, payload: JsonObject): WorkspaceSaveResult {
+        val current = link ?: return WorkspaceSaveResult.Failed
+        if (!_state.value.online || _state.value.link.desktop?.teams != true) return WorkspaceSaveResult.Failed
         return try {
-            val result = current.request(RemoteRequestMethod.TeamMembersUpdate, payload) as? JsonObject
+            val result = current.request(method, payload) as? JsonObject
                 ?: return WorkspaceSaveResult.Failed
             if (current !== link) return WorkspaceSaveResult.Failed
             val outcome = when {
@@ -2652,19 +2783,43 @@ class DesktopMirror(
         }.getOrElse { reportError(it); null }
     }
 
-    suspend fun sendTeamMessage(sessionId: String, text: String, targetMemberIds: List<String> = emptyList()): Boolean {
-        if (_state.value.link.desktop?.teams != true) return false
+    suspend fun sendTeamMessage(
+        sessionId: String,
+        text: String,
+        targetMemberIds: List<String> = emptyList(),
+        attachments: List<PromptAttachment> = emptyList(),
+        memberMentions: List<RemoteTeamMessageMention> = emptyList(),
+    ): Boolean {
+        val current = link ?: return false
+        if (!_state.value.online || _state.value.link.desktop?.teams != true) return false
+        if (attachments.isNotEmpty() && _state.value.link.desktop?.teamAttachments != true) return false
         return try {
+            val ids = uploadAttachments(current, sessionId, attachments, RemoteRequestMethod.TeamSessionUpload)
             val payload = buildJsonObject {
                 put("sessionId", sessionId)
                 put("text", text)
+                if (ids.isNotEmpty()) put("attachments", JsonArray(ids.map(::JsonPrimitive)))
                 if (targetMemberIds.isNotEmpty()) {
                     put("targetMemberIds", buildJsonArray { targetMemberIds.forEach { add(JsonPrimitive(it)) } })
                 }
+                if (memberMentions.isNotEmpty()) {
+                    put("memberMentions", buildJsonArray {
+                        memberMentions.forEach { mention ->
+                            add(buildJsonObject {
+                                put("participantId", mention.participantId)
+                                put("handle", mention.handle)
+                                put("start", mention.start)
+                                put("end", mention.end)
+                            })
+                        }
+                    })
+                }
             }
-            requireLink().request(RemoteRequestMethod.TeamSessionSend, payload)
-            true
-        } catch (error: Throwable) {
+            val response = current.request(RemoteRequestMethod.TeamSessionSend, payload) as? JsonObject
+            current === link && response?.get("accepted") == JsonPrimitive(true)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
             reportError(error)
             false
         }
@@ -2695,11 +2850,74 @@ class DesktopMirror(
         }
     }
 
+    suspend fun loadBatchOptions(project: RemoteBatchProjectSummary?): BatchOptions? {
+        val current = link ?: return null
+        val state = _state.value
+        if (!state.online || state.link.desktop?.batchTasks != true || state.link.desktop.batchConfiguration != true) return null
+        return try {
+            val revision = project?.let {
+                buildJsonObject {
+                    put("projectId", it.id)
+                    put("updatedAt", it.updatedAt)
+                }
+            }
+            val result = current.request(RemoteRequestMethod.BatchOptions, revision)
+            if (current === link) BatchOptions.read(result) else null
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            if (current === link) reportError(error)
+            null
+        }
+    }
+
+    suspend fun updateBatchProject(project: RemoteBatchProjectSummary, request: RemoteBatchCreateRequest): Boolean {
+        val current = link ?: return false
+        val state = _state.value
+        if (!state.online || state.link.desktop?.batchTasks != true || state.link.desktop.batchConfiguration != true ||
+            !request.isValid(state.projects, editing = true) ||
+            state.batchProjects.none { it.id == project.id && it.updatedAt == project.updatedAt }
+        ) return false
+        return try {
+            val result = current.request(RemoteRequestMethod.BatchUpdate, request.toJson(project)) as? JsonObject ?: return false
+            val revision = (result["updatedAt"] as? JsonPrimitive)?.takeUnless { it.isString }?.longOrNull ?: return false
+            if (current !== link || result["projectId"] != JsonPrimitive(project.id) || revision <= project.updatedAt) return false
+            refreshBatchProjects()
+            true
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            if (current === link) reportError(error)
+            false
+        }
+    }
+
+    suspend fun recoverBatch(project: RemoteBatchProjectSummary, action: BatchRecovery): Boolean {
+        val current = link ?: return false
+        val state = _state.value
+        val expected = action.targets(project)
+        if (!state.online || state.link.desktop?.batchTasks != true || state.link.desktop.batchConfiguration != true ||
+            expected.isEmpty() || state.batchProjects.none { it.id == project.id && it.updatedAt == project.updatedAt }
+        ) return false
+        return try {
+            val result = current.request(RemoteRequestMethod.BatchRecover, action.toJson(project, expected))
+            if (current !== link) return false
+            refreshBatchProjects()
+            action.accepts(result, expected)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            if (current === link) reportError(error)
+            false
+        }
+    }
+
     suspend fun createBatchProject(request: RemoteBatchCreateRequest): BatchCreationResult {
         val current = link ?: return BatchCreationResult.Failed
         val state = _state.value
         if (!state.online || state.link.desktop?.batchTasks != true ||
-            state.link.desktop.batchCreate != true || !request.isValid(state.projects)
+            state.link.desktop.batchCreate != true || !request.isValid(state.projects) ||
+            (request.configuration != null && state.link.desktop.batchConfiguration != true)
         ) return BatchCreationResult.Failed
         return try {
             val result = current.request(RemoteRequestMethod.BatchCreate, request.toJson()) as? JsonObject

@@ -25,6 +25,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material.icons.outlined.Delete
@@ -75,6 +76,8 @@ import org.astravia.android.domain.work.KnowledgeBatchResult
 import org.astravia.android.domain.work.KnowledgeChange
 import org.astravia.android.domain.work.MirrorState
 import org.astravia.android.resources.Res
+import org.astravia.android.resources.desktop_knowledge_title
+import org.astravia.android.domain.remote.DesktopSettingsClient
 import org.astravia.android.resources.back
 import org.astravia.android.resources.cancel
 import org.astravia.android.resources.close
@@ -140,10 +143,14 @@ fun KnowledgeBaseScreen(
     onRecord: (suspend (String?) -> KnowledgeRecordResult)? = null,
     onReadFile: suspend (kbId: String, relPath: String, wiki: Boolean) -> RemoteKnowledgeReadResponse?,
     onBack: () -> Unit,
+    settings: DesktopSettingsClient? = null,
 ) {
     val supported = workState.paired && workState.online && workState.link.desktop?.knowledge == true
     val scope = rememberCoroutineScope()
     val pairingId = workState.desktop?.pairingId
+    val options = supported && workState.link.desktop?.knowledgeSettings == true && settings != null
+    var settingsOpen by remember(workState.desktop?.desktopIdentityKey, pairingId, options) { mutableStateOf(false) }
+    if (settingsOpen && settings != null) KnowledgeSettingsDialog(settings, onRefresh) { settingsOpen = false }
     val batchEnabled = supported && workState.link.desktop?.knowledgeBatch == true
     var selectedBase by remember(pairingId) { mutableStateOf<RemoteKnowledgeBase?>(null) }
     var currentRelPath by remember(pairingId) { mutableStateOf("") }
@@ -206,6 +213,11 @@ fun KnowledgeBaseScreen(
             Text(selectedBase?.name ?: stringResource(Res.string.knowledge_title), fontSize = 18.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (supported) {
                 if (selectedBase == null) {
+                    if (options) {
+                        IconButton(onClick = { settingsOpen = true }, modifier = Modifier.testTag("knowledge.settings")) {
+                            Icon(Icons.Filled.Settings, contentDescription = stringResource(Res.string.desktop_knowledge_title))
+                        }
+                    }
                     IconButton(onClick = onRetryFailed) { Icon(Icons.Outlined.Replay, contentDescription = stringResource(Res.string.knowledge_retry_failed)) }
                     IconButton(onClick = onScan) { Icon(Icons.Filled.Refresh, contentDescription = stringResource(Res.string.knowledge_scan)) }
                     IconButton(onClick = { createOpen = true }) { Icon(Icons.Filled.Add, contentDescription = stringResource(Res.string.knowledge_new_base)) }

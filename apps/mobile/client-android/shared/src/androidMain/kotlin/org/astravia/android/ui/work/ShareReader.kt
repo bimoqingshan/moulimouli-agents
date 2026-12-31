@@ -19,11 +19,12 @@ fun isShareIntent(intent: Intent): Boolean = intent.action == Intent.ACTION_SEND
  */
 suspend fun readShare(context: Context, intent: Intent): IncomingShare? {
     if (!isShareIntent(intent)) return null
-    val text =
-        listOfNotNull(
-            intent.getStringExtra(Intent.EXTRA_SUBJECT)?.takeIf { it.isNotBlank() },
-            intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.takeIf { it.isNotBlank() },
-        ).distinct().joinToString("\n")
+    val parts = if (intent.action == Intent.ACTION_SEND_MULTIPLE) {
+        intent.getCharSequenceArrayListExtra(Intent.EXTRA_TEXT)?.map { it.toString() }
+    } else null
+    val body = parts ?: listOfNotNull(intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString())
+    val subject = intent.getStringExtra(Intent.EXTRA_SUBJECT)?.takeUnless { it in body }
+    val text = (listOfNotNull(subject) + body).filter { it.isNotBlank() }.joinToString("\n")
     val uris = streams(intent)
     return withContext(Dispatchers.IO) {
         var skipped = (uris.size - PromptDraft.MAX_ATTACHMENTS).coerceAtLeast(0)

@@ -44,7 +44,7 @@ struct AstraviaApp: App {
 
 	var body: some Scene {
 		WindowGroup {
-			RootView(cloud: cloud)
+			RootView(cloud: cloud, sharedInbox: ephemeral ? nil : .shared)
 				.environment(model)
 				.environment(cloud)
 				.environment(notifier)

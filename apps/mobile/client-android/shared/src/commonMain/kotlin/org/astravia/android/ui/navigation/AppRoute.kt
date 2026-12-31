@@ -69,6 +69,10 @@ sealed interface HomePage {
     /** Paired computer, remote control, online computers, and pairing actions. */
     data object ComputerSettings : HomePage
 
+    data object Integrations : HomePage
+
+    data object Ssh : HomePage
+
     /** Announcements and notifications center. */
     data object Announcements : HomePage
 }

@@ -118,6 +118,20 @@ class RemoteApiTest {
     }
 
     @Test
+    fun malformedMaterialsCannotMasqueradeAsLegacyMessagesOrLeakPaths() {
+        val excessive = List(101) { """{"kind":"image"}""" }.joinToString(",", "[", "]")
+        for (materials in listOf(
+            "null", "{}", excessive, """[{"kind":"image","name":null}]""", """[{"kind":"reference"}]""",
+            """[{"kind":"file","name":"private/key.txt"}]""", """[{"kind":"unknown","name":"x"}]""",
+        )) {
+            val row = """{"kind":"user","id":"bad","text":"same","materials":$materials}"""
+            assertNull(RemoteApi.readMessageEvent(json(row)) { 0 })
+            val history = RemoteApi.readTranscriptEntries(json("""{"entries":[$row,{"kind":"user","id":"ok","text":"same"}]}"""))
+            assertEquals(listOf(RemoteTranscriptEntry.User("ok", "same", null)), history)
+        }
+    }
+
+    @Test
     fun readsProjectsModelsAndDeviceStatus() {
         val projects =
             RemoteApi.readProjectSummaries(

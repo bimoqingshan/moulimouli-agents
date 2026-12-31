@@ -206,6 +206,14 @@ public struct RemoteKnowledgeReadResponse: Equatable, Sendable {
 
 // MARK: - Agent Teams
 
+public struct TeamDeleteImpact: Equatable, Sendable, Decodable {
+	public let teamId: String
+	public let teamRevision: Int
+	public let teamName: String
+	public let deletesTeam: Bool
+	public let nextLeaderName: String?
+}
+
 public struct RemoteAgentProfileSummary: Equatable, Sendable, Identifiable {
 	public var id: String
 	public var name: String
@@ -214,8 +222,12 @@ public struct RemoteAgentProfileSummary: Equatable, Sendable, Identifiable {
 	public var modelKey: String?
 
 	public var libraryHandle: String?
+	public var editableRevision: Int?
+	public var deleteImpact: [TeamDeleteImpact]?
 
-	public init(id: String, name: String, role: String = "", description: String = "", modelKey: String? = nil, libraryHandle: String? = nil) {
+	public init(id: String, name: String, role: String = "", description: String = "", modelKey: String? = nil, libraryHandle: String? = nil, editableRevision: Int? = nil, deleteImpact: [TeamDeleteImpact]? = nil) {
+		self.editableRevision = editableRevision
+		self.deleteImpact = deleteImpact
 		self.libraryHandle = libraryHandle
 		self.id = id
 		self.name = name
@@ -246,16 +258,32 @@ public struct RemoteTeamMemberSummary: Equatable, Sendable, Identifiable {
 	}
 }
 
+public struct RemoteTeamMessageMention: Equatable, Sendable {
+	public var participantId: String
+	public var handle: String
+	public var start: Int
+	public var end: Int
+
+	public init(participantId: String, handle: String, start: Int, end: Int) {
+		self.participantId = participantId
+		self.handle = handle
+		self.start = start
+		self.end = end
+	}
+}
+
 public struct RemoteTeamSummary: Equatable, Sendable, Identifiable {
 	public var id: String
 	public var name: String
 	public var description: String
 	public var leaderMemberId: String
+	public var maxAutomaticRetries: Int?
 	public var members: [RemoteTeamMemberSummary]
 
 	public var editableRevision: Int?
 
-	public init(id: String, name: String, description: String = "", leaderMemberId: String = "", members: [RemoteTeamMemberSummary] = [], editableRevision: Int? = nil) {
+	public init(id: String, name: String, description: String = "", leaderMemberId: String = "", members: [RemoteTeamMemberSummary] = [], editableRevision: Int? = nil, maxAutomaticRetries: Int? = nil) {
+		self.maxAutomaticRetries = maxAutomaticRetries
 		self.editableRevision = editableRevision
 		self.id = id
 		self.name = name
@@ -288,10 +316,12 @@ public struct RemoteTeamMessage: Equatable, Sendable, Identifiable {
 	public var role: String
 	public var senderId: String?
 	public var senderName: String?
+	public var attachmentNames: [String]
 	public var content: String
 	public var timestamp: Double
 
-	public init(id: String, role: String, senderId: String? = nil, senderName: String? = nil, content: String, timestamp: Double = 0) {
+	public init(id: String, role: String, senderId: String? = nil, senderName: String? = nil, content: String, timestamp: Double = 0, attachmentNames: [String] = []) {
+		self.attachmentNames = attachmentNames
 		self.id = id
 		self.role = role
 		self.senderId = senderId
@@ -359,7 +389,13 @@ public struct RemoteBatchCreateRequest: Sendable {
 	public let concurrency: Int
 	public let fullAccess: Bool
 
-	public init(name: String, prompt: String, folders: [String], concurrency: Int, fullAccess: Bool) {
+	public let configuration: RemoteBatchConfiguration?
+	public let inheritAccess: Bool
+
+	public init(name: String, prompt: String, folders: [String], concurrency: Int, fullAccess: Bool,
+				configuration: RemoteBatchConfiguration? = nil, inheritAccess: Bool = false) {
+		self.configuration = configuration
+		self.inheritAccess = inheritAccess
 		self.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
 		self.prompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
 		self.folders = folders
@@ -371,17 +407,21 @@ public struct RemoteBatchCreateRequest: Sendable {
 		!name.isEmpty && name != "." && name != ".." && name.rangeOfCharacter(from: .controlCharacters.union(CharacterSet(charactersIn: "/\\:"))) == nil
 	}
 
-	public func isValid(projects: [RemoteProjectSummary]) -> Bool {
+	public func isValid(projects: [RemoteProjectSummary], editing: Bool = false) -> Bool {
 		let available = Set(projects.filter(\.canBeBatchSource).map(\.cwd))
-		return nameIsValid && !prompt.isEmpty && (1...64).contains(concurrency) && !folders.isEmpty &&
+		return (editing ? configuration != nil : nameIsValid && !folders.isEmpty && !inheritAccess) &&
+			configuration?.valid != false && !prompt.isEmpty && (1...64).contains(concurrency) &&
 			Set(folders).count == folders.count && folders.allSatisfy(available.contains)
 	}
 
-	var json: JSONValue {
-		[
-			"name": .string(name), "prompt": .string(prompt), "folders": .array(folders.map(JSONValue.string)),
-			"concurrency": .number(Double(concurrency)), "executionMode": .string(fullAccess ? "full-access" : "sandbox"),
-		]
+	func json(editing project: RemoteBatchProjectSummary? = nil) -> JSONValue {
+		var fields = project?.batchRevision ?? ["name": .string(name)]
+		fields["prompt"] = .string(prompt)
+		fields["folders"] = .array(folders.map(JSONValue.string))
+		fields["concurrency"] = .number(Double(concurrency))
+		fields["executionMode"] = .string(inheritAccess ? "inherit" : (fullAccess ? "full-access" : "sandbox"))
+		if let configuration { fields["configuration"] = configuration.json }
+		return .object(fields)
 	}
 }
 
@@ -588,7 +628,9 @@ extension RemoteAPI {
 				role: obj["role"]?.stringValue ?? "",
 				description: obj["description"]?.stringValue ?? "",
 				modelKey: obj["modelKey"]?.stringValue,
-				libraryHandle: obj["libraryHandle"]?.stringValue
+				libraryHandle: obj["libraryHandle"]?.stringValue,
+				editableRevision: obj["editableRevision"]?.numberValue.flatMap(Int.init(exactly:)),
+				deleteImpact: obj["deleteImpact"].flatMap { try? JSONDecoder().decode([TeamDeleteImpact].self, from: Data($0.serialized().utf8)) }
 			)
 		}
 		let teams = (value["teams"]?.arrayValue ?? []).compactMap { obj -> RemoteTeamSummary? in
@@ -612,7 +654,8 @@ extension RemoteAPI {
 				leaderMemberId: obj["leaderMemberId"]?.stringValue ?? "",
 				members: members,
 				editableRevision: members.count == obj["members"]?.arrayValue?.count
-					? obj["editableRevision"]?.numberValue.flatMap(Int.init(exactly:)) : nil
+					? obj["editableRevision"]?.numberValue.flatMap(Int.init(exactly:)) : nil,
+				maxAutomaticRetries: obj["maxAutomaticRetries"]?.numberValue.flatMap(Int.init(exactly:))
 			)
 		}
 		let sessions = (value["sessions"]?.arrayValue ?? []).compactMap { obj -> RemoteTeamSessionSummary? in
@@ -653,7 +696,8 @@ extension RemoteAPI {
 				senderId: m["senderId"]?.stringValue,
 				senderName: m["senderName"]?.stringValue,
 				content: m["content"]?.stringValue ?? "",
-				timestamp: m["timestamp"]?.numberValue ?? 0
+				timestamp: m["timestamp"]?.numberValue ?? 0,
+				attachmentNames: m["attachmentNames"]?.arrayValue?.compactMap(\.stringValue) ?? []
 			)
 		}
 		let activities = (value["activities"]?.arrayValue ?? []).compactMap { a -> RemoteTeamActivity? in

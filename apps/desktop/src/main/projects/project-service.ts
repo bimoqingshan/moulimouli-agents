@@ -117,7 +117,7 @@ export class ProjectService {
 		return { path: projectPath, name: normalizedName };
 	}
 
-	async open(path: string, name?: string): Promise<ProjectEntry> {
+	async open(path: string, name?: string, beforeCommit?: (current: DesktopConfig) => void): Promise<ProjectEntry> {
 		const location = resolveLocation(path);
 		if (location.kind === "ssh") {
 			// 主机不存在时立刻拒绝，而不是留下一条永远打不开的条目。
@@ -135,6 +135,8 @@ export class ProjectService {
 		}
 		const entry = { path, name: name?.trim() || pathBasename(path) };
 		await this.commit((current) => {
+			// The remote directory check can wait on a desktop SSH prompt.
+			beforeCommit?.(current);
 			const projects = current.projects.map((item) => ({ ...item }));
 			const archivedProjects = current.archivedProjects
 				.filter((item) => !sameProjectPath(item.path, path))

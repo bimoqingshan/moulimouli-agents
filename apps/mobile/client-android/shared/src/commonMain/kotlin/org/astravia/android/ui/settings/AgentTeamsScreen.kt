@@ -58,12 +58,24 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 import org.astravia.android.domain.remote.TeamMembersDraft
+import org.astravia.android.domain.remote.TeamChange
+import org.astravia.android.domain.remote.AgentProfileDraft
+import org.astravia.android.domain.work.PromptAttachment
+import org.astravia.android.domain.work.PromptDraft
+import org.astravia.android.ui.work.Composer
 import org.astravia.android.domain.remote.WorkspaceSaveResult
 import org.astravia.android.domain.remote.RemoteTeamSummary
 import org.astravia.android.domain.remote.canEditMembers
 import org.astravia.android.resources.team_editor_title
+import org.astravia.android.resources.team_editor_create_agent
+import org.astravia.android.resources.team_editor_edit_agent
+import org.astravia.android.resources.team_editor_create_team
+import org.astravia.android.resources.team_editor_manage_team
+import org.astravia.android.resources.team_editor_send_failed
 import org.astravia.android.domain.remote.RemoteTeamSessionSnapshot
 import org.astravia.android.domain.remote.RemoteTeamSessionSummary
+import org.astravia.android.domain.remote.RemoteTeamMessageMention
+import org.astravia.android.domain.remote.teamMessageMentions
 import org.astravia.android.domain.work.MirrorState
 import org.astravia.android.resources.Res
 import org.astravia.android.resources.back
@@ -99,7 +111,8 @@ fun AgentTeamsScreen(
     onUpdateTeam: (TeamMembersDraft, (WorkspaceSaveResult) -> Unit) -> Unit,
     onCreateSession: (teamId: String, onCreated: (RemoteTeamSessionSnapshot?) -> Unit) -> Unit,
     onLoadSession: suspend (sessionId: String, coordPath: String?) -> RemoteTeamSessionSnapshot?,
-    onSendMessage: suspend (sessionId: String, text: String, targetMemberIds: List<String>) -> Boolean,
+    onManageTeam: (TeamChange, (WorkspaceSaveResult) -> Unit) -> Unit,
+    onSendMessage: suspend (sessionId: String, text: String, targetMemberIds: List<String>, memberMentions: List<RemoteTeamMessageMention>, attachments: List<PromptAttachment>) -> Boolean,
     onAbortSession: (sessionId: String) -> Unit,
     onRenameSession: (sessionId: String, title: String, coordPath: String?) -> Unit = { _, _, _ -> },
     onDeleteSession: (sessionId: String, coordPath: String?) -> Unit = { _, _ -> },
@@ -107,21 +120,39 @@ fun AgentTeamsScreen(
 ) {
     val supported = workState.paired && workState.online && workState.link.desktop?.teams == true
     var tab by remember { mutableIntStateOf(0) }
-    var activeSession by remember { mutableStateOf<RemoteTeamSessionSummary?>(null) }
+    var activeSession by remember(workState.desktop) { mutableStateOf<RemoteTeamSessionSummary?>(null) }
     var renamingSession by remember { mutableStateOf<RemoteTeamSessionSummary?>(null) }
     var deletingSession by remember { mutableStateOf<RemoteTeamSessionSummary?>(null) }
 
     var editing by remember(workState.desktop) { mutableStateOf<RemoteTeamSummary?>(null) }
-    val canEdit = supported && workState.link.desktop.teamMembers == true
+    var creating by remember(workState.desktop) { mutableStateOf(false) }
+    var profileDraft by remember(workState.desktop) { mutableStateOf<AgentProfileDraft?>(null) }
+    val manage = supported && workState.link.desktop.teamManagement == true
+    val canEdit = manage || (supported && workState.link.desktop.teamMembers == true)
     LaunchedEffect(supported) { if (supported) onRefresh() }
-    if (canEdit) editing?.let { team ->
-        TeamMembersEditor(team, workState.agentProfiles, onUpdateTeam) { editing = null }
+    if (canEdit && (editing != null || (creating && manage))) {
+        TeamMembersEditor(
+            team = editing, profiles = workState.agentProfiles, onSave = onUpdateTeam, manage = manage,
+            onDelete = { team, done -> onManageTeam(TeamChange.DeleteTeam(team), done) },
+            onClose = { editing = null; creating = false },
+        )
+    }
+    if (manage) profileDraft?.let { draft ->
+        AgentProfileEditor(draft, onManageTeam) { profileDraft = null }
     }
 
     Column(Modifier.fillMaxSize().background(MaterialTheme.astraviaExtra.pageBackground).statusBarsPadding().navigationBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(Res.string.back)) }
             Text(stringResource(Res.string.teams_title), fontSize = 18.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            if (manage && tab != 1) {
+                TextButton(
+                    onClick = { if (tab == 0) creating = true else profileDraft = AgentProfileDraft() },
+                    modifier = Modifier.testTag(if (tab == 0) "team.create" else "agent.create"),
+                ) {
+                    Text(stringResource(if (tab == 0) Res.string.team_editor_create_team else Res.string.team_editor_create_agent))
+                }
+            }
         }
 
         if (!supported) {
@@ -158,7 +189,7 @@ fun AgentTeamsScreen(
                                         }
                                         if (canEdit && team.canEditMembers) {
                                             TextButton(onClick = { editing = team }, modifier = Modifier.testTag("team.edit.${team.id}")) {
-                                                Text(stringResource(Res.string.team_editor_title))
+                                                Text(stringResource(if (manage) Res.string.team_editor_manage_team else Res.string.team_editor_title))
                                             }
                                         }
                                         if (team.description.isNotBlank()) {
@@ -215,9 +246,16 @@ fun AgentTeamsScreen(
                                         SettingsIconBadge(Icons.Outlined.Person, MouliBadgeColors.Violet, size = 36.dp)
                                         Column(Modifier.weight(1f)) {
                                             Text(agent.name, style = MaterialTheme.typography.titleSmall)
+                                            agent.libraryHandle?.let { Text("@$it", style = MaterialTheme.typography.labelSmall) }
                                             if (agent.description.isNotBlank()) {
                                                 Text(agent.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.astraviaExtra.secondaryText)
                                             }
+                                        }
+                                        if (manage && agent.editableRevision != null && agent.libraryHandle != null) {
+                                            IconButton(
+                                                onClick = { profileDraft = AgentProfileDraft(agent) },
+                                                modifier = Modifier.testTag("agent.edit.${agent.id}"),
+                                            ) { Icon(Icons.Outlined.Edit, contentDescription = stringResource(Res.string.team_editor_edit_agent)) }
                                         }
                                     }
                                 }
@@ -263,7 +301,8 @@ fun AgentTeamsScreen(
     activeSession?.let { session ->
         val scope = rememberCoroutineScope()
         var snapshot by remember(session.id) { mutableStateOf<RemoteTeamSessionSnapshot?>(null) }
-        var draft by remember(session.id) { mutableStateOf("") }
+        var draft by remember(session.id) { mutableStateOf(PromptDraft()) }
+        var failed by remember(session.id) { mutableStateOf(false) }
         var sending by remember(session.id) { mutableStateOf(false) }
         val members = remember(workState.agentTeams, session.teamId) { workState.agentTeams.firstOrNull { it.id == session.teamId }?.members.orEmpty() }
 
@@ -307,7 +346,8 @@ fun AgentTeamsScreen(
                             if (!msg.senderName.isNullOrBlank()) {
                                 Text(msg.senderName, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.astraviaExtra.secondaryText)
                             }
-                            Surface(
+                            msg.attachmentNames.forEach { Text(it, style = MaterialTheme.typography.labelMedium) }
+                            if (msg.content.isNotEmpty()) Surface(
                                 shape = RoundedCornerShape(14.dp),
                                 color = if (msg.role == "user") MaterialTheme.astraviaExtra.accentBlue else MaterialTheme.workColors.card2,
                             ) {
@@ -324,34 +364,53 @@ fun AgentTeamsScreen(
                     Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         members.forEach { member ->
                             AssistChip(
-                                onClick = { draft += (if (draft.isEmpty() || draft.endsWith(" ")) "" else " ") + "@${member.handle} " },
+                                enabled = !sending,
+                                onClick = {
+                                    val prefix = if (draft.text.isEmpty() || draft.text.endsWith(" ")) "" else " "
+                                    draft = draft.copy(text = draft.text + prefix + "@${member.handle} ")
+                                },
                                 label = { Text("@${member.handle}") },
                             )
                         }
                     }
                 }
-                Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = draft,
-                        onValueChange = { draft = it },
-                        placeholder = { Text(stringResource(Res.string.teams_message_placeholder)) },
-                        modifier = Modifier.weight(1f),
-                        maxLines = 4,
-                    )
-                    Button(
-                        enabled = !sending && draft.isNotBlank(),
-                        onClick = {
-                            val text = draft.trim()
-                            val targets = members.filter { text.contains("@${it.handle}") }.map { it.id }
-                            draft = ""
-                            sending = true
-                            scope.launch {
-                                onSendMessage(session.id, text, targets)
+                if (failed) Text(stringResource(Res.string.team_editor_send_failed), color = MaterialTheme.colorScheme.error)
+                fun submit(sent: PromptDraft) {
+                    if (sending || (!sent.canSend && sent.attachments.isEmpty())) return
+                    val text = sent.trimmedText
+                    val mentions = teamMessageMentions(text, members)
+                    val targets = mentions.map { it.participantId }
+                    sending = true
+                    failed = false
+                    scope.launch {
+                        try {
+                            if (onSendMessage(session.id, text, targets, mentions, sent.attachments)) {
+                                draft = PromptDraft()
                                 snapshot = onLoadSession(session.id, session.coordinationSessionPath)
-                                sending = false
+                            } else {
+                                failed = true
                             }
-                        },
-                    ) { Text(stringResource(Res.string.teams_send)) }
+                        } finally {
+                            sending = false
+                        }
+                    }
+                }
+                val placeholder = stringResource(Res.string.teams_message_placeholder)
+                if (workState.link.desktop?.teamAttachments == true || draft.attachments.isNotEmpty()) {
+                    Composer(
+                        draft = draft, onDraftChange = { if (!sending) draft = it }, placeholder = placeholder, onSend = ::submit,
+                        enabled = supported && !sending, allowAttachmentOnly = true, modifier = Modifier.padding(12.dp),
+                    )
+                } else {
+                    Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = draft.text, onValueChange = { draft = draft.copy(text = it) }, enabled = !sending,
+                            placeholder = { Text(placeholder) }, modifier = Modifier.weight(1f), maxLines = 4,
+                        )
+                        Button(enabled = supported && !sending && draft.canSend, onClick = { submit(draft) }) {
+                            Text(stringResource(Res.string.teams_send))
+                        }
+                    }
                 }
             }
         }

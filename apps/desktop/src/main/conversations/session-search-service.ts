@@ -69,7 +69,8 @@ export class SessionSearchService {
 		);
 		let newest: DesktopSessionSearchResult[] = [];
 		let skipped = 0;
-		if (!query) return { limited: false, skipped };
+		// An authorized phone can browse filtered metadata without reading message bodies.
+		if (!query && !visiblePaths) return { limited: false, skipped };
 		const seen = new Set<string>();
 		const candidates: { session: DesktopSessionHistoryInfo; source: SessionSearchSource }[] = [];
 		const canEnterResults = (session: DesktopSessionHistoryInfo) =>
@@ -141,7 +142,8 @@ export class SessionSearchService {
 				)
 					continue;
 				const title = session.name?.trim() ?? "";
-				if (normalizeSearchText(title).includes(query)) {
+				if (!query) emit(session, source, { field: "title", snippet: "" });
+				else if (normalizeSearchText(title).includes(query)) {
 					emit(session, source, { field: "title", snippet: createSearchSnippet(title, query) });
 				} else candidates.push({ session, source });
 			}

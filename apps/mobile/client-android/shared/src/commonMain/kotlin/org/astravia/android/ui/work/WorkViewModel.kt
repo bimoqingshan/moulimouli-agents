@@ -5,9 +5,13 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.astravia.android.domain.pluginviews.PluginViewSource
+import org.astravia.android.domain.remote.SessionTerminal
+import org.astravia.android.domain.remote.SessionDiagnostics
 import org.astravia.android.domain.remote.ToolCard
 import org.astravia.android.domain.work.AutomationHistorySource
 import org.astravia.android.domain.work.KnowledgeBatch
@@ -16,6 +20,7 @@ import org.astravia.android.domain.work.ProjectReferenceScope
 import org.astravia.android.domain.work.ProjectRequest
 import org.astravia.android.domain.work.ProjectResult
 import org.astravia.android.domain.work.ChatExport
+import org.astravia.android.domain.work.HtmlChatExport
 import org.astravia.android.domain.work.ToolOutput
 import org.astravia.android.domain.work.ToolOutputException
 import org.astravia.android.domain.work.ToolOutputProblem
@@ -23,6 +28,9 @@ import org.astravia.android.domain.remote.GoalAction
 import org.astravia.android.domain.remote.GoalResult
 import org.astravia.android.domain.remote.RemoteAgentProfileSummary
 import org.astravia.android.domain.remote.TimelineHit
+import org.astravia.android.domain.remote.SearchFilters
+import org.astravia.android.domain.remote.TagChange
+import org.astravia.android.domain.remote.TagCatalog
 import org.astravia.android.domain.remote.TimelinePage
 import org.astravia.android.domain.remote.MessageVersion
 import org.astravia.android.domain.remote.MessageVersions
@@ -30,6 +38,9 @@ import org.astravia.android.domain.remote.MessageVersionAction
 import org.astravia.android.domain.remote.MessageVersionResult
 import org.astravia.android.domain.remote.QueueAction
 import org.astravia.android.domain.remote.QueueRecall
+import org.astravia.android.domain.remote.BatchOptions
+import org.astravia.android.domain.remote.BatchRecovery
+import org.astravia.android.domain.remote.RemoteBatchProjectSummary
 import org.astravia.android.domain.remote.BatchCreationResult
 import org.astravia.android.domain.remote.RemoteBatchCreateRequest
 import org.astravia.android.domain.remote.AutomationPreviewResult
@@ -38,6 +49,8 @@ import org.astravia.android.domain.remote.RemoteAutomationCreateRequest
 import org.astravia.android.domain.remote.RemoteAutomationTask
 import org.astravia.android.domain.remote.WorkspaceSaveResult
 import org.astravia.android.domain.remote.TeamMembersDraft
+import org.astravia.android.domain.remote.TeamChange
+import org.astravia.android.domain.work.PromptAttachment
 import org.astravia.android.domain.remote.RemoteFileInfo
 import org.astravia.android.domain.remote.RemoteQuestionAnswer
 import org.astravia.android.domain.remote.RemoteSessionActivitySnapshot
@@ -47,6 +60,7 @@ import org.astravia.android.domain.work.DesktopMirror
 import org.astravia.android.domain.work.FileCommand
 import org.astravia.android.domain.work.FileManagementResult
 import org.astravia.android.domain.work.FileEditSnapshot
+import org.astravia.android.domain.work.IncomingShare
 import org.astravia.android.domain.work.MirrorPreferences
 import org.astravia.android.domain.work.MirrorState
 import org.astravia.android.domain.work.ModelChoice
@@ -65,6 +79,7 @@ data class NewSessionStart(
 
 /** What the desktop screens can ask for; the view model runs each on the mirror. */
 interface WorkActions {
+    suspend fun sessionTags(desktopId: String, sessionId: String?, change: TagChange): TagCatalog? = null
     fun open(sessionId: String)
 
     fun loadOlderHistory(sessionId: String) {}
@@ -78,6 +93,12 @@ interface WorkActions {
     suspend fun sessionGoal(sessionId: String, action: GoalAction): GoalResult = GoalResult.Failed
 
     suspend fun exportChat(sessionId: String): ChatExport = throw ToolOutputException(ToolOutputProblem.Unavailable)
+
+    fun terminal(sessionId: String): SessionTerminal? = null
+
+    suspend fun diagnostics(sessionId: String): SessionDiagnostics? = null
+
+    suspend fun exportHtml(sessionId: String): HtmlChatExport = throw ToolOutputException(ToolOutputProblem.Unavailable)
 
     suspend fun timeline(sessionId: String, query: String, after: TimelinePage? = null): TimelinePage? = null
 
@@ -163,6 +184,31 @@ class WorkViewModel(private val mirror: DesktopMirror) : ViewModel(), SessionAut
     private val _drafts = MutableStateFlow<Map<String, PromptDraft>>(emptyMap())
     val drafts: StateFlow<Map<String, PromptDraft>> = _drafts.asStateFlow()
 
+    private class DraftOwner(val desktopKey: String?) {
+        val sending = mutableSetOf<String>()
+        var newSessionRevision = 0L
+        var failedStart: NewSessionStart? = null
+    }
+
+    private var owner = DraftOwner(state.value.desktop?.desktopIdentityKey)
+
+    init {
+        viewModelScope.launch {
+            state.map { it.desktop?.desktopIdentityKey }.distinctUntilChanged().collect { currentOwner() }
+        }
+    }
+
+    // Unpairing keeps the same desktop identity. A different computer must never
+    // inherit its drafts, including callbacks still in flight for the old one.
+    private fun currentOwner(): DraftOwner {
+        val key = state.value.desktop?.desktopIdentityKey
+        if (owner.desktopKey != key) {
+            owner = DraftOwner(key)
+            _drafts.value = emptyMap()
+        }
+        return owner
+    }
+
     private val _filter = MutableStateFlow(SessionFilter())
     val filter: StateFlow<SessionFilter> = _filter.asStateFlow()
 
@@ -198,14 +244,22 @@ class WorkViewModel(private val mirror: DesktopMirror) : ViewModel(), SessionAut
         mirror.cancelPairing()
     }
 
-    /** Forgets the computer: its credential, and everything cached from it on this phone. */
     /** Unpairs; what was being typed stays too, for when this computer is paired again. */
     fun unpair() = mirror.unpair()
 
-    private var failedStart: NewSessionStart? = null
+    /** Restore the choices once. The current text and files already live in the composer. */
+    fun takeFailedStart(): NewSessionStart? {
+        val desktop = currentOwner()
+        return desktop.failedStart.also { desktop.failedStart = null }
+    }
 
-    /** What New Session had when its start failed, once; it opens again with it. */
-    fun takeFailedStart(): NewSessionStart? = failedStart.also { failedStart = null }
+    fun importShare(share: IncomingShare, expectedDesktop: String?): Boolean {
+        val desktop = state.value
+        if (!desktop.paired || !desktop.online || expectedDesktop == null || currentOwner().desktopKey != expectedDesktop) return false
+        val merged = share.into(_drafts.value[NEW_SESSION_DRAFT] ?: PromptDraft()) ?: return false
+        setDraft(NEW_SESSION_DRAFT, merged)
+        return true
+    }
 
     override suspend fun sessionAgents(): List<RemoteAgentProfileSummary>? = mirror.sessionAgents()
 
@@ -217,10 +271,12 @@ class WorkViewModel(private val mirror: DesktopMirror) : ViewModel(), SessionAut
 
     /**
      * Opens the chat at once on a local id while the desktop creates the session
-     * behind it; `onFailure` runs when the prompt did not go out. Null when there is no text.
+     * behind it. Never open a temporary chat if the prompt was rejected immediately.
      */
     fun startSession(start: NewSessionStart, onFailure: () -> Unit): String? {
         if (start.asGoal && !start.draft.canStartGoal) return null
+        val desktop = currentOwner()
+        var revision = desktop.newSessionRevision
         val id =
             mirror.startSession(
                 text = start.draft.promptText,
@@ -232,11 +288,19 @@ class WorkViewModel(private val mirror: DesktopMirror) : ViewModel(), SessionAut
                 asGoal = start.asGoal,
                 agentProfileId = start.agent?.id,
                 onFailure = {
-                    failedStart = start
-                    onFailure()
+                    if (desktop === currentOwner()) {
+                        if (desktop.newSessionRevision == revision) {
+                            setDraft(NEW_SESSION_DRAFT, start.draft)
+                            desktop.failedStart = start
+                        }
+                        onFailure()
+                    }
                 },
             ) ?: return null
+        // A local validation failure can run the callback synchronously on Main.immediate.
+        if (desktop.newSessionRevision != revision) return null
         setDraft(NEW_SESSION_DRAFT, PromptDraft())
+        revision = desktop.newSessionRevision
         return id
     }
 
@@ -245,7 +309,13 @@ class WorkViewModel(private val mirror: DesktopMirror) : ViewModel(), SessionAut
         const val NEW_SESSION_DRAFT = "new-session"
     }
 
-    suspend fun searchSessions(query: String, desktopId: String) = mirror.searchSessions(query, desktopId)
+    fun desktopSettings() = mirror.desktopSettings()
+
+    suspend fun searchSessions(query: String, desktopId: String, filters: SearchFilters, before: String?) =
+        mirror.searchSessions(query, desktopId, filters, before)
+
+    override suspend fun sessionTags(desktopId: String, sessionId: String?, change: TagChange) =
+        mirror.sessionTags(desktopId, sessionId, change)
 
     override fun loadMoreSessions() {
         viewModelScope.launch { mirror.loadMoreSessions() }
@@ -262,22 +332,22 @@ class WorkViewModel(private val mirror: DesktopMirror) : ViewModel(), SessionAut
         }
     }
 
-    /** Chats whose prompt is still on its way; another tap on send waits for it. */
-    private val sending = mutableSetOf<String>()
-
     /**
      * `sessionId` is the chat's own id, the one its draft is kept under; a chat opened
      * on a local id is sent to the desktop session it became.
      */
     override fun send(sessionId: String, draft: PromptDraft) {
-        if (!draft.canSend || !sending.add(sessionId)) return
+        val desktop = currentOwner()
+        if (!draft.canSend || !desktop.sending.add(sessionId)) return
         if (draft.materials == null) setDraft(sessionId, PromptDraft())
         viewModelScope.launch {
             try {
+                if (desktop !== currentOwner()) return@launch
                 val target = mirror.state.value.resolve(sessionId)
                 val sent = mirror.sendPrompt(
                     target, draft.promptText, attachments = draft.attachments, references = draft.references, materials = draft.materials,
                 ) != null
+                if (desktop !== currentOwner()) return@launch
                 val current = _drafts.value[sessionId]
                 if (sent && draft.materials != null) {
                     clearAccepted(sessionId, draft)
@@ -285,7 +355,7 @@ class WorkViewModel(private val mirror: DesktopMirror) : ViewModel(), SessionAut
                     setDraft(sessionId, draft)
                 }
             } finally {
-                sending.remove(sessionId)
+                desktop.sending.remove(sessionId)
             }
         }
     }
@@ -297,14 +367,16 @@ class WorkViewModel(private val mirror: DesktopMirror) : ViewModel(), SessionAut
     }
 
     override fun followUp(sessionId: String, draft: PromptDraft) {
-        if (!draft.canSend || !sending.add(sessionId)) return
+        val desktop = currentOwner()
+        if (!draft.canSend || !desktop.sending.add(sessionId)) return
         val target = mirror.state.value.resolve(sessionId)
         viewModelScope.launch {
             try {
                 // Keep the draft until acceptance. Never clear the next draft typed during upload.
-                if (mirror.followUp(target, draft)) clearAccepted(sessionId, draft)
+                if (desktop !== currentOwner()) return@launch
+                if (mirror.followUp(target, draft) && desktop === currentOwner()) clearAccepted(sessionId, draft)
             } finally {
-                sending.remove(sessionId)
+                desktop.sending.remove(sessionId)
             }
         }
     }
@@ -317,6 +389,12 @@ class WorkViewModel(private val mirror: DesktopMirror) : ViewModel(), SessionAut
     override suspend fun sessionGoal(sessionId: String, action: GoalAction): GoalResult = mirror.sessionGoal(sessionId, action)
 
     override suspend fun exportChat(sessionId: String): ChatExport = mirror.exportChat(sessionId)
+
+    override fun terminal(sessionId: String) = mirror.terminal(sessionId)
+
+    override suspend fun diagnostics(sessionId: String) = mirror.diagnostics(sessionId)
+
+    override suspend fun exportHtml(sessionId: String): HtmlChatExport = mirror.exportHtml(sessionId)
 
     override suspend fun timeline(sessionId: String, query: String, after: TimelinePage?): TimelinePage? =
         mirror.timeline(state.value.resolve(sessionId), query, after)
@@ -343,9 +421,10 @@ class WorkViewModel(private val mirror: DesktopMirror) : ViewModel(), SessionAut
         mirror.swapQueued(state.value.resolve(sessionId), first, second)
 
     override suspend fun recallFollowUp(sessionId: String, itemId: String): QueueRecall {
+        val desktop = currentOwner()
         if (sessionId in _drafts.value) return QueueRecall.Occupied
         return mirror.recallFollowUp(state.value.resolve(sessionId), itemId) { draft ->
-            if (sessionId in _drafts.value) false else {
+            if (desktop !== currentOwner() || sessionId in _drafts.value) false else {
                 setDraft(sessionId, draft)
                 true
             }
@@ -385,7 +464,15 @@ class WorkViewModel(private val mirror: DesktopMirror) : ViewModel(), SessionAut
     }
 
     override fun setDraft(sessionId: String, draft: PromptDraft) {
-        _drafts.update { if (draft.text.isEmpty() && draft.isEmpty) it - sessionId else it + (sessionId to draft) }
+        val desktop = currentOwner()
+        val clear = draft.text.isEmpty() && draft.isEmpty
+        if (sessionId == NEW_SESSION_DRAFT) {
+            desktop.newSessionRevision++
+            desktop.failedStart = if (clear) null else desktop.failedStart?.let {
+                it.copy(draft = draft, asGoal = it.asGoal && draft.canStartGoal)
+            }
+        }
+        _drafts.update { if (clear) it - sessionId else it + (sessionId to draft) }
     }
 
     override suspend fun toolOutput(sessionId: String, tool: ToolCard): ToolOutput = mirror.toolOutput(sessionId, tool)
@@ -495,16 +582,28 @@ class WorkViewModel(private val mirror: DesktopMirror) : ViewModel(), SessionAut
     fun updateTeamMembers(draft: TeamMembersDraft, done: (WorkspaceSaveResult) -> Unit) {
         viewModelScope.launch { done(mirror.updateTeamMembers(draft)) }
     }
+    fun manageTeam(change: TeamChange, done: (WorkspaceSaveResult) -> Unit) {
+        viewModelScope.launch { done(mirror.manageTeam(change)) }
+    }
     fun refreshTeams() { viewModelScope.launch { mirror.refreshTeams() } }
     suspend fun getTeamSession(sessionId: String, coordPath: String? = null) = mirror.getTeamSession(sessionId, coordPath)
     fun createTeamSession(teamId: String, onCreated: (org.astravia.android.domain.remote.RemoteTeamSessionSnapshot?) -> Unit) {
         viewModelScope.launch { onCreated(mirror.createTeamSession(teamId)) }
     }
-    suspend fun sendTeamMessage(sessionId: String, text: String, targets: List<String> = emptyList()) =
-        mirror.sendTeamMessage(sessionId, text, targets)
+    suspend fun sendTeamMessage(
+        sessionId: String,
+        text: String,
+        targets: List<String>,
+        mentions: List<org.astravia.android.domain.remote.RemoteTeamMessageMention>,
+        attachments: List<PromptAttachment>,
+    ) = mirror.sendTeamMessage(sessionId, text, targets, attachments, mentions)
     fun abortTeamSession(sessionId: String) { viewModelScope.launch { mirror.abortTeamSession(sessionId) } }
 
     fun refreshBatchProjects() { viewModelScope.launch { mirror.refreshBatchProjects() } }
+    suspend fun loadBatchOptions(project: RemoteBatchProjectSummary?): BatchOptions? = mirror.loadBatchOptions(project)
+    suspend fun updateBatchProject(project: RemoteBatchProjectSummary, request: RemoteBatchCreateRequest): Boolean =
+        mirror.updateBatchProject(project, request)
+    suspend fun recoverBatch(project: RemoteBatchProjectSummary, action: BatchRecovery): Boolean = mirror.recoverBatch(project, action)
     fun createBatchProject(request: RemoteBatchCreateRequest, done: (BatchCreationResult) -> Unit) {
         viewModelScope.launch { done(mirror.createBatchProject(request)) }
     }

@@ -19,6 +19,416 @@ public enum L10n {
 		locale = language.map(Locale.init(identifier:)) ?? .current
 	}
 
+	public enum DesktopSettings {
+		public static var unavailable: String { tr("desktopSettings.unavailable") }
+		public static var cancelled: String { tr("desktopSettings.cancelled") }
+		public static var conflict: String { tr("desktopSettings.conflict") }
+		public static var failed: String { tr("desktopSettings.failed") }
+		public static var invalid: String { tr("desktopSettings.invalid") }
+		public static var reload: String { tr("desktopSettings.reload") }
+		public static var approval: String { tr("desktopSettings.approval") }
+		public static var loading: String { tr("desktopSettings.loading") }
+		public static var wait: String { tr("desktopSettings.wait") }
+	}
+
+	public enum KnowledgeSettings {
+		public static var title: String { tr("knowledgeSettings.title") }
+		public static var enable: String { tr("knowledgeSettings.enable") }
+		public static var interval: String { tr("knowledgeSettings.interval") }
+		public static var manual: String { tr("knowledgeSettings.manual") }
+		public static var minutes: String { tr("knowledgeSettings.minutes") }
+		public static var concurrency: String { tr("knowledgeSettings.concurrency") }
+		public static var scope: String { tr("knowledgeSettings.scope") }
+		public static var model: String { tr("knowledgeSettings.model") }
+		public static var none: String { tr("knowledgeSettings.none") }
+		public static var reasoning: String { tr("knowledgeSettings.reasoning") }
+		public static var automatic: String { tr("knowledgeSettings.automatic") }
+		public static var unavailable: String { tr("knowledgeSettings.unavailable") }
+		public static var test: String { tr("knowledgeSettings.test") }
+		public static var cost: String { tr("knowledgeSettings.cost") }
+		public static var passed: String { tr("knowledgeSettings.passed") }
+		public static var failed: String { tr("knowledgeSettings.failed") }
+	}
+
+	public enum TaskNotifications {
+		public static var destinations: String { tr("taskNotifications.destinations") }
+		public static var useTemplate: String { tr("taskNotifications.useTemplate") }
+		public static var defaultTemplate: String { tr("taskNotifications.defaultTemplate") }
+		public static var loading: String { tr("taskNotifications.loading") }
+		public static var title: String { tr("taskNotifications.title") }
+		public static var editHint: String { tr("taskNotifications.editHint") }
+		public static var disabled: String { tr("taskNotifications.disabled") }
+		public static var empty: String { tr("taskNotifications.empty") }
+		public static var removeMissing: String { tr("taskNotifications.removeMissing") }
+		public static var delivery: String { tr("taskNotifications.delivery") }
+		public static var event: String { tr("taskNotifications.event") }
+		public static var template: String { tr("taskNotifications.template") }
+		public static var limit: String { tr("taskNotifications.limit") }
+		public static var variables: String { tr("taskNotifications.variables") }
+	}
+
+	public enum Integrations {
+		public static var title: String { tr("integrations.title") }
+		public static var plugins: String { tr("integrations.plugins") }
+		public static var mcp: String { tr("integrations.mcp") }
+		public static var providers: String { tr("integrations.providers") }
+		public static var reload: String { tr("integrations.reload") }
+		public static var discover: String { tr("integrations.discover") }
+		public static var test: String { tr("integrations.test") }
+		public static var install: String { tr("integrations.install") }
+		public static var addMCP: String { tr("integrations.addMCP") }
+		public static var addProvider: String { tr("integrations.addProvider") }
+		public static var configure: String { tr("integrations.configure") }
+		public static var approval: String { tr("integrations.approval") }
+		public static var empty: String { tr("integrations.empty") }
+		public static var refresh: String { tr("integrations.refresh") }
+		public static var remove: String { tr("integrations.remove") }
+		public static var removeWarning: String { tr("integrations.removeWarning") }
+		public static var current: String { tr("integrations.current") }
+		public static var enabled: String { tr("integrations.enabled") }
+		public static var setDefault: String { tr("integrations.setDefault") }
+		public static var actions: String { tr("integrations.actions") }
+		public static var opened: String { tr("integrations.opened") }
+		public static var failed: String { tr("integrations.failed") }
+		public static var reloaded: String { tr("integrations.reloaded") }
+		public static var tools: String { tr("integrations.tools") }
+		public static var discovered: String { tr("integrations.discovered") }
+		public static var reachable: String { tr("integrations.reachable") }
+		public static var identifier: String { tr("integrations.identifier") }
+		public static var name: String { tr("integrations.name") }
+		public static var type: String { tr("integrations.type") }
+		public static var url: String { tr("integrations.url") }
+		public static var keepURL: String { tr("integrations.keepURL") }
+		public static var urlHint: String { tr("integrations.urlHint") }
+		public static var locked: String { tr("integrations.locked") }
+		public static var models: String { tr("integrations.models") }
+		public static var clearsDefault: String { tr("integrations.clearsDefault") }
+		public static var timeout: String { tr("integrations.timeout") }
+		public static var mcpID: String { tr("integrations.mcpID") }
+		public static var providerID: String { tr("integrations.providerID") }
+		public static var nameHint: String { tr("integrations.nameHint") }
+		public static var timeoutHint: String { tr("integrations.timeoutHint") }
+		public static var modelsHint: String { tr("integrations.modelsHint") }
+	}
+
+	public enum Terminal {
+		public static var title: String { tr("terminal.title") }
+		public static var warning: String { tr("terminal.warning") }
+		public static var open: String { tr("terminal.open") }
+		public static var waiting: String { tr("terminal.waiting") }
+		public static var closing: String { tr("terminal.closing") }
+		public static var end: String { tr("terminal.end") }
+		public static var endWarning: String { tr("terminal.endWarning") }
+		public static var closed: String { tr("terminal.closed") }
+		public static var busy: String { tr("terminal.busy") }
+		public static var failed: String { tr("terminal.failed") }
+		public static var disconnected: String { tr("terminal.disconnected") }
+		public static var exited: String { tr("terminal.exited") }
+		public static var columns: String { tr("terminal.columns") }
+		public static var fixed: String { tr("terminal.fixed") }
+		public static var truncated: String { tr("terminal.truncated") }
+		public static var interrupt: String { tr("terminal.interrupt") }
+		public static var tab: String { tr("terminal.tab") }
+		public static var up: String { tr("terminal.up") }
+		public static var down: String { tr("terminal.down") }
+		public static var backspace: String { tr("terminal.backspace") }
+		public static var input: String { tr("terminal.input") }
+		public static var raw: String { tr("terminal.raw") }
+		public static var enter: String { tr("terminal.enter") }
+		public static var limit: String { tr("terminal.limit") }
+		public static var local: String { tr("terminal.local") }
+		public static var helper: String { tr("terminal.helper") }
+		public static var tty: String { tr("terminal.tty") }
+	}
+
+	public enum Diagnostics {
+		public static var length: String { tr("diagnostics.length") }
+		public static var called: String { tr("diagnostics.called") }
+		public static var queued: String { tr("diagnostics.queued") }
+		public static var title: String { tr("diagnostics.title") }
+		public static var requests: String { tr("diagnostics.requests") }
+		public static var tools: String { tr("diagnostics.tools") }
+		public static var workflows: String { tr("diagnostics.workflows") }
+		public static var pending: String { tr("diagnostics.pending") }
+		public static var ok: String { tr("diagnostics.ok") }
+		public static var error: String { tr("diagnostics.error") }
+		public static var total: String { tr("diagnostics.total") }
+		public static var recent: String { tr("diagnostics.recent") }
+		public static var history: String { tr("diagnostics.history") }
+		public static var live: String { tr("diagnostics.live") }
+		public static var empty: String { tr("diagnostics.empty") }
+		public static var failed: String { tr("diagnostics.failed") }
+		public static var stopFailed: String { tr("diagnostics.stopFailed") }
+		public static var interrupt: String { tr("diagnostics.interrupt") }
+		public static var input: String { tr("diagnostics.input") }
+		public static var output: String { tr("diagnostics.output") }
+		public static var cacheRead: String { tr("diagnostics.cacheRead") }
+		public static var cacheWrite: String { tr("diagnostics.cacheWrite") }
+		public static var stop: String { tr("diagnostics.stop") }
+		public static var filter: String { tr("diagnostics.filter") }
+		public static var noMatches: String { tr("diagnostics.noMatches") }
+		public static var ms: String { tr("diagnostics.ms") }
+		public static var progress: String { tr("diagnostics.progress") }
+		public static var unavailable: String { tr("diagnostics.unavailable") }
+	}
+
+	public enum SSH {
+		public static var connected: String { tr("ssh.connected") }
+		public static var disconnected: String { tr("ssh.disconnected") }
+		public static var unverifiable: String { tr("ssh.unverifiable") }
+		public static var active: String { tr("ssh.active") }
+		public static var reconnecting: String { tr("ssh.reconnecting") }
+		public static var failed: String { tr("ssh.failed") }
+		public static var addHost: String { tr("ssh.addHost") }
+		public static var editHost: String { tr("ssh.editHost") }
+		public static var addProject: String { tr("ssh.addProject") }
+		public static var openForward: String { tr("ssh.openForward") }
+		public static var security: String { tr("ssh.security") }
+		public static var empty: String { tr("ssh.empty") }
+		public static var bound: String { tr("ssh.bound") }
+		public static var remove: String { tr("ssh.remove") }
+		public static var removeWarning: String { tr("ssh.removeWarning") }
+		public static var stop: String { tr("ssh.stop") }
+		public static var projects: String { tr("ssh.projects") }
+		public static var test: String { tr("ssh.test") }
+		public static var plugin: String { tr("ssh.plugin") }
+		public static var success: String { tr("ssh.success") }
+		public static var failure: String { tr("ssh.failure") }
+		public static var label: String { tr("ssh.label") }
+		public static var target: String { tr("ssh.target") }
+		public static var port: String { tr("ssh.port") }
+		public static var locked: String { tr("ssh.locked") }
+		public static var hostHint: String { tr("ssh.hostHint") }
+		public static var path: String { tr("ssh.path") }
+		public static var optionalLabel: String { tr("ssh.optionalLabel") }
+		public static var pathHint: String { tr("ssh.pathHint") }
+		public static var remotePort: String { tr("ssh.remotePort") }
+		public static var localPort: String { tr("ssh.localPort") }
+		public static var forwardHint: String { tr("ssh.forwardHint") }
+		public static var title: String { tr("ssh.title") }
+		public static var duplicate: String { tr("ssh.duplicate") }
+		public static var inUse: String { tr("ssh.inUse") }
+	}
+
+	public enum CloudWorkspace {
+		public static var title: String { tr("cloudWorkspace.title") }
+		public static var all: String { tr("cloudWorkspace.all") }
+		public static var create: String { tr("cloudWorkspace.create") }
+		public static var edit: String { tr("cloudWorkspace.edit") }
+		public static var remove: String { tr("cloudWorkspace.remove") }
+		public static var removeWarning: String { tr("cloudWorkspace.removeWarning") }
+		public static var name: String { tr("cloudWorkspace.name") }
+		public static var instructions: String { tr("cloudWorkspace.instructions") }
+		public static var limits: String { tr("cloudWorkspace.limits") }
+		public static var hint: String { tr("cloudWorkspace.hint") }
+		public static var move: String { tr("cloudWorkspace.move") }
+		public static var moveOut: String { tr("cloudWorkspace.moveOut") }
+		public static var moveHint: String { tr("cloudWorkspace.moveHint") }
+		public static var ungrouped: String { tr("cloudWorkspace.ungrouped") }
+		public static var unknown: String { tr("cloudWorkspace.unknown") }
+		public static var more: String { tr("cloudWorkspace.more") }
+		public static var loadFailed: String { tr("cloudWorkspace.loadFailed") }
+		public static var loadChat: String { tr("cloudWorkspace.loadChat") }
+		public static var failed: String { tr("cloudWorkspace.failed") }
+		public static var conflict: String { tr("cloudWorkspace.conflict") }
+		public static var confirm: String { tr("cloudWorkspace.confirm") }
+		public static var change: String { tr("cloudWorkspace.change") }
+		public static var unavailable: String { tr("cloudWorkspace.unavailable") }
+	}
+
+	public enum ProjectFiles {
+		public static var title: String { tr("projectFiles.title") }
+		public static var create: String { tr("projectFiles.create") }
+		public static var add: String { tr("projectFiles.add") }
+		public static var importFile: String { tr("projectFiles.importFile") }
+		public static var chooseAsset: String { tr("projectFiles.chooseAsset") }
+		public static var assetSearch: String { tr("projectFiles.assetSearch") }
+		public static var noAssets: String { tr("projectFiles.noAssets") }
+		public static var moreAssets: String { tr("projectFiles.moreAssets") }
+		public static var search: String { tr("projectFiles.search") }
+		public static var noMatches: String { tr("projectFiles.noMatches") }
+		public static var noFiles: String { tr("projectFiles.noFiles") }
+		public static var path: String { tr("projectFiles.path") }
+		public static var pathHint: String { tr("projectFiles.pathHint") }
+		public static var invalidPath: String { tr("projectFiles.invalidPath") }
+		public static var text: String { tr("projectFiles.text") }
+		public static var asset: String { tr("projectFiles.asset") }
+		public static var textHint: String { tr("projectFiles.textHint") }
+		public static var emptyText: String { tr("projectFiles.emptyText") }
+		public static var open: String { tr("projectFiles.open") }
+		public static var editPath: String { tr("projectFiles.editPath") }
+		public static var remove: String { tr("projectFiles.remove") }
+		public static var removeText: String { tr("projectFiles.removeText") }
+		public static var removeAsset: String { tr("projectFiles.removeAsset") }
+		public static var removeWorkspace: String { tr("projectFiles.removeWorkspace") }
+		public static var attach: String { tr("projectFiles.attach") }
+		public static var attachHint: String { tr("projectFiles.attachHint") }
+		public static var wrongChat: String { tr("projectFiles.wrongChat") }
+		public static var uploadHint: String { tr("projectFiles.uploadHint") }
+		public static var linkHint: String { tr("projectFiles.linkHint") }
+		public static var importFailed: String { tr("projectFiles.importFailed") }
+		public static var unavailable: String { tr("projectFiles.unavailable") }
+		public static var missing: String { tr("projectFiles.missing") }
+		public static var conflict: String { tr("projectFiles.conflict") }
+		public static var duplicate: String { tr("projectFiles.duplicate") }
+		public static var copy: String { tr("projectFiles.copy") }
+		public static var invalid: String { tr("projectFiles.invalid") }
+		public static var failed: String { tr("projectFiles.failed") }
+		public static var changed: String { tr("projectFiles.changed") }
+	}
+
+	public enum CloudGit {
+		public static var blockedPath: String { tr("cloudGit.blockedPath") }
+		public static var blockedSize: String { tr("cloudGit.blockedSize") }
+		public static var title: String { tr("cloudGit.title") }
+		public static var changes: String { tr("cloudGit.changes") }
+		public static var clean: String { tr("cloudGit.clean") }
+		public static var assets: String { tr("cloudGit.assets") }
+		public static var history: String { tr("cloudGit.history") }
+		public static var noHistory: String { tr("cloudGit.noHistory") }
+		public static var commit: String { tr("cloudGit.commit") }
+		public static var message: String { tr("cloudGit.message") }
+		public static var invalidMessage: String { tr("cloudGit.invalidMessage") }
+		public static var warning: String { tr("cloudGit.warning") }
+		public static var committed: String { tr("cloudGit.committed") }
+		public static var exportBundle: String { tr("cloudGit.exportBundle") }
+		public static var exportWarning: String { tr("cloudGit.exportWarning") }
+		public static var shareBundle: String { tr("cloudGit.shareBundle") }
+		public static var added: String { tr("cloudGit.added") }
+		public static var modified: String { tr("cloudGit.modified") }
+		public static var deleted: String { tr("cloudGit.deleted") }
+		public static var before: String { tr("cloudGit.before") }
+		public static var after: String { tr("cloudGit.after") }
+		public static var empty: String { tr("cloudGit.empty") }
+		public static var copy: String { tr("cloudGit.copy") }
+		public static var copyHint: String { tr("cloudGit.copyHint") }
+		public static var restored: String { tr("cloudGit.restored") }
+		public static var invalid: String { tr("cloudGit.invalid") }
+		public static var tooLarge: String { tr("cloudGit.tooLarge") }
+		public static var stale: String { tr("cloudGit.stale") }
+		public static var failed: String { tr("cloudGit.failed") }
+		public static var removeWorkspace: String { tr("cloudGit.removeWorkspace") }
+		public static var deleteConflict: String { tr("cloudGit.deleteConflict") }
+	}
+
+	public enum CloudScript {
+		public static var auth: String { tr("cloudScript.auth") }
+		public static var invalid: String { tr("cloudScript.invalid") }
+		public static var title: String { tr("cloudScript.title") }
+		public static var run: String { tr("cloudScript.run") }
+		public static var rerun: String { tr("cloudScript.rerun") }
+		public static var running: String { tr("cloudScript.running") }
+		public static var stop: String { tr("cloudScript.stop") }
+		public static var stopped: String { tr("cloudScript.stopped") }
+		public static var version: String { tr("cloudScript.version") }
+		public static var limits: String { tr("cloudScript.limits") }
+		public static var input: String { tr("cloudScript.input") }
+		public static var invalidInput: String { tr("cloudScript.invalidInput") }
+		public static var inputs: String { tr("cloudScript.inputs") }
+		public static var choose: String { tr("cloudScript.choose") }
+		public static var noFiles: String { tr("cloudScript.noFiles") }
+		public static var example: String { tr("cloudScript.example") }
+		public static var exampleCode: String { tr("cloudScript.exampleCode") }
+		public static var confirm: String { tr("cloudScript.confirm") }
+		public static var ok: String { tr("cloudScript.ok") }
+		public static var compileError: String { tr("cloudScript.compileError") }
+		public static var runtimeError: String { tr("cloudScript.runtimeError") }
+		public static var timeout: String { tr("cloudScript.timeout") }
+		public static var memoryLimit: String { tr("cloudScript.memoryLimit") }
+		public static var stdout: String { tr("cloudScript.stdout") }
+		public static var stderr: String { tr("cloudScript.stderr") }
+		public static var empty: String { tr("cloudScript.empty") }
+		public static var truncated: String { tr("cloudScript.truncated") }
+		public static var save: String { tr("cloudScript.save") }
+		public static var saved: String { tr("cloudScript.saved") }
+		public static var nul: String { tr("cloudScript.nul") }
+		public static var conflict: String { tr("cloudScript.conflict") }
+		public static var busy: String { tr("cloudScript.busy") }
+		public static var unavailable: String { tr("cloudScript.unavailable") }
+		public static var failed: String { tr("cloudScript.failed") }
+	}
+
+	public enum CloudSchedules {
+		public static var title: String { tr("cloudSchedules.title") }
+		public static var unread: String { tr("cloudSchedules.unread") }
+		public static var schedule: String { tr("cloudSchedules.schedule") }
+		public static var create: String { tr("cloudSchedules.create") }
+		public static var created: String { tr("cloudSchedules.created") }
+		public static var name: String { tr("cloudSchedules.name") }
+		public static var invalidName: String { tr("cloudSchedules.invalidName") }
+		public static var start: String { tr("cloudSchedules.start") }
+		public static var future: String { tr("cloudSchedules.future") }
+		public static var repeatCycle: String { tr("cloudSchedules.repeatCycle") }
+		public static var once: String { tr("cloudSchedules.once") }
+		public static var daily: String { tr("cloudSchedules.daily") }
+		public static var weekly: String { tr("cloudSchedules.weekly") }
+		public static var confirmation: String { tr("cloudSchedules.confirmation") }
+		public static var note: String { tr("cloudSchedules.note") }
+		public static var empty: String { tr("cloudSchedules.empty") }
+		public static var paused: String { tr("cloudSchedules.paused") }
+		public static var completed: String { tr("cloudSchedules.completed") }
+		public static var active: String { tr("cloudSchedules.active") }
+		public static var running: String { tr("cloudSchedules.running") }
+		public static var pause: String { tr("cloudSchedules.pause") }
+		public static var resume: String { tr("cloudSchedules.resume") }
+		public static var reschedule: String { tr("cloudSchedules.reschedule") }
+		public static var deleteTask: String { tr("cloudSchedules.deleteTask") }
+		public static var deleteConfirm: String { tr("cloudSchedules.deleteConfirm") }
+		public static var deleteConflict: String { tr("cloudSchedules.deleteConflict") }
+		public static var disabled: String { tr("cloudSchedules.disabled") }
+		public static var limit: String { tr("cloudSchedules.limit") }
+		public static var conflict: String { tr("cloudSchedules.conflict") }
+		public static var unavailable: String { tr("cloudSchedules.unavailable") }
+		public static var auth: String { tr("cloudSchedules.auth") }
+		public static var invalid: String { tr("cloudSchedules.invalid") }
+		public static var failed: String { tr("cloudSchedules.failed") }
+		public static var history: String { tr("cloudSchedules.history") }
+		public static var noHistory: String { tr("cloudSchedules.noHistory") }
+		public static var noInput: String { tr("cloudSchedules.noInput") }
+		public static var scheduled: String { tr("cloudSchedules.scheduled") }
+		public static var next: String { tr("cloudSchedules.next") }
+		public static var started: String { tr("cloudSchedules.started") }
+		public static var stale: String { tr("cloudSchedules.stale") }
+		public static var interrupted: String { tr("cloudSchedules.interrupted") }
+		public static var busy: String { tr("cloudSchedules.busy") }
+		public static var unavailableRun: String { tr("cloudSchedules.unavailableRun") }
+		public static var readFailed: String { tr("cloudSchedules.readFailed") }
+	}
+
+	public enum SchedulePush {
+		public static var removed: String { tr("schedulePush.removed") }
+		public static var title: String { tr("schedulePush.title") }
+		public static var detail: String { tr("schedulePush.detail") }
+		public static var permission: String { tr("schedulePush.permission") }
+		public static var unavailable: String { tr("schedulePush.unavailable") }
+		public static var failed: String { tr("schedulePush.failed") }
+		public static var limit: String { tr("schedulePush.limit") }
+		public static var removeFailed: String { tr("schedulePush.removeFailed") }
+		public static var removeAgain: String { tr("schedulePush.removeAgain") }
+		public static var completed: String { tr("schedulePush.completed") }
+		public static var failedTask: String { tr("schedulePush.failedTask") }
+		public static var view: String { tr("schedulePush.view") }
+		public static var missing: String { tr("schedulePush.missing") }
+		public static var offline: String { tr("schedulePush.offline") }
+	}
+
+	public enum IncomingShare {
+		public static var title: String { tr("incomingShare.title") }
+		public static var explain: String { tr("incomingShare.explain") }
+		public static var save: String { tr("incomingShare.save") }
+		public static var failed: String { tr("incomingShare.failed") }
+		public static var loadError: String { tr("incomingShare.loadError") }
+		public static var removeError: String { tr("incomingShare.removeError") }
+		public static var retryRemoval: String { tr("incomingShare.retryRemoval") }
+		public static var offline: String { tr("incomingShare.offline") }
+		public static var cloud: String { tr("incomingShare.cloud") }
+		public static var computer: String { tr("incomingShare.computer") }
+		public static var later: String { tr("incomingShare.later") }
+		public static var discard: String { tr("incomingShare.discard") }
+		public static var connect: String { tr("incomingShare.connect") }
+		public static var busy: String { tr("incomingShare.busy") }
+	}
+
 	public enum Approvals {
 		public static var title: String { tr("approvals.title") }
 		public static var sandbox: String { tr("approvals.sandbox") }
@@ -119,6 +529,26 @@ public enum L10n {
 	}
 
 	public enum BatchEditor {
+		public static var edit: String { tr("batchEditor.edit") }
+		public static var append: String { tr("batchEditor.append") }
+		public static var editHint: String { tr("batchEditor.editHint") }
+		public static var timeout: String { tr("batchEditor.timeout") }
+		public static var patterns: String { tr("batchEditor.patterns") }
+		public static var patternHint: String { tr("batchEditor.patternHint") }
+		public static var notify: String { tr("batchEditor.notify") }
+		public static var skills: String { tr("batchEditor.skills") }
+		public static var model: String { tr("batchEditor.model") }
+		public static var defaultModel: String { tr("batchEditor.defaultModel") }
+		public static var inherit: String { tr("batchEditor.inherit") }
+		public static var optionsFailed: String { tr("batchEditor.optionsFailed") }
+		public static var updateFailed: String { tr("batchEditor.updateFailed") }
+		public static var retryFailed: String { tr("batchEditor.retryFailed") }
+		public static var resetFailed: String { tr("batchEditor.resetFailed") }
+		public static var retryWarning: String { tr("batchEditor.retryWarning") }
+		public static var resetWarning: String { tr("batchEditor.resetWarning") }
+		public static var resumeText: String { tr("batchEditor.resumeText") }
+		public static var instructions: String { tr("batchEditor.instructions") }
+		public static var recoverFailed: String { tr("batchEditor.recoverFailed") }
 		public static var title: String { tr("batchEditor.title") }
 		public static var create: String { tr("batchEditor.create") }
 		public static var name: String { tr("batchEditor.name") }
@@ -135,6 +565,22 @@ public enum L10n {
 	}
 
 	public enum TeamEditor {
+		public static var createTeam: String { tr("teamEditor.createTeam") }
+		public static var manageTeam: String { tr("teamEditor.manageTeam") }
+		public static var createAgent: String { tr("teamEditor.createAgent") }
+		public static var editAgent: String { tr("teamEditor.editAgent") }
+		public static var agentHint: String { tr("teamEditor.agentHint") }
+		public static var name: String { tr("teamEditor.name") }
+		public static var handle: String { tr("teamEditor.handle") }
+		public static var details: String { tr("teamEditor.details") }
+		public static var retries: String { tr("teamEditor.retries") }
+		public static var deleteTeam: String { tr("teamEditor.deleteTeam") }
+		public static var teamWarning: String { tr("teamEditor.teamWarning") }
+		public static var deleteAgent: String { tr("teamEditor.deleteAgent") }
+		public static var agentWarning: String { tr("teamEditor.agentWarning") }
+		public static var willDelete: String { tr("teamEditor.willDelete") }
+		public static var newLeader: String { tr("teamEditor.newLeader") }
+		public static var sendFailed: String { tr("teamEditor.sendFailed") }
 		public static var title: String { tr("teamEditor.title") }
 		public static var add: String { tr("teamEditor.add") }
 		public static var empty: String { tr("teamEditor.empty") }
@@ -174,6 +620,7 @@ public enum L10n {
 		public static var next: String { tr("versions.next") }
 		public static var editor: String { tr("versions.editor") }
 		public static var send: String { tr("versions.send") }
+		public static var keep: String { tr("versions.keep") }
 		public static var protected: String { tr("versions.protected") }
 		public static var busy: String { tr("versions.busy") }
 		public static var conflict: String { tr("versions.conflict") }
@@ -400,6 +847,9 @@ public enum L10n {
 	}
 
 	public enum ChatExport {
+		public static var htmlTitle: String { tr("chatExport.htmlTitle") }
+		public static var htmlDescription: String { tr("chatExport.htmlDescription") }
+		public static var htmlFile: String { tr("chatExport.htmlFile") }
 		public static var title: String { tr("chatExport.title") }
 		public static var description: String { tr("chatExport.description") }
 		public static var untitled: String { tr("chatExport.untitled") }
@@ -426,6 +876,31 @@ public enum L10n {
 		public static var failed: String { tr("automationTarget.failed") }
 		public static var open: String { tr("automationTarget.open") }
 		public static var sameSession: String { tr("automationTarget.sameSession") }
+	}
+
+	public enum SessionTags {
+		public static var title: String { tr("sessionTags.title") }
+		public static var newTag: String { tr("sessionTags.newTag") }
+		public static var name: String { tr("sessionTags.name") }
+		public static var color: String { tr("sessionTags.color") }
+		public static var edit: String { tr("sessionTags.edit") }
+		public static var remove: String { tr("sessionTags.remove") }
+		public static var failed: String { tr("sessionTags.failed") }
+		public static var filter: String { tr("sessionTags.filter") }
+		public static var clear: String { tr("sessionTags.clear") }
+		public static var all: String { tr("sessionTags.all") }
+		public static var source: String { tr("sessionTags.source") }
+		public static var project: String { tr("sessionTags.project") }
+		public static var conversation: String { tr("sessionTags.conversation") }
+		public static var batch: String { tr("sessionTags.batch") }
+		public static var claw: String { tr("sessionTags.claw") }
+		public static var fromDate: String { tr("sessionTags.fromDate") }
+		public static var toDate: String { tr("sessionTags.toDate") }
+		public static var invalidDate: String { tr("sessionTags.invalidDate") }
+		public static var more: String { tr("sessionTags.more") }
+		public static var searchFailed: String { tr("sessionTags.searchFailed") }
+		public static var reload: String { tr("sessionTags.reload") }
+		public static var apply: String { tr("sessionTags.apply") }
 	}
 
 	public enum SessionAgent {
@@ -1029,6 +1504,7 @@ public enum L10n {
 		public static var loadIdle: String { tr("settings.loadIdle") }
 		public static var liveThinking: String { tr("settings.liveThinking") }
 		public static var haptics: String { tr("settings.haptics") }
+		public static var revoked: String { tr("settings.revoked") }
 		public static var unpair: String { tr("settings.unpair") }
 		public static var unpairHint: String { tr("settings.unpairHint") }
 		public static var unpairConfirm: String { tr("settings.unpairConfirm") }
@@ -1132,6 +1608,8 @@ public enum L10n {
 		public static var prompt2: String { tr("cloud.chat.prompt2") }
 		public static var prompt3: String { tr("cloud.chat.prompt3") }
 		public static var selectModel: String { tr("cloud.chat.selectModel") }
+		public static var forkFailed: String { tr("cloud.chat.forkFailed") }
+		public static var stopFailed: String { tr("cloud.chat.stopFailed") }
 		public static var noModels: String { tr("cloud.chat.noModels") }
 		public static var thinking: String { tr("cloud.chat.thinking") }
 		public static var streaming: String { tr("cloud.chat.streaming") }
@@ -1228,6 +1706,9 @@ public enum L10n {
 		public static var agentPresetTranslatePrompt: String { tr("cloud.agent.presetTranslatePrompt") }
 		public static var agentServerHeader: String { tr("cloud.agent.serverHeader") }
 		public static var agentServerReset: String { tr("cloud.agent.serverReset") }
+		public static var agentServerChange: String { tr("cloud.agent.serverChange") }
+		public static var agentServerWarning: String { tr("cloud.agent.serverWarning") }
+		public static var agentServerApply: String { tr("cloud.agent.serverApply") }
 		public static var agentSaved: String { tr("cloud.agent.saved") }
 		public static var save: String { tr("cloud.common.save") }
 		public static var searchHint: String { tr("cloud.chat.searchHint") }

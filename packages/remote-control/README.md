@@ -58,6 +58,18 @@ See [ADR-0222](../../docs/adr/0222-mobile-session-pages-and-chunked-uploads.md) 
 
 [ADR-0241](../../docs/adr/0241-mobile-session-timeline.md) adds `session.timeline` under `sessionTimeline`. Send a literal `query` of up to 200 UTF-16 units. An empty query lists recent messages. Page back with the last hit ID as `before`. Each result points to a `session.history` entry in the active branch.
 
+[ADR-0263](../../docs/adr/0263-mobile-development-tools.md) adds three optional flags in `device.status` for paired phones. Missing flags mean unsupported.
+
+- `sessionTerminal` enables `session.terminal` for a readable, resumable session when desktop control is allowed. The phone creates a fresh `terminalId` before `open`. The computer confirms the session directory and owns one dedicated terminal per phone. A versioned `read` can omit unchanged text. Respect `resize`, `exited` and `truncated`. Send `close` even for a pending open. Losing the last live channel or going 45 seconds without requests ends an open terminal.
+- `sessionDiagnostics` enables `session.diagnostics` with an empty object and a readable session. The response contains counts and up to 100 recent entries per category. Treat `workflowsAvailable: false` separately from an empty list. No raw model requests, tool arguments or tool results are included.
+- `desktopSsh` enables `desktop.ssh` with project management permission. Start with `list`. Every other operation requires the returned revision and desktop confirmation. Reload on conflict. New and retried forwards bind to loopback on the computer. The phone cannot edit plugin forwards or supply authentication material.
+
+[ADR-0262](../../docs/adr/0262-mobile-desktop-settings.md) adds four optional device capabilities for paired phones. Treat absence as unsupported. With `sessionExportHtml`, send `format: "html"` on **every** `session.export` page. The snapshot contains a standalone HTML document or an empty string. It is bound to the phone, session and format. The 4 MiB total includes markup and inline user images. Omit the format for Markdown.
+
+- `desktopIntegrations` enables `desktop.integrations`. List plugin, global MCP and custom provider metadata and action flags. Mutations and tests require the current catalogue revision and a local decision. Use `configure` to open computer settings. Existing endpoints, credential references, commands and headers are omitted.
+- `knowledgeSettings` enables `knowledge.settings` for global processing options. Save against the returned revision and a current model choice. A probe checks service reachability only.
+- `automationNotifications` enables `automation.notifications` on an existing task. The editor uses the task's `updatedAt`, endpoint IDs and a template. Set `notification` to null to clear Webhooks independently of `notifyClaw`. Reading an existing template requires desktop confirmation. Ordinary task edits keep their original field restrictions.
+
 [ADR-0242](../../docs/adr/0242-mobile-session-export.md) adds `session.export` under `sessionExport`. Send an empty object, then echo the `snapshot` and next UTF-16 `offset` until `total`. The complete text is a JSON array of `{kind, text}` for user and assistant messages, limited to 4 MiB in UTF-8. The phone validates it and previews localized Markdown before sharing.
 
 [ADR-0243](../../docs/adr/0243-mobile-automation-binding.md) adds `automation.bind` for peers advertising `automations` and `automationBinding`. Select a `canBindAutomation` session in the chosen project. Send its opaque `sessionId` in the request envelope and an explicit `projectCwd` with the creation fields. Check `targetMode`, `projectCwd` and `boundSessionId` in the result. Never fall back to `automation.create` for this operation.
@@ -89,6 +101,14 @@ See [ADR-0222](../../docs/adr/0222-mobile-session-pages-and-chunked-uploads.md) 
 Peers advertising both `automationCalendar` and `automationCron` accept `{scheduleKind: "custom", cron: "0 9 * * 1-5"}` in the same positions as other calendar plans, including `automation.preview`. Use five whitespace-separated fields without preset timing fields. Preview and write both require a future occurrence in the computer’s time zone. Phones preview new or changed expressions before saving and check the returned timing. Omit unchanged timing on edits, including when the peer lacks this capability.
 
 [ADR-0256](../../docs/adr/0256-mobile-automation-creation-time.md) adds the optional read-only `createdAt` (Unix milliseconds) to task summaries and receipts. For full task lists, sort newest first, keeping response order for ties and for tasks without a valid creation time at the end. The project highlights retain their own priority order. Only `updatedAt` is a revision.
+
+[ADR-0257](../../docs/adr/0257-mobile-batch-configuration.md) adds optional `batchConfiguration`. The desktop validates revisions for edits, appended sources, resuming with instructions and recovery of selected failed tasks.
+
+[ADR-0258](../../docs/adr/0258-mobile-team-management.md) adds `teamManagement` for revision-checked agent and team changes. With `teamAttachments`, the same paired device can use an upload once in its target team session.
+
+[ADR-0259](../../docs/adr/0259-mobile-session-tags-search.md) adds `sessionTags` and `advancedSearch`. Clients may combine tag, source, project and activity date filters and continue from the last matching session.
+
+[ADR-0260](../../docs/adr/0260-mobile-message-materials.md) adds `editWithMaterials` to `session.versions.change`. A present `materials` array permits editing attachments, including the first attachment when the array is empty. Older clients still rely on `canEdit` for text-only edits. User entries in `session.history` and `session.message` use the same display metadata. An empty array clears previous attachments. Only a missing field permits recovery from the old local echo.
 
 ## Does not own
 

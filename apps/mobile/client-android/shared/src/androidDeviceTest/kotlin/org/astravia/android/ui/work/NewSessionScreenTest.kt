@@ -113,7 +113,7 @@ class NewSessionScreenTest {
     fun failedExpertSelectionCanBeClearedWithoutLosingThePrompt() {
         val expert = RemoteAgentProfileSummary("a", "Reviewer", libraryHandle = "review")
         val previous = NewSessionStart(PromptDraft("Keep draft"), ProjectScope.Conversations(), ModelChoice(), agent = expert)
-        var draft by mutableStateOf(PromptDraft())
+        var draft by mutableStateOf(previous.draft)
         var started: NewSessionStart? = null
         composeRule.setContent {
             AstraviaTheme(ThemeMode.Light) {
@@ -124,6 +124,7 @@ class NewSessionScreenTest {
         composeRule.onNodeWithTag("newSession.agent").performClick()
         composeRule.onNodeWithTag("sessionAgent.plain").performClick()
         composeRule.onNodeWithTag("newSession.agent").assertDoesNotExist()
+        composeRule.onNodeWithText(previous.draft.text).assertIsDisplayed()
         composeRule.onNodeWithTag("composer.send").performClick()
         composeRule.runOnIdle { assertEquals(previous.copy(agent = null), started) }
     }
@@ -154,7 +155,8 @@ class NewSessionScreenTest {
 
     @Test
     fun putsBackWhatAFailedStartHad() {
-        var draft by mutableStateOf(PromptDraft())
+        val current = PromptDraft("没发出去的\nShared later")
+        var draft by mutableStateOf(current)
         val restored = NewSessionStart(PromptDraft("没发出去的"), ProjectScope.Project("/code/astravia"), ModelChoice("zai/glm-5", "max"))
         composeRule.setContent {
             AstraviaTheme(ThemeMode.Light) {
@@ -162,7 +164,8 @@ class NewSessionScreenTest {
             }
         }
         composeRule.waitForIdle()
-        assertEquals("没发出去的", draft.text)
+        assertEquals(current, draft, "restoring a project and model must not roll back newer input")
+        composeRule.onNodeWithText(current.text).assertIsDisplayed()
         composeRule.onNodeWithText("astravia").assertIsDisplayed()
         composeRule.onNodeWithText("GLM 5 · ${str(Res.string.chat_level_max)}").assertIsDisplayed()
     }

@@ -108,6 +108,8 @@ import org.astravia.android.domain.work.upcomingRun
 import org.astravia.android.domain.remote.RemoteSessionSummary
 import org.astravia.android.ui.chat.MarkdownContent
 import org.astravia.android.resources.Res
+import org.astravia.android.resources.desktop_notification_title
+import org.astravia.android.domain.remote.DesktopSettingsClient
 import org.astravia.android.resources.task_shortcut_hint
 import org.astravia.android.resources.task_prompt_expand
 import org.astravia.android.resources.task_prompt_open_preview
@@ -250,6 +252,7 @@ fun AutomationsScreen(
     onLoadAgents: (suspend () -> List<RemoteAgentProfileSummary>?)? = null,
     onLoadModels: (suspend () -> List<RemoteModelOption>?)? = null,
     onPreview: (suspend (RemoteAutomationCreateRequest) -> AutomationPreviewResult)? = null,
+    settings: DesktopSettingsClient? = null,
 ) {
     val desktop = state.link.desktop
     val supported = desktop?.automations == true
@@ -263,6 +266,11 @@ fun AutomationsScreen(
     var createOpen by remember(identity) { mutableStateOf(false) }
     var editing by remember(identity) { mutableStateOf<RemoteAutomationTask?>(null) }
     var history by remember(identity) { mutableStateOf<AutomationHistorySelection?>(null) }
+    val canNotify = canManage && desktop?.automationNotifications == true && settings != null
+    var notifying by remember(identity, canNotify) { mutableStateOf<RemoteAutomationTask?>(null) }
+    notifying?.let { task ->
+        if (settings != null) TaskNotificationDialog(task.id, task.name, settings, onRefresh) { notifying = null }
+    }
     var deleting by remember(identity) { mutableStateOf<RemoteAutomationTask?>(null) }
 
     LaunchedEffect(canManage, identity, state.automationChanges) {
@@ -492,6 +500,11 @@ fun AutomationsScreen(
                                         onStopRun.takeIf { state.online && desktop.automationAbort == true },
                                         state.desktop?.pairingId,
                                     )
+                                    if (canNotify) {
+                                        TextButton(onClick = { notifying = task }, modifier = Modifier.testTag("auto.notify.${task.id}")) {
+                                            Text(stringResource(Res.string.desktop_notification_title))
+                                        }
+                                    }
                                     if (management) {
                                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                             if (onHistory != null) {
@@ -1356,7 +1369,7 @@ private fun AutomationProjectPicker(projects: List<RemoteProjectSummary>, cwd: S
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun AutomationDateTime(due: AutomationDate, onChange: (AutomationDate) -> Unit) {
+internal fun AutomationDateTime(due: AutomationDate, onChange: (AutomationDate) -> Unit) {
     var dateOpen by remember { mutableStateOf(false) }
     var timeOpen by remember { mutableStateOf(false) }
     val dayLabel = DateFormat.getDateInstance(DateFormat.MEDIUM).apply { timeZone = TimeZone.getTimeZone("UTC") }

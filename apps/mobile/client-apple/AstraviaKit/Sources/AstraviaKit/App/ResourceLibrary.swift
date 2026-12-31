@@ -212,7 +212,7 @@ public enum ResourceLibraryCatalog {
 			let resolvedCategory = ResourceCategory(rawValue: asset.category.lowercased())
 				.flatMap { $0 == .all ? nil : $0 }
 				?? ResourceLibraryClassifier.classify(kind: asset.kind, name: asset.name, mimeType: asset.mimeType)
-			let origin: ResourceOrigin = asset.deletable ? .generated : .upload
+			let origin: ResourceOrigin = asset.hasOriginal ? .generated : .upload
 			merged.append(ResourceLibraryItem(
 				id: "cloud:\(asset.id)",
 				source: .cloud,
@@ -229,7 +229,7 @@ public enum ResourceLibraryCatalog {
 				cloudPreviewUrl: asset.previewUrl,
 				cloudDataUrl: asset.dataUrl,
 				cloudTextContent: asset.textContent,
-				cloudAssetId: asset.deletable ? asset.id : "",
+				cloudAssetId: asset.hasOriginal ? asset.id : "",
 				kind: asset.kind,
 				deletable: asset.deletable,
 				pageCount: asset.pageCount,

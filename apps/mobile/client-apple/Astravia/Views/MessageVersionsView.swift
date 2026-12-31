@@ -26,6 +26,9 @@ struct MessageVersionsView: View {
 
 	@State private var panel: Panel = .list
 	@State private var draft = ""
+	@State private var kept: Set<Int> = []
+	@State private var additions = PromptDraft()
+	@State private var picking = false
 	@State private var busy = false
 	@State private var problem: String?
 
@@ -55,16 +58,20 @@ struct MessageVersionsView: View {
 					.accessibilityIdentifier("versions.delete.confirm")
 				case let .editing(editing):
 					Text(L10n.Versions.caption).font(.footnote).foregroundStyle(Theme.dim)
+					if editing.canEditMaterials { materialEditor(editing) }
 					TextEditor(text: $draft)
 						.accessibilityLabel(L10n.Versions.editor)
 						.accessibilityIdentifier("versions.draft")
 					if draft.utf16.count > 100_000 {
 						Text(L10n.Versions.limit).foregroundStyle(Theme.red)
 					}
-					Button(L10n.Versions.send) { change(editing, .edit(draft)) }
+					Button(L10n.Versions.send) {
+						change(editing, editing.materials.isEmpty && additions.attachments.isEmpty ? .edit(draft) :
+							.revise(draft, keep: kept, adding: additions.attachments))
+					}
 						.buttonStyle(.borderedProminent)
-						.disabled(draft == editing.text || draft.utf16.count > 100_000 ||
-							draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+						.disabled((draft == editing.text && kept.count == editing.materials.count && additions.attachments.isEmpty) || draft.utf16.count > 100_000 ||
+							(kept.isEmpty && additions.attachments.isEmpty && draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
 						.accessibilityIdentifier("versions.send")
 				case .list:
 					List {
@@ -107,10 +114,44 @@ struct MessageVersionsView: View {
 		.task { await load() }
 	}
 
+	private func materialEditor(_ item: MessageVersion) -> some View {
+		VStack(alignment: .leading, spacing: 6) {
+			if !item.materials.isEmpty { Text(L10n.Versions.keep).font(.footnote) }
+			ScrollView(.horizontal) {
+				HStack {
+					ForEach(item.materials.indices, id: \.self) { index in
+						let part = item.materials[index]
+						Button {
+							if !kept.insert(index).inserted { kept.remove(index) }
+						} label: {
+							Label(part.name ?? L10n.Chat.mediaImage, systemImage: kept.contains(index) ? "checkmark.circle.fill" : "circle")
+						}
+						.accessibilityIdentifier("versions.keep.\(index)")
+						.accessibilityAddTraits(kept.contains(index) ? .isSelected : [])
+					}
+					ForEach(additions.attachments) { file in
+						Button(file.name, systemImage: "xmark.circle") { additions.remove(file.id) }
+							.accessibilityLabel(L10n.Chat.removeAttachment(file.name))
+					}
+				}
+			}
+			Button(L10n.Chat.attach, systemImage: "paperclip") { picking = true }
+				.accessibilityIdentifier("versions.attach")
+				.disabled(additions.attachments.count >= PromptDraft.maxAttachments)
+				.sheet(isPresented: $picking) { AttachmentSheet(draft: $additions, onSkills: nil) }
+		}
+	}
+
 	private func row(_ item: MessageVersion) -> some View {
 		VStack(alignment: .leading, spacing: 8) {
-			Text(item.text).lineLimit(6)
-			if !item.canEdit { Text(L10n.Versions.protected).font(.footnote).foregroundStyle(Theme.dim) }
+			if !item.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+				Text(verbatim: item.text).lineLimit(6)
+			}
+			if !item.materials.isEmpty {
+				Text(verbatim: item.materials.map { $0.name ?? L10n.Chat.mediaImage }.joined(separator: " · "))
+					.font(.footnote).foregroundStyle(Theme.dim).lineLimit(2)
+			}
+			if !item.canRevise { Text(L10n.Versions.protected).font(.footnote).foregroundStyle(Theme.dim) }
 			if item.count > 1 {
 				HStack {
 					Button(L10n.Versions.previous, systemImage: "chevron.left") { change(item, .previous) }
@@ -124,9 +165,11 @@ struct MessageVersionsView: View {
 				.labelStyle(.iconOnly)
 			}
 			HStack {
-				if item.canEdit {
+				if item.canRevise {
 					Button(L10n.Versions.edit, systemImage: "pencil") {
 						draft = item.text
+						kept = Set(item.materials.indices)
+						additions.clear()
 						panel = .editing(item)
 						problem = nil
 					}

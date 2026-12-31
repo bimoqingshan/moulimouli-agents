@@ -22,7 +22,15 @@ import {
 import { tmpdir } from "node:os";
 import path, { join, resolve } from "node:path";
 import type { CodingAgentGoalState } from "@astravia/coding-agent/session-extensions";
-import type { RemoteAutomationTask, RemoteRequest, RemoteRequestPayloads } from "@astravia/remote-control";
+import type {
+	RemoteAutomationNotifications,
+	RemoteAutomationTask,
+	RemoteRequest,
+	RemoteRequestPayloads,
+	RemoteSessionSearchRequest,
+	RemoteSessionSummary,
+	RemoteSshForward,
+} from "@astravia/remote-control";
 
 const root = resolve(import.meta.dir, "../../../..");
 
@@ -65,8 +73,16 @@ const { toRemoteError } = await import(resolve(root, "apps/desktop/src/main/remo
 const { RemoteKnowledgeDirectory } = await import(
 	resolve(root, "apps/desktop/src/main/remote-control/remote-knowledge-batch.ts")
 );
+const { RemoteSessionTerminals } = await import(resolve(root, "apps/desktop/src/main/remote-control/remote-session-terminals.ts"));
+const { TerminalSession } = await import(resolve(root, "apps/desktop/src/main/terminal/terminal-session.ts"));
+const { sessionDiagnostics } = await import(resolve(root, "apps/desktop/src/main/remote-control/remote-session-diagnostics.ts"));
+const { conversationHtml } = await import(resolve(root, "apps/desktop/src/main/remote-control/remote-conversation-html.ts"));
+const { remoteKnowledgeSettings } = await import(resolve(root, "apps/desktop/src/main/remote-control/remote-knowledge-settings.ts"));
+const { remoteAutomationNotifications } = await import(resolve(root, "apps/desktop/src/main/remote-control/remote-automation-notifications.ts"));
 const { conversationTimeline, conversationExport } = await import(resolve(root, "apps/desktop/src/main/remote-control/remote-conversation-text.ts"));
 const { readProcessingRecord } = await import(resolve(root, "apps/desktop/src/main/remote-control/remote-knowledge-records.ts"));
+const { RemoteSessionTagStore } = await import(resolve(root, "apps/desktop/src/main/remote-control/remote-session-tags.ts"));
+const { RemoteSearchRequests } = await import(resolve(root, "apps/desktop/src/main/remote-control/remote-search-requests.ts"));
 const { RemoteQueueDrafts } = await import(resolve(root, "apps/desktop/src/main/remote-control/remote-queue-drafts.ts"));
 const { RemoteTextSnapshots } = await import(resolve(root, "apps/desktop/src/main/remote-control/remote-text-snapshots.ts"));
 const { previewAutomation } = await import(resolve(root, "apps/desktop/src/main/remote-control/remote-automations.ts"));
@@ -189,6 +205,8 @@ const filesHome = mkdtempSync(join(tmpdir(), "astravia-interop-files-"));
 const logs = new RemoteTaskOutputs();
 const chatExports = new RemoteTextSnapshots();
 const drafts = new RemoteQueueDrafts();
+const sessionTags = new RemoteSessionTagStore(join(filesHome, "conversation-tags.json"));
+const sessionSearches = new RemoteSearchRequests();
 const recovered = {
 	id: "q-build", text: "Review", attachments: [{ kind: "file" as const, path: join(filesHome, "notes.txt") }],
 	context: [{ type: "capture", modelVisible: true, content: "attached capture" }],
@@ -406,11 +424,25 @@ let exported = false;
 let prRequested = false;
 let gitRevision = 1;
 const versions = ["Original prompt"];
+const versionFiles: string[][] = [[]];
 let selectedVersion = 0;
+
+function versionMaterials(index: number) {
+	return versionFiles[index].map((name) => ({ kind: name.endsWith(".jpg") ? "image" : "file", name }));
+}
+
 const goals = new Map<string, CodingAgentGoalState>();
 const workspaceMemory = new Map<string, string>();
 let teamEdited = false;
+let createdTeamName = "";
+const reviewSessionInfo = {id: "team-review", teamId: "t", teamName: "Review team", title: "Review", updatedAt: 1};
+const reviewMessages: Array<{ id: string; role: string; content: string; attachmentNames: string[] }> = [];
 let batchName = "";
+let batchPrompt = "";
+let batchUpdatedAt = 1;
+let batchConfiguration: RemoteRequestPayloads["batch.update"]["configuration"] = {
+	skills: [], timeoutMinutes: 60, artifactPatterns: [], notifyEnabled: false,
+};
 const watchingTasks = new Set<string>();
 let currentRun: string | undefined = "run-1";
 let scheduledExample: RemoteAutomationTask & { updatedAt: number } = {
@@ -419,6 +451,80 @@ let scheduledExample: RemoteAutomationTask & { updatedAt: number } = {
 	scheduleKind: "daily", scheduleSummary: "09:00", timing: { scheduleKind: "daily", hour: 9, minute: 0 },
 	projectCwd: "/Users/dev/docs", projectName: "docs", targetMode: "new-session", updatedAt: 1,
 };
+let processing = { enabled: false, pollIntervalMinutes: 5, agentConcurrency: 3 };
+const knowledgeSettings = remoteKnowledgeSettings({
+	service: () => ({
+		getProcessing: async () => processing,
+		setProcessing: async (patch: object, validate: (config: object) => void) => {
+			validate(processing);
+			processing = { ...processing, ...patch };
+			return processing;
+		},
+	}),
+	models: () => [{ key: "acme/chat", provider: "acme", name: "Chat", thinkingLevels: ["off", "high"], supportsImage: true }],
+	confirm: async () => true,
+	probe: async ({ provider, model }: { provider: string; model: string }) => ({ ok: provider === "acme" && model === "chat" }),
+});
+type Delivery = Pick<RemoteAutomationNotifications, "notification" | "notifyClaw">;
+let delivery: Delivery = {
+	notifyClaw: true,
+	notification: { webhookIds: ["notes", "team"], when: "failure", template: "{{name}} · {{error}}" },
+};
+const notifications = remoteAutomationNotifications({
+	scheduler: {
+		getTask: async () => ({ ...scheduledExample, ...delivery }),
+		updateTask: async (id: string, change: Delivery, revision: number, validate: () => void) => {
+			if (id !== scheduledExample.id || revision !== scheduledExample.updatedAt) throw new Error("Stale task");
+			validate();
+			delivery = change;
+			const { notification, notifyClaw } = delivery;
+			scheduledExample = {
+				...scheduledExample,
+				policy: { ...scheduledExample.policy, notifyClaw,
+					webhooks: notification ? { count: notification.webhookIds.length, when: notification.when } : undefined },
+				updatedAt: revision + 1,
+			};
+			return { ...scheduledExample, ...delivery };
+		},
+	},
+	endpoints: () => [
+		{ id: "notes", name: "Notes", enabled: true, updatedAt: 1 },
+		{ id: "team", name: "Team", enabled: true, updatedAt: 1 },
+	],
+	confirm: async () => true,
+});
+let providerEnabled = true;
+let providerRevision = 1;
+// Run the desktop terminal protocol and screen parser, with a private echo backend instead of a user shell.
+const ptys = new Map<string, InstanceType<typeof TerminalSession>>();
+const terminals = new RemoteSessionTerminals({
+	open: async () => {
+		const terminalId = crypto.randomUUID();
+		let output: (chunk: string) => void;
+		const backend = {
+			onData: (send: (chunk: string) => void) => {
+				output = send;
+				send("Ready\r\n");
+				return () => {};
+			},
+			onExit: () => () => {},
+			write: (text: string) => output(text === "pwd\r" ? "pwd\r\n/workspace/docs\r\n" : text),
+			resize: () => {},
+			kill: () => {},
+		};
+		ptys.set(terminalId, new TerminalSession({ id: terminalId, backend, backendKind: "local" }));
+		return { terminalId };
+	},
+	get: (id: string) => ptys.get(id),
+	dispose: (id: string) => {
+		ptys.get(id)?.dispose();
+		ptys.delete(id);
+	},
+}, async () => true);
+const sshForwards: RemoteSshForward[] = [
+	{ hostId: "dev", remotePort: 8080, localPort: 18080, status: "active", source: "manual" },
+];
+let sshRevision = 1;
 const searchSession = { id: "s-search", projectCwd: "/Users/dev/docs", projectName: "docs", title: "Earlier discussion", status: "running" };
 const queued: { id: string; kind: "message"; behavior: "followUp" | "steer"; displayText: string }[] = [];
 const queue = { paused: false, entries: queued };
@@ -441,8 +547,11 @@ function deviceStatus() {
 		automationManagement: true,
 		batchTasks: true,
 		batchCreate: true,
+		batchConfiguration: true,
 		teams: true,
 		teamMembers: true,
+		teamManagement: true,
+		teamAttachments: true,
 		projectManagement: true,
 		fileReferences: true,
 		fileManagement: true,
@@ -458,6 +567,13 @@ function deviceStatus() {
 		messageDeletion: true,
 		sessionTimeline: true,
 		sessionExport: true,
+		sessionExportHtml: true,
+		knowledgeSettings: true,
+		automationNotifications: true,
+		desktopIntegrations: true,
+		desktopSsh: true,
+		sessionTerminal: true,
+		sessionDiagnostics: true,
 		automationBinding: true,
 		sessionAgents: true,
 		automationModels: true,
@@ -478,6 +594,8 @@ function deviceStatus() {
 			? {
 					memory: true,
 					sessionSearch: true,
+					sessionTags: true,
+					advancedSearch: true,
 					fileWrite: true,
 					gitDiff: true,
 				}
@@ -498,15 +616,117 @@ async function handleRequest(deviceId: string, connection: Connection, request: 
 			else if (request.payload?.before === sessions.at(-1)?.id) ok({ sessions: [reviewSession], hasMore: false });
 			else ok({ sessions, hasMore: true });
 			return;
-		case "session.export":
-			ok(await chatExports.read(deviceId, sessionId, request.payload ?? {}, () => conversationExport(histories.get(sessionId) ?? [])));
+		case "session.export": {
+			const html = request.payload?.format === "html";
+			ok(await chatExports.read(deviceId, JSON.stringify([sessionId, html]), request.payload ?? {}, () => {
+				if (!html) return conversationExport(histories.get(sessionId) ?? []);
+				return conversationHtml(sessionId === "s-export" ? [
+					{ type: "message", message: { role: "user", content: [
+						{ type: "text", text: "First question" }, { type: "image", mimeType: "image/png", data: "iVBORw0KGgo=" },
+					] } },
+					{ type: "message", message: { role: "assistant", content: [
+						{ type: "thinking", thinking: "hidden thoughts" }, { type: "text", text: "段落".repeat(72_000) + "🦉\nLast reply  " },
+					] } },
+				] : [], { user: "You", assistant: "MouliMouli", image: "Image" });
+			}));
 			return;
+		}
+		case "knowledge.settings":
+			ok(await knowledgeSettings(request.payload, () => true, new AbortController().signal));
+			return;
+		case "automation.notifications":
+			ok(await notifications(request.payload, () => true, new AbortController().signal));
+			return;
+		case "session.terminal":
+			ok(await terminals.handle(request.payload, {
+				deviceId, sessionKey: sessionId, cwd: "/workspace/docs",
+				available: () => links.has(connection), access: async () => true,
+			}));
+			return;
+		case "session.diagnostics":
+			ok(sessionDiagnostics([
+				{ type: "message", message: { role: "assistant", model: "Chat", provider: "acme", timestamp: 123456,
+					usage: { input: 12, output: 5, cacheRead: 2, cacheWrite: 0 }, stopReason: "toolUse",
+					content: [{ type: "toolCall", id: "check-read", name: "read", arguments: { path: "private" } }] } },
+				{ type: "message", message: { role: "toolResult", toolCallId: "check-read", isError: true, timestamp: 123466 } },
+			], [{ id: "review", title: "Review changes", agentType: "workflow", status: "completed",
+				startedAt: 123457, todoProgress: { done: 2, total: 2 } }]));
+			return;
+		case "desktop.ssh": {
+			const op = request.payload;
+			if (op.action === "list") {
+				ok({ status: "ready", revision: String(sshRevision),
+					hosts: [{ id: "dev", label: "Build host", target: "builder.example", status: "connected", projectCount: 1, targetEditable: false }],
+					forwards: sshForwards });
+			} else if (op.revision !== String(sshRevision)) {
+				ok({ status: "conflict" });
+			} else if (op.action === "testHost") {
+				ok({ status: "tested", ok: op.hostId === "dev" });
+			} else if (op.action === "openForward" && op.hostId === "dev") {
+				const localPort = op.localPort ?? op.remotePort;
+				sshForwards.push({ hostId: op.hostId, remotePort: op.remotePort, localPort, label: op.label, status: "active", source: "manual" });
+				sshRevision++;
+				ok({ status: "changed", localPort });
+			} else if (op.action === "closeForward") {
+				const index = sshForwards.findIndex((entry) => entry.hostId === op.hostId && entry.remotePort === op.remotePort);
+				if (index < 0) ok({ status: "conflict" });
+				else {
+					sshForwards.splice(index, 1);
+					sshRevision++;
+					ok({ status: "changed" });
+				}
+			} else ok({ status: "failed" });
+			return;
+		}
+		case "desktop.integrations": {
+			const input = request.payload;
+			if (input.action === "list") {
+				ok({ status: "ready", revision: String(providerRevision), items: [
+					{ kind: "provider", id: "acme", name: "Acme", enabled: providerEnabled, editable: true,
+						toggleable: true, removable: true, type: "openai-completions", models: ["chat"] },
+				] });
+			} else if ("revision" in input && input.revision !== String(providerRevision)) {
+				ok({ status: "conflict" });
+			} else if (input.action === "test" && input.id === "acme") {
+				ok({ status: "tested", ok: providerEnabled });
+			} else if (input.action === "setEnabled" && input.kind === "provider" && input.id === "acme") {
+				providerEnabled = input.enabled;
+				providerRevision++;
+				ok({ status: "changed" });
+			} else ok({ status: "failed" });
+			return;
+		}
 		case "session.timeline":
 			ok(conversationTimeline(histories.get(sessionId) ?? [], request.payload));
 			return;
+		case "session.tags":
 		case "session.search": {
-			const matches = String(request.payload?.query).toLowerCase() === "needle";
-			ok({ results: matches ? [{ session: searchSession, snippet: "A needle in the history" }] : [], hasMore: false });
+			// The tag store, assignment scope and pagination are real. Only the search worker uses scripted messages.
+			const rows: RemoteSessionSummary[] = rc.readSessionSummaries({ sessions: [...sessions, reviewSession, searchSession] });
+			const catalog = new Map(rows.map((row) => [row.id, row]));
+			if (request.method === "session.tags") {
+				if (sessionId && !catalog.has(sessionId)) throw new Error("Session not found");
+				ok(sessionTags.request(request.payload, request.sessionId));
+				return;
+			}
+			const search = async (
+				query: string, limit: number, _signal: AbortSignal, paths: ReadonlySet<string>,
+				filters: Pick<RemoteSessionSearchRequest, "sourceKind" | "modifiedFrom" | "modifiedBefore">,
+			) => {
+				const results = rows
+					.filter((row) => paths.has(row.id))
+					.filter((row) => !filters.sourceKind || filters.sourceKind === (row.projectCwd === conversationCwd ? "conversation" : "project"))
+					.filter((row) => filters.modifiedFrom === undefined || row.updatedAt >= filters.modifiedFrom)
+					.filter((row) => filters.modifiedBefore === undefined || row.updatedAt < filters.modifiedBefore)
+					.sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id))
+					.flatMap((row) => {
+						const snippet = row.id === searchSession.id ? "A needle in the history" : (row.preview ?? "");
+						if (!row.title.toLowerCase().includes(query.toLowerCase()) && !snippet.toLowerCase().includes(query.toLowerCase())) return [];
+						return [{ path: row.id, snippet }];
+					});
+				return { results: results.slice(0, limit), limited: results.length > limit };
+			};
+			ok(await sessionSearches.run(deviceId, request.payload, search, async () => catalog, sessionTags));
 			return;
 		}
 		case "tool.result":
@@ -593,7 +813,8 @@ async function handleRequest(deviceId: string, connection: Connection, request: 
 					{
 						entryId: "user-" + selectedVersion,
 						text: versions[selectedVersion],
-						canEdit: true,
+						canEdit: versionFiles[selectedVersion].length === 0,
+						materials: versionMaterials(selectedVersion),
 						index: selectedVersion,
 						count: versions.length,
 					},
@@ -608,7 +829,7 @@ async function handleRequest(deviceId: string, connection: Connection, request: 
 			}
 			if (action === "fork") {
 				const fork = { ...searchSession, id: "s-fork", status: "idle", title: versions[selectedVersion] };
-				histories.set(fork.id, [{ kind: "user", id: entryId, text: versions[selectedVersion], at: 1 }]);
+				histories.set(fork.id, [{ kind: "user", id: entryId, text: versions[selectedVersion], materials: versionMaterials(selectedVersion), at: 1 }]);
 				ok({ status: "forked", session: fork });
 				return;
 			}
@@ -616,10 +837,25 @@ async function handleRequest(deviceId: string, connection: Connection, request: 
 				selectedVersion = -1;
 				histories.set(sessionId, []);
 			} else {
-				if (action === "edit") selectedVersion = versions.push(request.payload.text) - 1;
-				else selectedVersion += action === "previous" ? -1 : 1;
+				if (request.payload.action === "edit" || request.payload.action === "editWithMaterials") {
+					const files: string[] = [];
+					if (request.payload.action === "editWithMaterials") {
+						for (const index of request.payload.keep) files.push(versionFiles[selectedVersion][index]);
+						for (const id of request.payload.attachments ?? []) {
+							const upload = uploads.get(id);
+							if (!upload || upload.sessionId !== sessionId || !upload.bytes) {
+								ok({ status: "conflict" });
+								return;
+							}
+							files.push(upload.name);
+							uploads.delete(id);
+						}
+					}
+					versionFiles.push(files);
+					selectedVersion = versions.push(request.payload.text) - 1;
+				} else selectedVersion += action === "previous" ? -1 : 1;
 				histories.set(sessionId, [
-					{ kind: "user", id: "user-" + selectedVersion, text: versions[selectedVersion], at: 1 },
+					{ kind: "user", id: "user-" + selectedVersion, text: versions[selectedVersion], materials: versionMaterials(selectedVersion), at: 1 },
 				]);
 			}
 			emitAll(deviceId, "session.state", { status: "idle", historyChanged: true }, sessionId);
@@ -727,22 +963,56 @@ async function handleRequest(deviceId: string, connection: Connection, request: 
 					id: "t",
 					name: "Review team",
 					editableRevision: teamEdited ? 2 : 1,
+					maxAutomaticRetries: 2,
 					leaderMemberId: teamEdited ? "n" : "m",
 					members: teamEdited ? [member, expert] : [member],
-				}],
+				}, ...(createdTeamName ? [{ id: "mobile", name: createdTeamName, editableRevision: 1, maxAutomaticRetries: 2,
+					leaderMemberId: "n", members: [expert] }] : [])],
 				sessions: [],
 			});
 			return;
 		}
+		case "team.session.create":
+		case "team.session.get":
+			ok({ session: reviewSessionInfo, messages: reviewMessages, activities: [] });
+			return;
+		case "team.session.send": {
+			const ids = request.payload.attachments ?? [];
+			const files = ids.map((id) => uploads.get(id));
+			if (request.payload.sessionId !== reviewSessionInfo.id ||
+				files.some((file) => file?.sessionId !== reviewSessionInfo.id)) {
+				ok({ accepted: false });
+				return;
+			}
+			for (const id of ids) uploads.delete(id);
+			reviewMessages.push({id: String(reviewMessages.length + 1), role: "user", content: request.payload.text,
+				attachmentNames: files.flatMap((file) => file ? [file.name] : [])});
+			ok({accepted: true});
+			return;
+		}
+		case "team.manage":
 		case "team.members.update": {
-			const added = request.payload?.members?.[1];
+			if (request.method === "team.manage" && request.payload.action !== "updateTeam") {
+				if (request.payload.action === "createTeam" && request.payload.members[0]?.agentProfileId === "a" &&
+					request.payload.members[0].leader && request.payload.maxAutomaticRetries === 2) {
+					createdTeamName = request.payload.name;
+					ok({ saved: true });
+				} else ok({ conflict: true });
+				return;
+			}
+			const change = request.payload;
+			if (!("members" in change) || !("expectedRevision" in change)) {
+				ok({ conflict: true });
+				return;
+			}
+			const added = change.members[1];
 			if (
 				!teamEdited &&
 				added?.kind === "new" &&
 				added.agentProfileId === "a" &&
 				added.bindingKind === "reference" &&
 				added.leader === true &&
-				request.payload.expectedRevision === 1
+				change.expectedRevision === 1
 			) {
 				teamEdited = true;
 				ok({ saved: true });
@@ -751,9 +1021,29 @@ async function handleRequest(deviceId: string, connection: Connection, request: 
 			}
 			return;
 		}
+		case "batch.options":
+			ok({
+				models: [{ key: "local/text", name: "Text" }],
+				skills: [{ name: "review" }],
+				sources: request.payload?.projectId ? ["/Users/dev/docs"] : [],
+				configuration: batchConfiguration,
+			});
+			return;
+		case "batch.update":
+			if (request.payload.projectId === "batch" && request.payload.updatedAt === batchUpdatedAt) {
+				batchConfiguration = request.payload.configuration;
+				batchPrompt = request.payload.prompt;
+				batchUpdatedAt += 1;
+				ok({ projectId: "batch", updatedAt: batchUpdatedAt });
+			} else {
+				ok({ conflict: true });
+			}
+			return;
 		case "batch.create":
 			if (request.payload?.executionMode === "sandbox" && String(request.payload.folders) === "/Users/dev/docs") {
 				batchName = String(request.payload.name);
+				batchPrompt = request.payload.prompt;
+				if (request.payload.configuration) batchConfiguration = request.payload.configuration;
 				ok({ projectId: "batch" });
 			} else {
 				ok({ nameTaken: true });
@@ -762,7 +1052,7 @@ async function handleRequest(deviceId: string, connection: Connection, request: 
 		case "batch.list":
 			ok({
 				projects: batchName ? [{
-					id: "batch", name: batchName, executionMode: "sandbox", pending: 1, total: 1,
+					id: "batch", name: batchName, prompt: batchPrompt, updatedAt: batchUpdatedAt, executionMode: "sandbox", pending: 1, total: 1,
 					tasks: [{ id: "t", name: "docs pending", status: "pending" }],
 				}] : [],
 			});
@@ -1086,6 +1376,7 @@ async function handleRequest(deviceId: string, connection: Connection, request: 
 			else void streamReply(deviceId, sessionId, text, (expertChats.get(sessionId) ?? "") + note);
 			return;
 		}
+		case "team.session.upload":
 		case "session.upload": {
 			const bytes = Buffer.from(String(request.payload?.data ?? ""), "base64").byteLength;
 			const uploadId = `up-${rc.randomToken(6)}`;
@@ -1232,7 +1523,10 @@ function attach(deviceId: string, connection: Connection): void {
 			links.add(connection);
 			emitAll(deviceId, "device.status", deviceStatus());
 		}
-		if (event.type === "state" && (event.state === "closed" || event.state === "failed" || event.state === "reconnecting")) links.delete(connection);
+		if (event.type === "state" && (event.state === "closed" || event.state === "failed" || event.state === "reconnecting")) {
+			links.delete(connection);
+			if (!links.size) terminals.forgetDevice(deviceId);
+		}
 	});
 }
 

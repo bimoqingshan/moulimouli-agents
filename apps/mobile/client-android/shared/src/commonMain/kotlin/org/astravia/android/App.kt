@@ -5,7 +5,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.tooling.preview.Preview
 import org.astravia.android.app.AppContainer
-import org.astravia.android.domain.work.IncomingShare
 import org.astravia.android.domain.work.LaunchTarget
 import org.astravia.android.ui.LocalAppContainer
 import org.astravia.android.ui.RootApp
@@ -18,8 +17,6 @@ fun App(
     onPairingInviteHandled: () -> Unit = {},
     oauthCallback: String? = null,
     onOAuthCallbackHandled: () -> Unit = {},
-    incomingShare: IncomingShare? = null,
-    onShareHandled: () -> Unit = {},
     openSession: String? = null,
     onOpenSessionHandled: () -> Unit = {},
     launchTarget: LaunchTarget? = null,
@@ -32,8 +29,6 @@ fun App(
             onPairingInviteHandled = onPairingInviteHandled,
             oauthCallback = oauthCallback,
             onOAuthCallbackHandled = onOAuthCallbackHandled,
-            incomingShare = incomingShare,
-            onShareHandled = onShareHandled,
             openSession = openSession,
             onOpenSessionHandled = onOpenSessionHandled,
             launchTarget = launchTarget,

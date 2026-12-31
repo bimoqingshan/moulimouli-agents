@@ -84,6 +84,15 @@ import org.jetbrains.compose.resources.stringResource
 import org.astravia.android.domain.cloud.AppMode
 import org.astravia.android.domain.cloud.CloudConversationSummary
 import org.astravia.android.domain.cloud.CloudState
+import org.astravia.android.domain.cloud.CloudWorkspaceChange
+import org.astravia.android.domain.cloud.CloudWorkspaceResult
+import org.astravia.android.resources.cloud_workspace_title
+import org.astravia.android.resources.cloud_workspace_all
+import org.astravia.android.resources.cloud_workspace_new_chat
+import org.astravia.android.resources.cloud_workspace_more
+import org.astravia.android.resources.cloud_workspace_move
+import org.astravia.android.resources.cloud_workspace_retry
+import org.astravia.android.resources.cloud_workspace_refresh
 import org.astravia.android.domain.remote.RemoteSessionStatus
 import org.astravia.android.domain.remote.RemoteSessionSummary
 import org.astravia.android.domain.work.MirrorState
@@ -227,18 +236,47 @@ fun CloudDrawerContent(
     onOpenRemote: (() -> Unit)? = null,
     onOpenAccountOrSignIn: () -> Unit = onOpenSettings,
     onOpenAnnouncements: () -> Unit = onOpenAccountOrSignIn,
+    onSelectWorkspace: (String) -> Unit = {},
+    onWorkspaceFiles: ((String) -> Unit)? = null,
+    onChangeWorkspace: (suspend (CloudWorkspaceChange) -> CloudWorkspaceResult)? = null,
+    onRefreshCloud: () -> Unit = {},
+    onLoadMoreCloud: () -> Unit = {},
 ) {
-    var deleting by remember { mutableStateOf<CloudConversationSummary?>(null) }
-    var renaming by remember { mutableStateOf<CloudConversationSummary?>(null) }
+    var deleting by remember(state.serverUrl, state.user?.id) { mutableStateOf<CloudConversationSummary?>(null) }
+    var renaming by remember(state.serverUrl, state.user?.id) { mutableStateOf<CloudConversationSummary?>(null) }
     var renamingDesktop by remember { mutableStateOf<RemoteSessionSummary?>(null) }
     var deletingDesktop by remember { mutableStateOf<RemoteSessionSummary?>(null) }
     var creatingSpace by remember { mutableStateOf(false) }
     var renamingSpace by remember { mutableStateOf<org.astravia.android.domain.remote.RemoteSpace?>(null) }
     var deletingSpace by remember { mutableStateOf<org.astravia.android.domain.remote.RemoteSpace?>(null) }
     var moreExpanded by remember { mutableStateOf(false) }
-    var filter by remember { mutableStateOf(RecentFilter.All) }
+    var filter by remember(state.serverUrl, state.user?.id) {
+        mutableStateOf(if (state.workspaceFilterId.isEmpty()) RecentFilter.All else RecentFilter.Cloud)
+    }
     var filterMenuOpen by remember { mutableStateOf(false) }
-    var menuForId by remember { mutableStateOf<String?>(null) }
+    var menuForId by remember(state.serverUrl, state.user?.id) { mutableStateOf<String?>(null) }
+    val hasWorkspaces = state.authenticated && state.workspaces != null && onChangeWorkspace != null
+    var workspaceOpen by remember(state.serverUrl, state.user?.id, hasWorkspaces) { mutableStateOf(false) }
+    var moving by remember(state.serverUrl, state.user?.id, hasWorkspaces) { mutableStateOf<CloudConversationSummary?>(null) }
+    if (workspaceOpen && hasWorkspaces && onChangeWorkspace != null) {
+        CloudWorkspaceDialog(
+            state, moving,
+            onFiles = onWorkspaceFiles,
+            onSelect = {
+                onSelectWorkspace(it)
+                filter = if (it.isEmpty()) RecentFilter.All else RecentFilter.Cloud
+                workspaceOpen = false
+            },
+            onApply = { change ->
+                val result = onChangeWorkspace(change)
+                if (result == CloudWorkspaceResult.Applied && change is CloudWorkspaceChange.Save && change.original == null) {
+                    filter = RecentFilter.Cloud
+                }
+                result
+            },
+            onDismiss = { workspaceOpen = false; moving = null },
+        )
+    }
 
     val unreadAnnouncements = state.announcements.count { !it.read }
     val desktopOnline = workState?.paired == true && workState.online
@@ -317,6 +355,7 @@ fun CloudDrawerContent(
                     selectedBg = selectedBg,
                     leading = { MouliBrandAvatar(size = 24.dp, showBackdrop = true) },
                     label = stringResource(Res.string.drawer_main_chat),
+                    trailing = { ScheduleUnread(state.scheduleUnread.values.sum()) },
                     onClick = onMainChat,
                 )
             }
@@ -325,8 +364,22 @@ fun CloudDrawerContent(
                     selected = false,
                     selectedBg = selectedBg,
                     leading = { Icon(Icons.Outlined.ChatBubbleOutline, contentDescription = null, modifier = Modifier.size(21.dp)) },
-                    label = stringResource(Res.string.drawer_new_chat),
+                    label = if (state.workspaceFilterId.isEmpty()) stringResource(Res.string.drawer_new_chat)
+                        else stringResource(Res.string.cloud_workspace_new_chat, state.cloudWorkspaceName(state.workspaceFilterId)),
+                    tag = "cloud.workspace.newChat",
                     onClick = onNewChat,
+                )
+            }
+            if (hasWorkspaces) item(key = "nav.cloudWorkspaces") {
+                val name = if (state.workspaceFilterId.isEmpty()) stringResource(Res.string.cloud_workspace_all)
+                    else state.cloudWorkspaceName(state.workspaceFilterId)
+                DrawerNavRow(
+                    selected = state.workspaceFilterId.isNotEmpty(), selectedBg = selectedBg,
+                    leading = { Icon(Icons.Outlined.FolderCopy, null, modifier = Modifier.size(21.dp)) },
+                    label = stringResource(Res.string.cloud_workspace_title) + " · " + name,
+                    trailing = { ScheduleUnread(state.scheduleUnread.values.sum()) },
+                    tag = "cloud.workspace.menu",
+                    onClick = { moving = null; workspaceOpen = true },
                 )
             }
             item(key = "nav.computer") {
@@ -582,6 +635,7 @@ fun CloudDrawerContent(
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(if (isSelected) selectedBg else Color.Transparent)
+                                .then(if (item is UnifiedRecentItem.Cloud) Modifier.testTag("cloud.recent." + item.conv.id) else Modifier)
                                 .combinedClickable(
                                     onClick = {
                                         when (item) {
@@ -635,6 +689,12 @@ fun CloudDrawerContent(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
+                                if (item is UnifiedRecentItem.Cloud && hasWorkspaces) {
+                                    Text(
+                                        state.cloudWorkspaceName(item.conv.workspaceId), style = MaterialTheme.typography.labelSmall,
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis, color = extra.secondaryText,
+                                    )
+                                }
                                 if (item is UnifiedRecentItem.Desktop) {
                                     WorktreeCaption(item.session.id, item.session.worktree, extra.secondaryText)
                                 }
@@ -645,6 +705,12 @@ fun CloudDrawerContent(
                                 expanded = true,
                                 onDismissRequest = { menuForId = null },
                             ) {
+                                if (hasWorkspaces) DropdownMenuItem(
+                                    text = { Text(stringResource(Res.string.cloud_workspace_move)) },
+                                    leadingIcon = { Icon(Icons.Outlined.FolderCopy, contentDescription = null) },
+                                    modifier = Modifier.testTag("cloud.workspace.move"),
+                                    onClick = { menuForId = null; moving = item.conv; workspaceOpen = true },
+                                )
                                 DropdownMenuItem(
                                     text = { Text(stringResource(Res.string.cloud_chat_rename)) },
                                     leadingIcon = { Icon(Icons.Outlined.Edit, contentDescription = null) },
@@ -739,6 +805,23 @@ fun CloudDrawerContent(
                             }
                         }
                     }
+                }
+            }
+            if (filter != RecentFilter.Computer && state.authenticated &&
+                (state.conversationOffset != null || hasWorkspaces || state.conversationsFailed)
+            ) item(key = "recent.cloudMore") {
+                val more = state.conversationOffset != null
+                TextButton(
+                    onClick = if (more) onLoadMoreCloud else onRefreshCloud,
+                    enabled = !state.loadingConversations,
+                    modifier = Modifier.fillMaxWidth().testTag("cloud.workspace.more"),
+                ) {
+                    Text(stringResource(when {
+                        state.loadingConversations -> Res.string.files_loading
+                        state.conversationsFailed -> Res.string.cloud_workspace_retry
+                        more -> Res.string.cloud_workspace_more
+                        else -> Res.string.cloud_workspace_refresh
+                    }))
                 }
             }
             if (filter != RecentFilter.Cloud && workState?.online == true && workState.nextSessionsBefore != null) {
@@ -973,11 +1056,13 @@ private fun DrawerNavRow(
     leading: @Composable () -> Unit,
     label: String,
     trailing: (@Composable () -> Unit)? = null,
+    tag: String? = null,
     onClick: () -> Unit,
 ) {
     Row(
         Modifier
             .fillMaxWidth()
+            .then(if (tag != null) Modifier.testTag(tag) else Modifier)
             .clip(RoundedCornerShape(14.dp))
             .background(if (selected) selectedBg else Color.Transparent)
             .clickable(onClick = onClick)

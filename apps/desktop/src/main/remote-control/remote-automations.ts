@@ -303,7 +303,7 @@ function toRemoteAutomationTask(
 	};
 }
 
-function mapSchedulerError(error: unknown): never {
+export function mapSchedulerError(error: unknown): never {
 	if (error instanceof RemoteOperationError) throw error;
 	const message = "The automation request could not be completed";
 	const code =

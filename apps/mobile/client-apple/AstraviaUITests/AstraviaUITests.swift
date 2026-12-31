@@ -32,6 +32,64 @@ final class AstraviaUITests: XCTestCase {
 		return app
 	}
 
+	@MainActor func testTerminalWaitsForStartShowsOutputAndStopsOnConfirmation() throws {
+		let app = try openWorkspaceSession()
+		app.buttons["chat.more"].tap()
+		let terminal = app.buttons["chat.terminal"]
+		XCTAssertTrue(terminal.waitForExistence(timeout: 5))
+		terminal.tap()
+		let open = app.buttons["terminal.open"]
+		XCTAssertTrue(open.waitForExistence(timeout: 5))
+		let field = app.textFields["terminal.input"]
+		XCTAssertFalse(field.exists)
+		open.tap()
+		XCTAssertTrue(field.waitForExistence(timeout: 5))
+		field.tap()
+		field.typeText("pwd")
+		app.buttons["terminal.enter"].tap()
+		let output = app.staticTexts["terminal.output"]
+		XCTAssertTrue(waitForLabel(output, containing: "/workspace/docs"))
+		app.buttons["terminal.end"].tap()
+		app.alerts.buttons["结束终端"].tap()
+		XCTAssertTrue(open.waitForExistence(timeout: 5))
+		XCTAssertFalse(field.exists)
+	}
+
+	@MainActor func testDiagnosesAModelRequestAndFiltersFailedToolsBeforeCheckingWorkflows() throws {
+		let app = try openWorkspaceSession()
+		app.buttons["chat.more"].tap()
+		let diagnostics = app.buttons["chat.diagnostics"]
+		XCTAssertTrue(diagnostics.waitForExistence(timeout: 5))
+		diagnostics.tap()
+		XCTAssertTrue(app.staticTexts["acme · Chat"].waitForExistence(timeout: 5))
+		let tabs = app.segmentedControls["diagnostics.tabs"]
+		tabs.buttons["工具调用"].tap()
+		let filter = app.descendants(matching: .any)["diagnostics.filter"]
+		XCTAssertTrue(filter.waitForExistence(timeout: 5))
+		filter.tap()
+		app.buttons["失败"].firstMatch.tap()
+		XCTAssertTrue(app.staticTexts["read"].waitForExistence(timeout: 5))
+		tabs.buttons["工作流"].tap()
+		XCTAssertTrue(app.staticTexts["Review changes"].waitForExistence(timeout: 5))
+		app.buttons["diagnostics.refresh"].tap()
+		XCTAssertTrue(app.staticTexts["Review changes"].exists)
+	}
+
+	@MainActor func testSSHShowsComputerPortAndTestsAnExistingHost() throws {
+		let app = try openWorkspaceDrawer()
+		app.buttons["drawer.settings"].tap()
+		let ssh = app.descendants(matching: .any)["settings.ssh"]
+		XCTAssertTrue(app.buttons["settings.close"].waitForExistence(timeout: 5))
+		if !ssh.isHittable { app.swipeUp() }
+		XCTAssertTrue(ssh.waitForExistence(timeout: 5))
+		ssh.tap()
+		let test = app.buttons["ssh.test.dev"]
+		XCTAssertTrue(test.waitForExistence(timeout: 5))
+		XCTAssertTrue(app.staticTexts["127.0.0.1:18080 → 8080"].exists)
+		test.tap()
+		XCTAssertTrue(app.alerts.staticTexts["SSH 连接测试通过。"].waitForExistence(timeout: 5))
+	}
+
 	@MainActor func testPreviewsThePairedConversationBeforeSharingIt() throws {
 		let app = try openWorkspaceSession()
 		app.buttons["chat.more"].tap()
@@ -41,6 +99,19 @@ final class AstraviaUITests: XCTestCase {
 		XCTAssertTrue(app.buttons["export.share"].waitForExistence(timeout: 10))
 		XCTAssertTrue(app.scrollViews["export.preview"].exists)
 		XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "## 我")).firstMatch.exists)
+	}
+
+	@MainActor func testPreviewsHTMLAsTextWithAnImagePlaceholderBeforeSharing() throws {
+		let app = try openWorkspaceSession("s-export")
+		app.buttons["chat.more"].tap()
+		let export = app.buttons["chat.exportHTML"]
+		XCTAssertTrue(export.waitForExistence(timeout: 5))
+		export.tap()
+		XCTAssertTrue(app.buttons["export.share"].waitForExistence(timeout: 10))
+		let source = app.scrollViews["export.preview"]
+		let preview = source.staticTexts.matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "First question", "[图片]"))
+		XCTAssertTrue(preview.firstMatch.exists)
+		XCTAssertFalse(app.webViews.firstMatch.exists)
 	}
 
 	@MainActor func testFindsAnOlderReplyAndReturnsToTheLastMessage() throws {
@@ -279,9 +350,24 @@ final class AstraviaUITests: XCTestCase {
 		XCTAssertTrue(draft.waitForExistence(timeout: 5))
 		draft.tap()
 		draft.typeText(" updated")
+		app.buttons["versions.attach"].tap()
+		let samples = app.buttons["composer.attach.sample"]
+		XCTAssertTrue(samples.waitForExistence(timeout: 5))
+		settledTap(samples)
+		XCTAssertTrue(samples.waitForNonExistence(timeout: 5))
 		app.buttons["versions.send"].tap()
 		XCTAssertTrue(draft.waitForNonExistence(timeout: 5))
 		versions()
+		let edited = app.buttons["versions.edit.user-1"]
+		XCTAssertTrue(edited.waitForExistence(timeout: 5))
+		edited.tap()
+		let keep = app.buttons["versions.keep.0"]
+		XCTAssertTrue(keep.waitForExistence(timeout: 5))
+		XCTAssertTrue(keep.isSelected)
+		XCTAssertEqual(app.buttons["versions.keep.1"].label, "notes.txt")
+		keep.tap()
+		XCTAssertFalse(keep.isSelected)
+		app.buttons["versions.cancel"].tap()
 		let previous = app.buttons["versions.previous.user-1"]
 		XCTAssertTrue(previous.waitForExistence(timeout: 5))
 		previous.tap()
@@ -319,6 +405,71 @@ final class AstraviaUITests: XCTestCase {
 		app.buttons["materials.remove"].tap()
 		XCTAssertTrue(group.waitForNonExistence(timeout: 5))
 		XCTAssertEqual(composerField(app).value as? String, "Review")
+	}
+
+	@MainActor func testCreatesAssignsAndFiltersDesktopSessionTags() throws {
+		let app = try openWorkspaceSession("s-report")
+		app.buttons["chat.more"].tap()
+		let tags = app.buttons["chat.tags"]
+		XCTAssertTrue(tags.waitForExistence(timeout: 5))
+		tags.tap()
+		let add = app.buttons["tags.new"]
+		XCTAssertTrue(add.waitForExistence(timeout: 5))
+		add.tap()
+		let name = app.textFields["tags.name"]
+		XCTAssertTrue(name.waitForExistence(timeout: 5))
+		let save = app.buttons["tags.save"]
+		XCTAssertFalse(save.isEnabled)
+		let label = "Review" + String(UUID().uuidString.prefix(6))
+		name.tap()
+		name.typeText(label)
+		save.tap()
+
+		let tag = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS[c] %@", "tags.choose.", label)).firstMatch
+		XCTAssertTrue(tag.waitForExistence(timeout: 5))
+		let identifier = tag.identifier
+		func waitForAssignment(_ selected: Bool) {
+			let ready = NSPredicate(format: "selected == %@ AND enabled == true", NSNumber(value: selected))
+			wait(for: [XCTNSPredicateExpectation(predicate: ready, object: tag)], timeout: 5)
+		}
+		waitForAssignment(true)
+		tag.tap()
+		waitForAssignment(false)
+		tag.tap()
+		waitForAssignment(true)
+		app.buttons["tags.close"].tap()
+		XCTAssertTrue(tag.waitForNonExistence(timeout: 5))
+
+		app.buttons["drawer.open"].tap()
+		let search = app.buttons["drawer.search"]
+		XCTAssertTrue(search.waitForExistence(timeout: 5))
+		search.tap()
+		let query = app.searchFields.firstMatch
+		XCTAssertTrue(query.waitForExistence(timeout: 5))
+		query.tap()
+		query.typeText("docs\n")
+		let project = app.buttons["search.project./Users/dev/docs"]
+		XCTAssertTrue(project.waitForExistence(timeout: 5))
+		let filters = app.buttons["search.filters"]
+		XCTAssertTrue(filters.waitForExistence(timeout: 5))
+		filters.tap()
+		let option = app.buttons[identifier]
+		XCTAssertTrue(option.waitForExistence(timeout: 5))
+		if !option.isHittable { app.swipeUp() }
+		XCTAssertFalse(option.isSelected)
+		option.tap()
+		XCTAssertTrue(option.isSelected)
+		app.buttons["search.apply"].tap()
+		XCTAssertTrue(option.waitForNonExistence(timeout: 5))
+		XCTAssertTrue(project.waitForNonExistence(timeout: 5))
+		query.tap()
+		query.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 4))
+		let hit = app.buttons["search.desktop.s-report"]
+		XCTAssertTrue(hit.waitForExistence(timeout: 5))
+		XCTAssertFalse(app.buttons["search.desktop.s-build"].exists)
+		XCTAssertFalse(app.buttons["search.desktop.s-docs"].exists)
+		hit.tap()
+		XCTAssertTrue(app.buttons["chat.modelMenu"].waitForExistence(timeout: 5))
 	}
 
 	@MainActor func testSearchesHistoryThenQueuesGuidesAndRemovesAFollowUp() throws {
@@ -371,6 +522,24 @@ final class AstraviaUITests: XCTestCase {
 		XCTAssertTrue(queue.waitForNonExistence(timeout: 5))
 	}
 
+	@MainActor func testCreatesATeamFromAnExpert() throws {
+		let app = try openWorkspaceDrawer()
+		app.buttons["专家团"].tap()
+		let create = app.buttons["team.create"]
+		XCTAssertTrue(create.waitForExistence(timeout: 5))
+		create.tap()
+		let name = app.textFields["team.name"]
+		XCTAssertTrue(name.waitForExistence(timeout: 5))
+		name.tap()
+		name.typeText("Delivery")
+		let add = app.buttons["team.add.a"]
+		XCTAssertTrue(add.waitForExistence(timeout: 5))
+		if !add.isHittable { app.swipeUp() }
+		add.tap()
+		app.buttons["team.save"].tap()
+		XCTAssertTrue(app.staticTexts["Delivery"].waitForExistence(timeout: 5))
+	}
+
 	@MainActor func testAddsAnExpertAndTransfersLeadership() throws {
 		let app = try openWorkspaceDrawer()
 		app.buttons["专家团"].tap()
@@ -387,6 +556,41 @@ final class AstraviaUITests: XCTestCase {
 		transfer.tap()
 		app.buttons["team.save"].tap()
 		XCTAssertTrue(app.staticTexts["Reviewer · 队长"].waitForExistence(timeout: 5))
+	}
+
+	@MainActor func testOpensComputerIntegrationsAndTestsACustomProvider() throws {
+		let app = try openWorkspaceDrawer()
+		app.buttons["插件 · 技能"].tap()
+		let integrations = app.descendants(matching: .any)["abilities.integrations"]
+		XCTAssertTrue(integrations.waitForExistence(timeout: 5))
+		integrations.tap()
+		let provider = app.segmentedControls.buttons["服务商"]
+		XCTAssertTrue(provider.waitForExistence(timeout: 5))
+		provider.tap()
+		let test = app.buttons["integrations.test.acme"]
+		XCTAssertTrue(test.waitForExistence(timeout: 5))
+		test.tap()
+		let result = app.alerts.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "服务地址可访问")).firstMatch
+		XCTAssertTrue(result.waitForExistence(timeout: 5))
+	}
+
+	@MainActor func testChangesKnowledgeSettingsAndChecksTheSelectedModelBeforeSaving() throws {
+		let app = try openWorkspaceDrawer()
+		app.buttons["知识库"].tap()
+		let settings = app.buttons["knowledge.settings"]
+		XCTAssertTrue(settings.waitForExistence(timeout: 5))
+		settings.tap()
+		let enabled = app.switches["knowledge.settings.enabled"]
+		XCTAssertTrue(enabled.waitForExistence(timeout: 5))
+		enabled.tap()
+		app.descendants(matching: .any)["knowledge.settings.model"].tap()
+		let chat = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "acme/chat")).firstMatch
+		XCTAssertTrue(chat.waitForExistence(timeout: 5))
+		chat.tap()
+		app.buttons["knowledge.settings.test"].tap()
+		XCTAssertTrue(app.staticTexts["模型服务地址可访问。"].waitForExistence(timeout: 5))
+		app.buttons["desktop.settings.save"].tap()
+		XCTAssertTrue(enabled.waitForNonExistence(timeout: 5))
 	}
 
 	@MainActor func testReadsProcessingRecordsAndReturnsToTheLibraryFolder() throws {
@@ -458,6 +662,19 @@ final class AstraviaUITests: XCTestCase {
 		select.tap()
 		submit.tap()
 		XCTAssertTrue(app.staticTexts["docs pending"].waitForExistence(timeout: 5))
+		let edit = app.buttons["batch.edit.batch"]
+		XCTAssertTrue(edit.waitForExistence(timeout: 5))
+		edit.tap()
+		let notify = app.switches["batch.notify"]
+		XCTAssertTrue(notify.waitForExistence(timeout: 5))
+		if !notify.isHittable { app.swipeUp() }
+		let oldValue = try XCTUnwrap(notify.value as? String)
+		notify.tap()
+		app.buttons["batch.save"].tap()
+		XCTAssertTrue(edit.waitForExistence(timeout: 5))
+		edit.tap()
+		XCTAssertTrue(notify.waitForExistence(timeout: 5))
+		XCTAssertNotEqual(try XCTUnwrap(notify.value as? String), oldValue)
 	}
 
 	@MainActor func testSearchesForAProjectOpensItsTasksAndReturnsToTheProject() throws {
@@ -756,6 +973,23 @@ final class AstraviaUITests: XCTestCase {
 		XCTAssertFalse(clear.exists)
 		app.buttons["automation.save"].tap()
 		XCTAssertTrue(edit.waitForExistence(timeout: 5))
+	}
+
+	@MainActor func testReviewsScheduledNotificationSettingsAndCanUndoChanges() throws {
+		let app = try openWorkspaceDrawer()
+		app.buttons["定时任务"].tap()
+		let open = app.buttons["automation.notifications.digest"]
+		XCTAssertTrue(open.waitForExistence(timeout: 5))
+		open.tap()
+		let claw = app.switches["automation.notifications.claw"]
+		XCTAssertTrue(claw.waitForExistence(timeout: 5))
+		let save = app.buttons["desktop.settings.save"]
+		XCTAssertFalse(save.isEnabled)
+		XCTAssertTrue(app.descendants(matching: .any)["automation.notifications.template"].exists)
+		claw.tap()
+		XCTAssertTrue(save.isEnabled)
+		claw.tap()
+		XCTAssertFalse(save.isEnabled)
 	}
 
 	@MainActor func testShowsReadOnlyTaskChecksAndNotificationsBeforeChangingProjects() throws {

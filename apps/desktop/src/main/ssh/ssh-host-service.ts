@@ -12,6 +12,9 @@ export interface SshHostServiceDependencies {
 	readonly generateId: () => string;
 }
 
+/** Recheck a remote approval against the current snapshot immediately before changing it. */
+type HostWriteGuard = (hosts: readonly SshHost[]) => void;
+
 export class SshHostAlreadyExistsError extends Error {
 	constructor(readonly target: string) {
 		super(`An SSH host for "${target}" already exists.`);
@@ -62,9 +65,10 @@ export class SshHostService {
 		return (await this.list()).find((host) => host.id === hostId);
 	}
 
-	async create(input: SshHostInput): Promise<SshHost> {
+	async create(input: SshHostInput, check?: HostWriteGuard): Promise<SshHost> {
 		const normalized = normalizeSshHostInput(input);
 		const hosts = await this.list();
+		check?.(hosts);
 		// 同一个连接目标登记两次没有意义，却会让「这个项目在哪台机器上」出现两个答案。
 		if (hosts.some((host) => host.target === normalized.target)) {
 			throw new SshHostAlreadyExistsError(normalized.target);
@@ -75,9 +79,10 @@ export class SshHostService {
 		return created;
 	}
 
-	async update(hostId: string, input: SshHostInput): Promise<SshHost> {
+	async update(hostId: string, input: SshHostInput, check?: HostWriteGuard): Promise<SshHost> {
 		const normalized = normalizeSshHostInput(input);
 		const hosts = await this.list();
+		check?.(hosts);
 		const index = hosts.findIndex((host) => host.id === hostId);
 		if (index < 0) throw new Error(`SSH host not found: ${hostId}`);
 		// 只有 target 真的变了才查重。target 不变时，哪怕列表里历史遗留了另一台同 target
@@ -100,10 +105,11 @@ export class SshHostService {
 	 * 仍被项目引用时拒绝：那些项目会立刻变成永远打不开的悬空条目，而用户在删除
 	 * 主机时看不到自己正在同时废掉几个项目。先让调用方去处理项目。
 	 */
-	async remove(hostId: string): Promise<void> {
+	async remove(hostId: string, check?: HostWriteGuard): Promise<void> {
 		const projectCount = await this.dependencies.countProjectsOnHost(hostId);
 		if (projectCount > 0) throw new SshHostInUseError(hostId, projectCount);
 		const current = await this.list();
+		check?.(current);
 		const hosts = current.filter((host) => host.id !== hostId);
 		if (hosts.length === current.length) {
 			throw new Error(`SSH host not found: ${hostId}`);

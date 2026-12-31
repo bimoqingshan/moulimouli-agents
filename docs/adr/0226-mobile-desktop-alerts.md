@@ -16,6 +16,8 @@
 - `POST /api/v1/remote-alerts` 接受受限事件类型和不透明会话标识，按账号、地址和平台查找单个目标。没有上传问题、计划、路径、输出、审批参数或可操作链接。服务器根据事件生成固定文字，投递有效期 15 分钟。服务商报告令牌失效时按原记录和版本移除，避免收到旧回执时丢失新令牌。
 - 点击提醒需匹配本机登记与当前电脑。会话重新打开最新状态，审批回到实时待办。通知本身不具备任何审批权。授权规则参考 [OWASP ASVS 5.0.0 V8.2.1 至 V8.2.3、V8.3.1 至 V8.3.2](https://github.com/OWASP/ASVS/blob/v5.0.0/5.0/en/0x17-V8-Authorization.md) 和 [Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html)。
 
+[云端定时任务通知](0269-cloud-schedule-push.md)共用以下供应商配置，独立登记和移除，无需配对电脑。
+
 ## 启用与运维
 
 - iOS 在个人签名配置设置 `MOULI_APNS_ENVIRONMENT` 为 `development` 或 `production`，对应应用标识和签名描述文件须启用推送。服务端设置 `CLIENT_V1_APNS_KEY_FILE`、`CLIENT_V1_APNS_KEY_ID`、`CLIENT_V1_APNS_TEAM_ID`、`CLIENT_V1_APNS_BUNDLE_ID`。测试环境另设置 `CLIENT_V1_APNS_SANDBOX=true`。发送使用 [APNs HTTP 接口](https://developer.apple.com/documentation/usernotifications/sending-notification-requests-to-apns)。

@@ -6,10 +6,11 @@ struct TeamMembersEditor: View {
 	@Environment(\.dismiss) private var dismiss
 	@State private var draft: TeamMembersDraft
 	@State private var confirming = false
+	@State private var deleting = false
 	@State private var saving = false
 	@State private var problem: WorkspaceSaveResult?
 
-	init(team: RemoteTeamSummary) {
+	init(team: RemoteTeamSummary? = nil) {
 		_draft = State(initialValue: TeamMembersDraft(team))
 	}
 
@@ -24,7 +25,16 @@ struct TeamMembersEditor: View {
 		NavigationStack {
 			Form {
 				Section {
-					Text(draft.team.name).font(.headline)
+					if model.link.desktop?.teamManagement == true {
+						TextField(L10n.TeamEditor.name, text: $draft.name)
+							.accessibilityIdentifier("team.name")
+						TextField(L10n.TeamEditor.details, text: $draft.description, axis: .vertical)
+						Stepper(value: $draft.retries, in: 0...10) {
+							LabeledContent(L10n.TeamEditor.retries, value: draft.retries.formatted())
+						}
+					} else {
+						Text(draft.name).font(.headline)
+					}
 					Text(L10n.TeamEditor.hint).font(.caption).foregroundStyle(Theme.dim)
 				}
 				ForEach($draft.members) { $member in
@@ -72,6 +82,11 @@ struct TeamMembersEditor: View {
 						.accessibilityIdentifier("team.add.\(profile.id)")
 					}
 				}
+				if draft.team != nil, model.link.desktop?.teamManagement == true {
+					Button(L10n.TeamEditor.deleteTeam, role: .destructive) { deleting = true }
+						.disabled(!model.online || problem == .conflict)
+						.accessibilityIdentifier("team.delete")
+				}
 			}
 			.disabled(saving)
 			.safeAreaInset(edge: .bottom) {
@@ -82,7 +97,8 @@ struct TeamMembersEditor: View {
 				}
 			}
 			.interactiveDismissDisabled(saving)
-			.navigationTitle(L10n.TeamEditor.title)
+			.navigationTitle(draft.team == nil ? L10n.TeamEditor.createTeam :
+				model.link.desktop?.teamManagement == true ? L10n.TeamEditor.manageTeam : L10n.TeamEditor.title)
 			.navigationBarTitleDisplayMode(.inline)
 			.toolbar {
 				ToolbarItem(placement: .topBarLeading) {
@@ -96,6 +112,14 @@ struct TeamMembersEditor: View {
 					.accessibilityIdentifier("team.save")
 				}
 			}
+			.alert(L10n.TeamEditor.deleteTeam, isPresented: $deleting) {
+				Button(L10n.Common.cancel, role: .cancel) {}
+				Button(L10n.TeamEditor.deleteTeam, role: .destructive) {
+					if let team = draft.team { save(deleting: team) }
+				}
+			} message: {
+				Text((draft.team?.name ?? "") + "\n" + L10n.TeamEditor.teamWarning)
+			}
 			.alert(L10n.TeamEditor.confirm, isPresented: $confirming) {
 				Button(L10n.Common.cancel, role: .cancel) {}
 				Button(L10n.TeamEditor.confirmAction, role: .destructive) { save() }
@@ -105,16 +129,98 @@ struct TeamMembersEditor: View {
 		}
 	}
 
-	private func save() {
+	private func save(deleting team: RemoteTeamSummary? = nil) {
 		guard !saving else { return }
 		saving = true
 		problem = nil
 		let selection = draft
 		Task {
-			let result = await model.updateTeamMembers(selection)
+			let result: WorkspaceSaveResult
+			if let team { result = await model.manageTeam(.deleteTeam(team)) }
+			else { result = await model.updateTeamMembers(selection) }
 			saving = false
 			if result == .saved { dismiss() }
 			else { problem = result }
+		}
+	}
+}
+
+struct AgentProfileEditor: View {
+	@Environment(AppModel.self) private var model
+	@Environment(\.dismiss) private var dismiss
+	@State private var draft: AgentProfileDraft
+	@State private var deleting = false
+	@State private var saving = false
+	@State private var problem: WorkspaceSaveResult?
+
+	init(_ profile: RemoteAgentProfileSummary? = nil) {
+		_draft = State(initialValue: AgentProfileDraft(profile))
+	}
+
+	private var deletionSummary: String {
+		let impacts = (draft.original?.deleteImpact ?? []).map { row in
+			if row.deletesTeam { return row.teamName + " · " + L10n.TeamEditor.willDelete }
+			if let leader = row.nextLeaderName { return row.teamName + " · " + L10n.TeamEditor.newLeader + " " + leader }
+			return row.teamName
+		}
+		return ([draft.original?.name ?? "", L10n.TeamEditor.agentWarning] + impacts).joined(separator: "\n")
+	}
+
+	var body: some View {
+		NavigationStack {
+			Form {
+				Section {
+					TextField(L10n.TeamEditor.name, text: $draft.name).accessibilityIdentifier("agent.name")
+					TextField(L10n.TeamEditor.handle, text: $draft.handle)
+						.textInputAutocapitalization(.never).autocorrectionDisabled()
+						.accessibilityIdentifier("agent.handle")
+					TextField(L10n.TeamEditor.details, text: $draft.description, axis: .vertical)
+						.accessibilityIdentifier("agent.description")
+				} footer: {
+					Text(L10n.TeamEditor.agentHint)
+				}
+				if let problem {
+					Text(problem == .conflict ? L10n.TeamEditor.conflict : L10n.TeamEditor.failed)
+						.foregroundStyle(Theme.red)
+				}
+				if draft.original?.deleteImpact != nil {
+					Button(L10n.TeamEditor.deleteAgent, role: .destructive) { deleting = true }
+						.disabled(!model.online || problem == .conflict)
+						.accessibilityIdentifier("agent.delete")
+				}
+			}
+			.disabled(saving)
+			.interactiveDismissDisabled(saving)
+			.navigationTitle(draft.original == nil ? L10n.TeamEditor.createAgent : L10n.TeamEditor.editAgent)
+			.navigationBarTitleDisplayMode(.inline)
+			.toolbar {
+				ToolbarItem(placement: .topBarLeading) {
+					Button(L10n.Common.cancel) { dismiss() }.disabled(saving)
+				}
+				ToolbarItem(placement: .topBarTrailing) {
+					Button(L10n.Common.save) { submit(.save(draft)) }
+						.disabled(!draft.canSave || !model.online || saving || problem == .conflict)
+						.accessibilityIdentifier("agent.save")
+				}
+			}
+			.alert(L10n.TeamEditor.deleteAgent, isPresented: $deleting) {
+				Button(L10n.Common.cancel, role: .cancel) {}
+				Button(L10n.TeamEditor.deleteAgent, role: .destructive) {
+					if let profile = draft.original { submit(.deleteAgent(profile)) }
+				}
+			} message: {
+				Text(deletionSummary)
+			}
+		}
+	}
+
+	private func submit(_ change: TeamChange) {
+		guard !saving else { return }
+		saving = true
+		Task {
+			let outcome = await model.manageTeam(change)
+			saving = false
+			if outcome == .saved { dismiss() } else { problem = outcome }
 		}
 	}
 }

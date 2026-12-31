@@ -9,6 +9,8 @@ final class SessionNotifier: NSObject, SessionSignals {
 	/// A session the user tapped a notification or the Live Activity for; the root view opens it.
 	var requestedSession: String?
 	var requestedPush: RemotePush?
+	var requestedSchedule: CloudScheduleAlert?
+	var foregroundSchedule: CloudScheduleAlert?
 
 	@ObservationIgnored private let center = UNUserNotificationCenter.current()
 	@ObservationIgnored private let activity = LiveActivityController()
@@ -72,6 +74,11 @@ extension SessionNotifier: UNUserNotificationCenterDelegate {
 	// Called off the main thread, so neither method may inherit the main actor.
 	nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
 		let info = response.notification.request.content.userInfo
+		if let raw = info["cloudSchedule"] {
+			guard let fields = raw as? [String: String], let item = CloudScheduleAlert(fields) else { return }
+			await MainActor.run { requestedSchedule = item }
+			return
+		}
 		if let data = info["remote"] as? [String: String], let push = RemotePush(data) {
 			await MainActor.run { requestedPush = push }
 			return
@@ -80,8 +87,12 @@ extension SessionNotifier: UNUserNotificationCenterDelegate {
 		await MainActor.run { requestedSession = sessionId }
 	}
 
-	/// In front the app shows the session itself; a notification that raced the return stays quiet.
+	/// Foreground cloud alerts use fixed app copy after route verification.
 	nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
-		[]
+		if let fields = notification.request.content.userInfo["cloudSchedule"] as? [String: String],
+		   let item = CloudScheduleAlert(fields) {
+			await MainActor.run { foregroundSchedule = item }
+		}
+		return []
 	}
 }

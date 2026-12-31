@@ -30,6 +30,7 @@ import java.io.InputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.astravia.android.domain.cloud.WORKSPACE_IMPORT_BYTES
 import org.astravia.android.domain.remote.AttachmentKind
 import org.astravia.android.domain.remote.RemoteApi
 import org.astravia.android.domain.work.PromptAttachment
@@ -128,6 +129,22 @@ actual fun rememberAttachmentLaunchers(onPick: (AttachmentPick) -> Unit): Attach
     }
 }
 
+@Composable
+actual fun rememberWorkspaceFilePicker(onPick: (AttachmentPick?) -> Unit): () -> Unit {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val deliver by rememberUpdatedState(onPick)
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) deliver(null) else scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { AttachmentReader.read(context, uri, original = true) }.getOrDefault(AttachmentPick.ReadFailed)
+            }
+            deliver(result)
+        }
+    }
+    return { runCatching { picker.launch(arrayOf("*/*")) }.onFailure { deliver(AttachmentPick.ReadFailed) } }
+}
+
 /** Keep the image compression budget independent of the larger document upload limit. */
 internal object AttachmentReader {
     fun authority(context: Context): String = "${context.packageName}.attachments"
@@ -135,21 +152,22 @@ internal object AttachmentReader {
     fun newShotFile(context: Context): File =
         File(context.cacheDir, "camera").apply { mkdirs() }.let { File.createTempFile("shot-", ".jpg", it) }
 
-    fun read(context: Context, uri: Uri): AttachmentPick {
+    fun read(context: Context, uri: Uri, original: Boolean = false): AttachmentPick {
         val resolver = context.contentResolver
         val name = displayName(resolver, uri) ?: uri.lastPathSegment ?: "attachment"
         val mimeType = resolver.getType(uri) ?: "application/octet-stream"
-        if (mimeType.startsWith("image/")) {
+        if (!original && mimeType.startsWith("image/")) {
             val bitmap = decode(resolver, uri) ?: return AttachmentPick.ReadFailed
             val bytes = ImageDownscaler.jpeg(bitmap, RemoteApi.MAX_UPLOAD_BYTES) ?: return AttachmentPick.TooLarge(name)
             return AttachmentPick.Picked(listOf(PromptAttachment(AttachmentKind.Image, jpegName(name), "image/jpeg", bytes)))
         }
         // Refuse before reading a file that cannot fit, so a large one is never loaded whole.
+        val limit = if (original) WORKSPACE_IMPORT_BYTES else PromptDraft.MAX_ATTACHMENT_BYTES
         val size = querySize(resolver, uri)
-        if (size != null && size > PromptDraft.MAX_ATTACHMENT_BYTES) return AttachmentPick.TooLarge(name)
-        val bytes = resolver.openInputStream(uri)?.use { it.readAtMost(PromptDraft.MAX_ATTACHMENT_BYTES + 1) } ?: return AttachmentPick.ReadFailed
-        if (bytes.isEmpty()) return AttachmentPick.ReadFailed
-        if (bytes.size > PromptDraft.MAX_ATTACHMENT_BYTES) return AttachmentPick.TooLarge(name)
+        if (size != null && size > limit) return AttachmentPick.TooLarge(name)
+        val bytes = resolver.openInputStream(uri)?.use { it.readAtMost(limit + 1) } ?: return AttachmentPick.ReadFailed
+        if (!original && bytes.isEmpty()) return AttachmentPick.ReadFailed
+        if (bytes.size > limit) return AttachmentPick.TooLarge(name)
         return AttachmentPick.Picked(listOf(PromptAttachment(AttachmentKind.File, name, mimeType, bytes)))
     }
 

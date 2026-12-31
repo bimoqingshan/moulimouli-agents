@@ -34,9 +34,27 @@ data class AssistantTurn(
     val error: String? = null,
 )
 
-/** A picture or file sent with a prompt from this phone, shown on its bubble. */
+/** The first two wire names also occur in transcripts cached before desktop materials. */
 @Serializable
-data class TranscriptAttachment(val kind: AttachmentKind, val name: String)
+enum class TranscriptAttachmentKind {
+    @SerialName("image") Image,
+    @SerialName("file") File,
+    @SerialName("directory") Directory,
+    @SerialName("reference") Reference,
+}
+
+@Serializable
+data class TranscriptAttachment(val kind: TranscriptAttachmentKind, val name: String) {
+    constructor(kind: AttachmentKind, name: String) : this(
+        when (kind) {
+            AttachmentKind.Image -> TranscriptAttachmentKind.Image
+            AttachmentKind.File -> TranscriptAttachmentKind.File
+        },
+        name,
+    )
+}
+
+private fun List<VersionMaterial>.attachments() = map { TranscriptAttachment(it.kind, it.name.orEmpty()) }
 
 @Serializable
 sealed interface TranscriptItem {
@@ -147,12 +165,12 @@ class TranscriptReducer(private val now: () -> Long) {
     fun reduce(state: TranscriptState, action: TranscriptAction): TranscriptState =
         when (action) {
             is TranscriptAction.History -> {
-                val window = action.entries.distinctBy { it.id }.map(::fromHistoryEntry)
+                val window = action.entries.distinctBy { it.id }
                 val first = window.firstOrNull()?.id
                 // Preserve already paged history only when both snapshots share a boundary.
                 val overlap = if (action.hasMore && !state.stale) state.items.indexOfFirst { it.id == first } else -1
                 val prefix = if (overlap > 0) state.items.take(overlap) else emptyList()
-                val items = keepingAttachments(prefix + window, state.items).toMutableList()
+                val items = (prefix + historyItems(window, state.items.drop(prefix.size))).toMutableList()
                 // A snapshot taken mid-turn ends in the partial reply; later deltas must
                 // continue that bubble instead of opening a second one below it.
                 val last = items.lastOrNull()
@@ -179,7 +197,7 @@ class TranscriptReducer(private val now: () -> Long) {
                     // A live delta, question or approval can arrive while the page is in flight.
                     // Never replace that state with the older response's snapshot.
                     val seen = state.items.mapTo(HashSet()) { it.id }
-                    val older = action.entries.filter { seen.add(it.id) }.map(::fromHistoryEntry)
+                    val older = action.entries.filter { seen.add(it.id) }.map { fromHistoryEntry(it) }
                     state.copy(
                         items = older + state.items,
                         olderBefore = older.firstOrNull()?.id?.takeIf { action.hasMore },
@@ -263,28 +281,30 @@ class TranscriptReducer(private val now: () -> Long) {
         )
     }
 
-    /**
-     * The desktop's history does not know what this phone attached; a refetch
-     * keeps those attachments on the matching user messages, in order.
-     */
-    private fun keepingAttachments(items: List<TranscriptItem>, previous: List<TranscriptItem>): List<TranscriptItem> {
-        val known =
-            previous
-                .filterIsInstance<TranscriptItem.User>()
-                .filter { it.attachments.isNotEmpty() }
-                .map { it.text to it.attachments }
-                .toMutableList()
-        if (known.isEmpty()) return items
-        return items.map { item ->
-            if (item !is TranscriptItem.User || item.attachments.isNotEmpty()) return@map item
-            val index = known.indexOfFirst { it.first == item.text }
-            if (index < 0) item else item.copy(attachments = known.removeAt(index).second)
+    private fun historyItems(entries: List<RemoteTranscriptEntry>, previous: List<TranscriptItem>): List<TranscriptItem> {
+        // A stable ID takes precedence over a text match. Live echoes have temporary
+        // IDs, so consume those in order even when the desktop explicitly clears a row.
+        val known = previous.filterIsInstance<TranscriptItem.User>().associateBy { it.id }
+        val ids = entries.mapTo(hashSetOf()) { it.id }
+        val pending = mutableMapOf<String, ArrayDeque<TranscriptItem.User>>()
+        for (user in known.values) {
+            if (user.id !in ids) pending.getOrPut(user.text) { ArrayDeque() }.addLast(user)
+        }
+        return entries.map { entry ->
+            if (entry !is RemoteTranscriptEntry.User) return@map fromHistoryEntry(entry)
+            val match = known[entry.id] ?: pending[entry.text]?.removeFirstOrNull()
+            val fallback = match?.takeIf { it.text == entry.text }?.attachments.orEmpty()
+            fromHistoryEntry(entry, fallback)
         }
     }
 
-    private fun fromHistoryEntry(entry: RemoteTranscriptEntry): TranscriptItem =
+    private fun fromHistoryEntry(
+        entry: RemoteTranscriptEntry,
+        fallback: List<TranscriptAttachment> = emptyList(),
+    ): TranscriptItem =
         when (entry) {
-            is RemoteTranscriptEntry.User -> TranscriptItem.User(entry.id, entry.text, entry.at)
+            is RemoteTranscriptEntry.User ->
+                TranscriptItem.User(entry.id, entry.text, entry.at, entry.materials?.attachments() ?: fallback)
             is RemoteTranscriptEntry.Assistant ->
                 TranscriptItem.Assistant(
                     AssistantTurn(
@@ -314,9 +334,8 @@ class TranscriptReducer(private val now: () -> Long) {
     private fun applyMessage(state: TranscriptState, event: RemoteMessageEvent): TranscriptState =
         when (event) {
             is RemoteMessageEvent.User -> {
-                // The optimistic bubble for our own prompt is replaced by the desktop's
-                // authoritative copy, which keeps the attachments only this phone knows about.
-                val (items, attachments) = dropMatchingLocalUser(state.items, event.text)
+                val (items, local) = dropMatchingLocalUser(state.items, event.text)
+                val attachments = event.materials?.attachments() ?: local
                 state.copy(items = items + TranscriptItem.User(nextLocalId("user"), event.text, event.at, attachments))
             }
             is RemoteMessageEvent.AssistantDelta -> updateStreaming(state) { it.copy(text = it.text + event.text) }

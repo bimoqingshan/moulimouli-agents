@@ -3,12 +3,15 @@ package org.astravia.android.ui.work
 import com.russhwolf.settings.MapSettings
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.plus
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonObjectBuilder
@@ -20,6 +23,10 @@ import kotlinx.serialization.json.putJsonObject
 import org.astravia.android.domain.remote.pairing.SettingsSecretStore
 import org.astravia.android.data.remote.MemorySessionCache
 import org.astravia.android.domain.remote.AttachmentKind
+import org.astravia.android.domain.remote.RemoteApi
+import org.astravia.android.domain.remote.SettingsReply
+import org.astravia.android.domain.remote.TerminalPhase
+import org.astravia.android.domain.remote.SshAction
 import org.astravia.android.domain.remote.MessageVersionAction
 import org.astravia.android.domain.remote.MessageVersionResult
 import org.astravia.android.domain.remote.QueueAction
@@ -32,6 +39,7 @@ import org.astravia.android.domain.remote.protocol.RemoteEventName
 import org.astravia.android.domain.remote.protocol.RemoteRequestMethod
 import org.astravia.android.domain.work.DesktopMirror
 import org.astravia.android.domain.work.FakeDesktop
+import org.astravia.android.domain.work.IncomingShare
 import org.astravia.android.domain.work.MirrorPlatform
 import org.astravia.android.domain.work.ModelChoice
 import org.astravia.android.domain.work.ProjectScope
@@ -46,6 +54,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import org.astravia.android.domain.work.ToolOutputException
 import org.astravia.android.domain.work.ToolOutputProblem
+import org.astravia.android.domain.work.HtmlChatExport
 import org.astravia.android.domain.work.textPreview
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
@@ -168,6 +177,93 @@ class WorkViewModelTest {
         }
 
     @Test
+    fun revisesAttachmentsFromAnExistingVersionWithoutOverwritingTheSessionDraft() =
+        runTest(dispatcher) {
+            val (desktop, vm) = paired()
+            val fallback = desktop.handler
+            vm.setDraft("s1", PromptDraft("keep draft"))
+            desktop.handler = { request ->
+                when (request.method) {
+                    RemoteRequestMethod.SessionVersions -> respond(request.requestId, buildJsonObject {
+                        put("status", "ready")
+                        put("version", "v")
+                        put("hasMore", false)
+                        putJsonArray("messages") {
+                            add(buildJsonObject {
+                                put("entryId", "old")
+                                put("text", "")
+                                put("canEdit", false)
+                                put("index", 0)
+                                put("count", 1)
+                                putJsonArray("materials") {
+                                    add(buildJsonObject { put("kind", "image") })
+                                    add(buildJsonObject { put("kind", "file"); put("name", "a.md") })
+                                }
+                            })
+                            add(buildJsonObject {
+                                put("entryId", "plain")
+                                put("text", "original")
+                                put("canEdit", true)
+                                put("index", 0)
+                                put("count", 1)
+                                putJsonArray("materials") {}
+                            })
+                        }
+                    })
+                    RemoteRequestMethod.SessionUpload -> respond(request.requestId, buildJsonObject { put("uploadId", "new") })
+                    RemoteRequestMethod.SessionVersionsChange -> respond(request.requestId, buildJsonObject { put("status", "changed") })
+                    else -> fallback(this, request)
+                }
+            }
+            desktop.emit(RemoteEventName.DeviceStatus, buildJsonObject { put("deviceName", "Desk"); put("messageVersions", true) })
+            assertTrue(eventually { vm.state.value.link.desktop?.messageVersions == true })
+            val page = (vm.messageVersions("s1") as MessageVersionResult.Ready).page
+            val old = page.messages.first()
+            assertTrue(old.canRevise && !old.canEdit)
+            assertEquals("a.md", old.materials.last().name)
+            assertNull(MessageVersionAction.Edit("unsafe").request(old, page))
+            assertNull(MessageVersionAction.Revise("edit", setOf(2), emptyList()).request(old, page))
+            val file = PromptAttachment(AttachmentKind.File, "b.md", "text/markdown", byteArrayOf(1))
+            val action = MessageVersionAction.Revise("edit", setOf(1), listOf(file))
+            assertEquals(MessageVersionResult.Changed, vm.changeMessageVersion("s1", page, old, action))
+            val sent = desktop.requests.last { it.method == RemoteRequestMethod.SessionVersionsChange }
+            assertEquals("s1", sent.sessionId)
+            assertEquals(buildJsonObject {
+                put("action", "editWithMaterials")
+                put("entryId", "old")
+                put("version", "v")
+                put("text", "edit")
+                putJsonArray("keep") { add(kotlinx.serialization.json.JsonPrimitive(1)) }
+                putJsonArray("attachments") { add(kotlinx.serialization.json.JsonPrimitive("new")) }
+            }, sent.payload)
+            assertNull(MessageVersionAction.Revise(" ", emptySet(), emptyList()).request(old, page))
+            val imageOnly = MessageVersionAction.Revise("", setOf(0), emptyList())
+            assertEquals(MessageVersionResult.Changed, vm.changeMessageVersion("s1", page, old, imageOnly))
+            val retained = desktop.requests.last { it.method == RemoteRequestMethod.SessionVersionsChange }
+            assertEquals(buildJsonObject {
+                put("action", "editWithMaterials")
+                put("entryId", "old")
+                put("version", "v")
+                put("text", "")
+                putJsonArray("keep") { add(kotlinx.serialization.json.JsonPrimitive(0)) }
+            }, retained.payload)
+            val plain = page.messages.last()
+            assertTrue(plain.canEditMaterials && plain.canEdit && plain.materials.isEmpty())
+            val firstAttachment = MessageVersionAction.Revise("", emptySet(), listOf(file))
+            assertEquals(MessageVersionResult.Changed, vm.changeMessageVersion("s1", page, plain, firstAttachment))
+            val uploaded = desktop.requests.last { it.method == RemoteRequestMethod.SessionVersionsChange }
+            assertEquals(buildJsonObject {
+                put("action", "editWithMaterials")
+                put("entryId", "plain")
+                put("version", "v")
+                put("text", "")
+                putJsonArray("keep") {}
+                putJsonArray("attachments") { add(kotlinx.serialization.json.JsonPrimitive("new")) }
+            }, uploaded.payload)
+            assertEquals("keep draft", vm.drafts.value["s1"]?.text)
+        }
+
+    @Test
     fun editsHistoryWithoutStealingTheDraftThenSwitchesAndForksTheOriginal() =
         runTest(dispatcher) {
             val (desktop, vm) = paired()
@@ -222,6 +318,10 @@ class WorkViewModelTest {
             assertTrue(eventually { vm.state.value.transcript("s1").loaded })
             val old = (vm.messageVersions("s1") as MessageVersionResult.Ready).page
             suspend fun change(action: MessageVersionAction) = vm.changeMessageVersion("s1", old, old.messages.single(), action)
+            assertFalse(old.messages.single().canEditMaterials)
+            val file = PromptAttachment(AttachmentKind.File, "b.md", "text/markdown", byteArrayOf(1))
+            assertEquals(MessageVersionResult.Failed, change(MessageVersionAction.Revise("edit", emptySet(), listOf(file))))
+            assertFalse(desktop.requests.any { it.method == RemoteRequestMethod.SessionUpload })
             assertEquals(MessageVersionResult.Failed, change(MessageVersionAction.Previous))
             assertEquals(MessageVersionResult.Changed, change(MessageVersionAction.Edit("fixed")))
             val before = desktop.requests.count { it.method == RemoteRequestMethod.SessionHistory && it.sessionId == "s1" }
@@ -281,6 +381,294 @@ class WorkViewModelTest {
             assertEquals(ToolOutputProblem.Unavailable, problem("s1"))
             assertEquals(ToolOutputProblem.TooLarge, problem("large"))
         }
+
+    @Test
+    fun requestsHtmlOnEveryPageAndRejectsOlderOrIncompleteDocuments() = runTest(dispatcher) {
+        val (desktop, vm) = paired()
+        fun status(html: Boolean) = buildJsonObject {
+            put("deviceName", "Desk")
+            put("sessionExport", true)
+            if (html) put("sessionExportHtml", true)
+        }
+        desktop.emit(RemoteEventName.DeviceStatus, status(false))
+        assertTrue(eventually { vm.state.value.link.desktop?.sessionExport == true })
+        assertFailsWith<ToolOutputException> { vm.exportHtml("s1") }
+        assertFalse(desktop.requests.any { it.method == RemoteRequestMethod.SessionExport })
+        val fallback = desktop.handler
+        val first = "<!doctype html><html><style>body{color:blue}</style><main><h2>A</h2><p>🦉 &lt;img src=&quot;foo&quot;&gt; &amp;lt;</p>"
+        val second = """<img src="data:image/png;base64,AA=="></main></html>"""
+        var tail = second
+        desktop.handler = { request ->
+            if (request.method != RemoteRequestMethod.SessionExport) fallback(this, request)
+            else {
+                assertEquals("s1", request.sessionId)
+                val next = "offset" in (request.payload as JsonObject)
+                assertEquals(buildJsonObject {
+                    put("format", "html")
+                    if (next) {
+                        put("snapshot", "snap")
+                        put("offset", first.length)
+                    }
+                }, request.payload)
+                respond(request.requestId, buildJsonObject {
+                    put("snapshot", "snap")
+                    put("offset", if (next) first.length else 0)
+                    put("total", first.length + tail.length)
+                    put("text", if (next) tail else first)
+                })
+            }
+        }
+        desktop.emit(RemoteEventName.DeviceStatus, status(true))
+        assertTrue(eventually { vm.state.value.link.desktop?.sessionExportHtml == true })
+        val chat = vm.exportHtml("s1")
+        assertEquals(first + second, chat.source)
+        assertEquals("A\n🦉 <img src=\"foo\"> &lt;\n[Image]\n", chat.preview("Image"))
+        assertFailsWith<ToolOutputException> { HtmlChatExport("<!doctype html><html><p>Hello</p></html>") }
+        assertFailsWith<ToolOutputException> { HtmlChatExport("<!doctype html><html><main>Content</html>") }
+        assertFailsWith<ToolOutputException> { HtmlChatExport("<!doctype html><html><main></main></html>") }
+        assertEquals("", HtmlChatExport("").preview("Image"))
+        tail = "</p>"
+        assertEquals(ToolOutputProblem.Unavailable, assertFailsWith<ToolOutputException> { vm.exportHtml("s1") }.problem)
+    }
+
+    @Test
+    fun sendsOnlyAdvertisedDesktopSettingsAndWaitsForTemplateApproval() = runTest(dispatcher) {
+        val (desktop, vm) = paired()
+        val client = vm.desktopSettings()
+        val fallback = desktop.handler
+        val methods = listOf(
+            RemoteRequestMethod.KnowledgeSettings, RemoteRequestMethod.AutomationNotifications, RemoteRequestMethod.DesktopIntegrations,
+        )
+        fun status(advertise: Boolean) = buildJsonObject {
+            put("deviceName", "Desk")
+            put("knowledge", true)
+            put("automations", true)
+            if (advertise) {
+                put("knowledgeSettings", true)
+                put("automationNotifications", true)
+                put("desktopIntegrations", true)
+            }
+        }
+        desktop.emit(RemoteEventName.DeviceStatus, status(false))
+        assertTrue(eventually { vm.state.value.link.desktop?.knowledge == true })
+        assertEquals(SettingsReply.Failed, client.notifications("job"))
+        assertEquals(SettingsReply.Failed, client.knowledge())
+        assertEquals(SettingsReply.Failed, client.integrations())
+        assertFalse(desktop.requests.any { it.method in methods })
+        desktop.handler = { request ->
+            when (request.method) {
+                RemoteRequestMethod.KnowledgeSettings -> {
+                    assertEquals(buildJsonObject { put("action", "get") }, request.payload)
+                    respond(request.requestId, buildJsonObject {
+                        put("status", "ready")
+                        putJsonObject("settings") {
+                            put("revision", "v1")
+                            put("enabled", true)
+                            put("intervalMinutes", 3)
+                            put("concurrency", 1)
+                            put("modelKey", "")
+                            put("reasoningLevel", "")
+                            putJsonArray("models") {}
+                        }
+                    })
+                }
+                RemoteRequestMethod.AutomationNotifications -> {
+                    assertEquals(buildJsonObject { put("action", "get"); put("id", "job") }, request.payload)
+                    kotlinx.coroutines.delay(45_000)
+                    respond(request.requestId, buildJsonObject { put("status", "cancelled") })
+                }
+                RemoteRequestMethod.DesktopIntegrations -> {
+                    assertEquals(buildJsonObject { put("action", "list") }, request.payload)
+                    respond(request.requestId, buildJsonObject {
+                        put("status", "ready")
+                        put("revision", "v2")
+                        putJsonArray("items") {}
+                    })
+                }
+                else -> fallback(this, request)
+            }
+        }
+        desktop.emit(RemoteEventName.DeviceStatus, status(true))
+        assertTrue(eventually { vm.state.value.link.desktop?.desktopIntegrations == true })
+        assertEquals("v1", (client.knowledge() as SettingsReply.Loaded).value.revision)
+        assertEquals("v2", (client.integrations() as SettingsReply.Loaded).value.revision)
+        assertEquals(SettingsReply.Cancelled, client.notifications("job"))
+        desktop.emit(RemoteEventName.DeviceStatus, status(false))
+        assertTrue(eventually { vm.state.value.link.desktop?.desktopIntegrations != true })
+        assertEquals(SettingsReply.Failed, client.knowledge())
+        assertEquals(3, desktop.requests.count { it.method in methods })
+    }
+
+    @Test
+    fun terminalApprovalPollingInputAndExitStayBoundToOneSessionAndApproval() = runTest(dispatcher) {
+        val (desktop, vm) = paired()
+        val fallback = desktop.handler
+        assertNull(vm.terminal("s1"))
+        fun status(control: Boolean) = buildJsonObject {
+            put("deviceName", "Desk")
+            put("sessionTerminal", true)
+            put("desktopControl", control)
+        }
+        desktop.emit(RemoteEventName.DeviceStatus, status(false))
+        assertTrue(eventually { vm.state.value.link.desktop?.sessionTerminal == true })
+        assertNull(vm.terminal("s1"))
+        desktop.emit(RemoteEventName.DeviceStatus, status(true))
+        assertTrue(eventually { vm.state.value.link.desktop?.canOpenTerminal == true })
+        val sent = mutableListOf<JsonObject>()
+        val releaseRead = CompletableDeferred<Unit>()
+        val releaseOpen = CompletableDeferred<Unit>()
+        var reads = 0
+        fun ready(version: Int, text: String? = null, exited: Boolean = false) = buildJsonObject {
+            put("status", "ready")
+            put("version", version)
+            put("backend", "local")
+            put("truncated", version >= 3)
+            put("resize", true)
+            put("exited", exited)
+            if (text != null) put("text", text)
+        }
+        desktop.handler = { request ->
+            if (request.method != RemoteRequestMethod.SessionTerminal) fallback(this, request)
+            else {
+                assertEquals("s1", request.sessionId)
+                val payload = request.payload as JsonObject
+                sent += payload
+                val reply = when (payload.getValue("action").jsonPrimitive.content) {
+                    "open" -> {
+                        assertEquals("80", payload.getValue("cols").jsonPrimitive.content)
+                        assertEquals("24", payload.getValue("rows").jsonPrimitive.content)
+                        if (sent.size == 1) kotlinx.coroutines.delay(40_000) else releaseOpen.await()
+                        ready(1, "Initial")
+                    }
+                    "read" -> {
+                        reads++
+                        if (reads == 1) {
+                            assertEquals("1", payload.getValue("version").jsonPrimitive.content)
+                            releaseRead.await()
+                            ready(2, "Stale")
+                        } else {
+                            assertEquals("5", payload.getValue("version").jsonPrimitive.content)
+                            ready(6, "Done", exited = true)
+                        }
+                    }
+                    "write" -> when (payload.getValue("data").jsonPrimitive.content) {
+                        "🦉\r" -> ready(3, "Fresh")
+                        "\u0003" -> ready(5, "")
+                        else -> error("Unexpected write")
+                    }
+                    "resize" -> {
+                        assertEquals("120", payload.getValue("cols").jsonPrimitive.content)
+                        assertEquals("24", payload.getValue("rows").jsonPrimitive.content)
+                        ready(4)
+                    }
+                    "close" -> buildJsonObject { put("status", "closed") }
+                    else -> error("Unexpected terminal action")
+                }
+                respond(request.requestId, reply)
+            }
+        }
+        val terminal = assertNotNull(vm.terminal("s1"))
+        assertTrue(sent.isEmpty())
+        terminal.open()
+        assertTrue(eventually { sent.isNotEmpty() })
+        assertEquals(TerminalPhase.Opening, terminal.state.value.phase)
+        assertFalse(terminal.write("early"))
+        assertTrue(eventually(43_000) { reads == 1 })
+        assertEquals("Initial", terminal.state.value.text)
+        assertFalse(terminal.write("🦉".repeat(2049)))
+        assertTrue(terminal.write("🦉\r"))
+        releaseRead.complete(Unit)
+        assertFalse(terminal.resize(160))
+        assertTrue(terminal.resize(120))
+        assertEquals(120, terminal.state.value.columns)
+        assertTrue(terminal.state.value.truncated)
+        assertEquals("Fresh", terminal.state.value.text)
+        assertTrue(terminal.write("\u0003"))
+        assertEquals("", terminal.state.value.text)
+        assertTrue(eventually { terminal.state.value.phase == TerminalPhase.Exited && sent.last()["action"]?.jsonPrimitive?.content == "close" })
+        assertEquals("Done", terminal.state.value.text)
+        assertFalse(terminal.write("late"))
+        terminal.close()
+        val first = sent.map { it.getValue("terminalId").jsonPrimitive.content }.distinct().single()
+        assertEquals(first, java.util.UUID.fromString(first).toString())
+        assertEquals(listOf("open", "read", "write", "resize", "write", "read", "close"), sent.map { it.getValue("action").jsonPrimitive.content })
+        val next = assertNotNull(vm.terminal("s1"))
+        next.open()
+        assertTrue(eventually { sent.size == 8 })
+        val second = sent.last().getValue("terminalId").jsonPrimitive.content
+        assertTrue(first != second)
+        next.close()
+        assertTrue(eventually { next.state.value.phase == TerminalPhase.Closed })
+        assertEquals(second, sent.last().getValue("terminalId").jsonPrimitive.content)
+        releaseOpen.complete(Unit)
+        kotlinx.coroutines.delay(1_000)
+        assertEquals(9, sent.size)
+        assertEquals(TerminalPhase.Closed, next.state.value.phase)
+    }
+
+    @Test
+    fun fetchesCurrentBranchDiagnosticsAndOnlyManagesSshWithDesktopPermission() = runTest(dispatcher) {
+        val (desktop, vm) = paired()
+        val fallback = desktop.handler
+        val settings = vm.desktopSettings()
+        fun status(allow: Boolean) = buildJsonObject {
+            put("deviceName", "Desk")
+            put("sessionDiagnostics", allow)
+            put("desktopSsh", true)
+            put("projectManagement", allow)
+        }
+        var invalid = false
+        desktop.handler = handler@{ request ->
+            val response = when (request.method) {
+                RemoteRequestMethod.SessionDiagnostics -> {
+                    assertEquals("s1", request.sessionId)
+                    assertEquals(buildJsonObject {}, request.payload)
+                    val count = if (invalid) 0 else 121
+                    Json.parseToJsonElement("""{
+                        "requests":[{"at":1,"provider":"desk","model":"chat","inputTokens":3,"outputTokens":4,"cacheRead":5,"cacheWrite":6,"stopReason":"stop"}],
+                        "tools":[{"at":2,"id":"t","name":"browser","status":"ok","durationMs":31}],
+                        "workflows":[{"id":"w","title":"Report","status":"running","done":2,"total":4}],
+                        "toolCount":$count,"requestCount":1,"workflowCount":1,"workflowsAvailable":true
+                    }""")
+                }
+                RemoteRequestMethod.DesktopSsh -> {
+                    assertNull(request.sessionId)
+                    val data = request.payload as JsonObject
+                    if (data.getValue("action").jsonPrimitive.content == "list") {
+                        assertEquals(buildJsonObject { put("action", "list") }, data)
+                        Json.parseToJsonElement("""{"status":"ready","revision":"one","hosts":[
+                            {"id":"h","target":"dev","status":"connected","label":"Dev","projectCount":0,"targetEditable":true}
+                        ],"forwards":[]}""")
+                    } else {
+                        assertEquals(Json.parseToJsonElement("""{"action":"addProject","revision":"one","hostId":"h","remotePath":"/work"}"""), data)
+                        kotlinx.coroutines.delay(45_000)
+                        Json.parseToJsonElement("""{"status":"changed"}""")
+                    }
+                }
+                else -> return@handler fallback(this, request)
+            }
+            respond(request.requestId, response)
+        }
+        desktop.emit(RemoteEventName.DeviceStatus, status(false))
+        assertTrue(eventually { vm.state.value.link.desktop?.desktopSsh == true })
+        assertNull(vm.diagnostics("s1"))
+        assertEquals(SettingsReply.Failed, settings.ssh())
+        assertFalse(desktop.requests.any { it.method == RemoteRequestMethod.DesktopSsh || it.method == RemoteRequestMethod.SessionDiagnostics })
+        desktop.emit(RemoteEventName.DeviceStatus, status(true))
+        assertTrue(eventually { vm.state.value.link.desktop?.canManageSsh == true })
+        val diagnostics = assertNotNull(vm.diagnostics("s1"))
+        assertEquals(121, diagnostics.toolCount)
+        assertEquals(31L, diagnostics.tools.single().durationMs)
+        assertEquals("Report", diagnostics.workflows.single().title)
+        assertEquals(5L, diagnostics.requests.single().cacheRead)
+        invalid = true
+        assertNull(vm.diagnostics("s1"))
+        val catalog = (settings.ssh() as SettingsReply.Loaded).value
+        assertEquals(SettingsReply.Changed, settings.changeSsh(catalog, SshAction.Project(catalog.hosts.single(), "/work")))
+        desktop.emit(RemoteEventName.DeviceStatus, status(false))
+        assertTrue(eventually { vm.state.value.link.desktop?.canManageSsh == false })
+        assertEquals(SettingsReply.Failed, settings.changeSsh(catalog, SshAction.Remove(catalog.hosts.single())))
+    }
 
     @Test
     fun searchesTheActiveSessionAndPagesThroughOlderHistoryToTheSelectedHit() =
@@ -835,6 +1223,7 @@ class WorkViewModelTest {
                 var restored = false
                 val local = assertNotNull(vm.startSession(start) { restored = true })
                 assertTrue(eventually { restored })
+                assertEquals(start.draft, vm.drafts.value[WorkViewModel.NEW_SESSION_DRAFT])
                 assertEquals(start, vm.takeFailedStart())
                 assertEquals(local, vm.state.value.resolve(local))
                 assertEquals(MirrorError.AgentUnavailable, vm.state.value.lastError)
@@ -862,6 +1251,84 @@ class WorkViewModelTest {
             assertNull(vm.drafts.value[localId], "the draft kept under the chat's own id is the one cleared")
             assertTrue(eventually { desktop.requests.count { it.method == RemoteRequestMethod.SessionPrompt } == 2 })
             assertEquals(vm.state.value.resolve(localId), desktop.requests.last { it.method == RemoteRequestMethod.SessionPrompt }.sessionId)
+        }
+
+    @Test
+    fun anImmediatelyRejectedShareDoesNotOpenAnAlreadyFailedChat() =
+        runTest(dispatcher) {
+            val desktop = FakeDesktop(backgroundScope)
+            val mirror = DesktopMirror(
+                MirrorPlatform(MapSettings(), SettingsSecretStore(MapSettings()), MemorySessionCache(), desktop.createTransport, "Pixel", { testScheduler.currentTime }),
+                backgroundScope + UnconfinedTestDispatcher(testScheduler),
+            ).also { it.start() }
+            assertTrue(mirror.pairWithCode(desktop.invite()))
+            assertTrue(eventually { mirror.state.value.online })
+            val vm = WorkViewModel(mirror)
+            val file = PromptAttachment(AttachmentKind.File, "report.pdf", "application/pdf", ByteArray(RemoteApi.MAX_UPLOAD_BYTES + 1))
+            assertTrue(vm.importShare(IncomingShare("Read", listOf(file)), desktop.identityKey))
+            val key = WorkViewModel.NEW_SESSION_DRAFT
+            val draft = requireNotNull(vm.drafts.value[key])
+            val start = NewSessionStart(draft, ProjectScope.Conversations(), ModelChoice())
+            assertNull(vm.startSession(start) {})
+            assertEquals(MirrorError.DesktopUpdateRequired, vm.state.value.lastError)
+            assertEquals(draft, vm.drafts.value[key])
+            assertTrue(desktop.requests.none { it.method == RemoteRequestMethod.SessionCreate })
+        }
+
+    @Test
+    fun aFailedStartRestoresBeforeShareImportAndOverflowLeavesTheWholeDraftIntact() =
+        runTest(dispatcher) {
+            val (desktop, vm) = paired()
+            val fallback = desktop.handler
+            desktop.handler = { request ->
+                if (request.method == RemoteRequestMethod.SessionCreate) fail(request.requestId, RemoteErrorCode.Busy, "busy")
+                else fallback(this, request)
+            }
+            val key = WorkViewModel.NEW_SESSION_DRAFT
+            val original = PromptDraft("Review", List(PromptDraft.MAX_ATTACHMENTS) {
+                PromptAttachment(AttachmentKind.File, "file-$it.txt", "text/plain", byteArrayOf(1))
+            })
+            val start = NewSessionStart(original, ProjectScope.Project("/code/astravia"), ModelChoice("zai/glm-5", "max"))
+            var failed = false
+            vm.setDraft(key, original)
+            assertNotNull(vm.startSession(start) { failed = true })
+            assertTrue(eventually { failed })
+            val file = PromptAttachment(AttachmentKind.File, "latest.txt", "text/plain", byteArrayOf(2))
+            val share = IncomingShare("Also this", listOf(file))
+            assertFalse(vm.importShare(share, desktop.identityKey))
+            assertEquals(original, vm.drafts.value[key])
+            vm.setDraft(key, original.removing(original.attachments.first().id))
+            assertTrue(vm.importShare(share, desktop.identityKey))
+            val expected = PromptDraft("Review\nAlso this", original.attachments.drop(1) + file)
+            assertEquals(expected, vm.drafts.value[key])
+            assertEquals(start.copy(draft = expected), vm.takeFailedStart())
+            assertNull(vm.takeFailedStart())
+        }
+
+    @Test
+    fun aLateStartFailureDoesNotReplaceNewEditsOrAReceivedShare() =
+        runTest(dispatcher) {
+            val (desktop, vm) = paired()
+            val fallback = desktop.handler
+            val resume = CompletableDeferred<Unit>()
+            desktop.handler = { request ->
+                if (request.method == RemoteRequestMethod.SessionCreate) {
+                    resume.await()
+                    fail(request.requestId, RemoteErrorCode.Busy, "busy")
+                } else fallback(this, request)
+            }
+            val key = WorkViewModel.NEW_SESSION_DRAFT
+            val start = NewSessionStart(PromptDraft("Original"), ProjectScope.Conversations(), ModelChoice())
+            var failed = false
+            assertNotNull(vm.startSession(start) { failed = true })
+            assertTrue(eventually { desktop.requests.any { it.method == RemoteRequestMethod.SessionCreate } })
+            vm.setDraft(key, PromptDraft("New text"))
+            val file = PromptAttachment(AttachmentKind.File, "new.md", "text/markdown", byteArrayOf(3))
+            assertTrue(vm.importShare(IncomingShare("Shared", listOf(file)), desktop.identityKey))
+            resume.complete(Unit)
+            assertTrue(eventually { failed })
+            assertEquals(PromptDraft("New text\nShared", listOf(file)), vm.drafts.value[key])
+            assertNull(vm.takeFailedStart())
         }
 
     @Test

@@ -32,6 +32,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -40,7 +41,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import org.jetbrains.compose.resources.stringResource
 import org.astravia.android.domain.cloud.CloudReasoningEffort
+import org.astravia.android.domain.cloud.CloudServerChange
 import org.astravia.android.domain.cloud.CloudState
+import org.astravia.android.app.showSchedulePush
+import org.astravia.android.ui.LocalAppContainer
+import org.astravia.android.ui.cloud.SchedulePushOption
 import org.astravia.android.domain.cloud.DEFAULT_CLOUD_SERVER_URL
 import org.astravia.android.resources.Res
 import org.astravia.android.resources.back
@@ -66,6 +71,9 @@ import org.astravia.android.resources.cloud_agent_reasoning_header
 import org.astravia.android.resources.cloud_agent_saved
 import org.astravia.android.resources.cloud_agent_server_header
 import org.astravia.android.resources.cloud_agent_server_reset
+import org.astravia.android.resources.cloud_agent_server_switch_confirm
+import org.astravia.android.resources.cloud_agent_server_switch_message
+import org.astravia.android.resources.cloud_agent_server_switch_title
 import org.astravia.android.resources.cloud_agent_system_prompt_header
 import org.astravia.android.resources.cloud_agent_system_prompt_hint
 import org.astravia.android.resources.cloud_chat_market_skills
@@ -74,6 +82,7 @@ import org.astravia.android.resources.cloud_model_auto_selected
 import org.astravia.android.resources.cloud_settings_agent_title
 import org.astravia.android.resources.save
 import org.astravia.android.ui.cloud.CloudCategorizedModelPickerSheet
+import org.astravia.android.ui.components.AstraviaConfirmDialog
 import org.astravia.android.ui.design.GlassCapsuleButton
 import org.astravia.android.ui.design.GlassCircleButton
 import org.astravia.android.ui.design.form.FormMetrics
@@ -95,12 +104,37 @@ fun CloudAgentSettingsScreen(
     onReasoningEffort: (CloudReasoningEffort) -> Unit,
     onAutoExpandThinking: (Boolean) -> Unit,
     onDefaultSystemPrompt: (String) -> Unit,
-    onServerUrl: (String) -> Unit,
+    onChangeServer: (CloudServerChange, Boolean) -> Boolean,
 ) {
     var systemPrompt by remember(state.defaultSystemPrompt) { mutableStateOf(state.defaultSystemPrompt) }
     var serverInput by remember(state.serverUrl) { mutableStateOf(state.serverUrl) }
     var savedBanner by remember { mutableStateOf(false) }
     var pickingCategory by remember { mutableStateOf<String?>(null) }
+
+    var pendingServer by remember(state.serverUrl, state.authenticated, state.user?.id) { mutableStateOf<CloudServerChange?>(null) }
+
+    fun applyServer(change: CloudServerChange, confirmed: Boolean) {
+        savedBanner = onChangeServer(change, confirmed)
+        if (savedBanner) serverInput = change.target
+    }
+
+    fun requestServer(input: String) {
+        val change = CloudServerChange(state, input)
+        if (change.requiresSignOut) pendingServer = change else applyServer(change, confirmed = false)
+    }
+
+    pendingServer?.let { change ->
+        AstraviaConfirmDialog(
+            title = stringResource(Res.string.cloud_agent_server_switch_title),
+            message = stringResource(Res.string.cloud_agent_server_switch_message, change.target),
+            confirmLabel = stringResource(Res.string.cloud_agent_server_switch_confirm),
+            onConfirm = {
+                pendingServer = null
+                applyServer(change, confirmed = true)
+            },
+            onDismiss = { pendingServer = null },
+        )
+    }
 
     val presets =
         listOf(
@@ -140,6 +174,7 @@ fun CloudAgentSettingsScreen(
                 }
             }
 
+            if (state.showSchedulePush) SchedulePushOption(state, LocalAppContainer.current.schedulePush)
             Section(header = stringResource(Res.string.cloud_agent_reasoning_header)) {
                 picker(
                     listOf(
@@ -324,24 +359,18 @@ fun CloudAgentSettingsScreen(
                             },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().testTag("agent.server.url"),
                         )
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             TextButton(
-                                onClick = {
-                                    serverInput = DEFAULT_CLOUD_SERVER_URL
-                                    onServerUrl(DEFAULT_CLOUD_SERVER_URL)
-                                    savedBanner = true
-                                },
+                                onClick = { requestServer(DEFAULT_CLOUD_SERVER_URL) },
                             ) { Text(stringResource(Res.string.cloud_agent_server_reset)) }
                             GlassCapsuleButton(
                                 text = stringResource(Res.string.save),
                                 prominent = true,
                                 enabled = serverInput.trim().startsWith("http"),
-                                onClick = {
-                                    onServerUrl(serverInput.trim())
-                                    savedBanner = true
-                                },
+                                tag = "agent.server.save",
+                                onClick = { requestServer(serverInput) },
                             )
                         }
                     }

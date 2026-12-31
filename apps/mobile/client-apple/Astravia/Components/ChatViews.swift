@@ -17,22 +17,34 @@ struct UserBubble: View {
 				.accessibilityIdentifier("bubble.skills")
 			}
 			if !attachments.isEmpty {
-				HStack(spacing: 6) {
-					ForEach(Array(attachments.enumerated()), id: \.offset) { _, attachment in
-						Label(attachment.name, systemImage: attachment.kind == .image ? "photo" : "doc")
-							.font(.caption)
-							.lineLimit(1)
-							.padding(.horizontal, 10)
-							.padding(.vertical, 6)
-							.background(Theme.card2, in: .capsule)
+				ScrollView(.horizontal) {
+					HStack(spacing: 6) {
+						ForEach(Array(attachments.enumerated()), id: \.offset) { _, attachment in
+							Label(attachment.name.isEmpty ? L10n.Chat.mediaImage : attachment.name, systemImage: icon(attachment.kind))
+								.font(.caption)
+								.lineLimit(1)
+								.padding(.horizontal, 10)
+								.padding(.vertical, 6)
+								.background(Theme.card2, in: .capsule)
+						}
 					}
 				}
-				.frame(maxWidth: .infinity, alignment: .trailing)
+				.defaultScrollAnchor(.trailing, for: .alignment)
+				.scrollBounceBehavior(.basedOnSize, axes: .horizontal)
 				.accessibilityIdentifier("bubble.attachments")
 			}
 			if !words.isEmpty { bubble(words) }
 		}
 		.padding(.bottom, 16)
+	}
+
+	private func icon(_ kind: VersionMaterial.Kind) -> String {
+		switch kind {
+		case .file: "doc"
+		case .directory: "folder"
+		case .image: "photo"
+		case .reference: "link"
+		}
 	}
 
 	private func bubble(_ text: String) -> some View {

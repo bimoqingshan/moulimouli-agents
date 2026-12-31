@@ -18,9 +18,13 @@ export type {
 	RemoteAutomationUpdateRequest,
 	RemoteBackgroundTask,
 	RemoteBatchAction,
+	RemoteBatchConfiguration,
 	RemoteBatchCreateRequest,
 	RemoteBatchProjectSummary,
+	RemoteBatchRecovery,
+	RemoteBatchRevision,
 	RemoteBatchTaskItem,
+	RemoteBatchUpdateRequest,
 	RemoteDevicePaired,
 	RemoteDeviceStatus,
 	RemoteDiagnosticsSnapshot,
@@ -86,20 +90,25 @@ export type {
 	RemoteSessionQueue,
 	RemoteSessionQueueAction,
 	RemoteSessionQueueEntry,
+	RemoteSessionSearchRequest,
 	RemoteSessionSearchResult,
 	RemoteSessionState,
 	RemoteSessionStatus,
 	RemoteSessionSummary,
+	RemoteSessionTagRequest,
+	RemoteSessionTags,
 	RemoteSessionWorktree,
 	RemoteSkillOption,
 	RemoteSpace,
 	RemoteSpaceIcon,
 	RemoteTeamActivity,
 	RemoteTeamCatalogResponse,
+	RemoteTeamManagementRequest,
 	RemoteTeamMemberChange,
 	RemoteTeamMemberSummary,
 	RemoteTeamMembersRequest,
 	RemoteTeamMessage,
+	RemoteTeamMessageMention,
 	RemoteTeamSessionSnapshot,
 	RemoteTeamSessionSummary,
 	RemoteTeamSummary,
@@ -182,6 +191,18 @@ export {
 	toBase64Url,
 	verificationCode,
 } from "./crypto.js";
+export type {
+	RemoteAutomationNotifications,
+	RemoteAutomationNotificationsRequest,
+	RemoteAutomationNotificationsResult,
+	RemoteIntegrationItem,
+	RemoteIntegrationRequest,
+	RemoteIntegrationResult,
+	RemoteKnowledgeSettings,
+	RemoteKnowledgeSettingsRequest,
+	RemoteKnowledgeSettingsResult,
+} from "./desktop-settings.js";
+export type { RemoteSshForward, RemoteSshHost, RemoteSshRequest, RemoteSshResult } from "./desktop-ssh.js";
 export type { RemoteEventJournalOptions } from "./event-journal.js";
 export { RemoteEventJournal } from "./event-journal.js";
 export { FakeRelay } from "./fake-relay.js";
@@ -230,6 +251,7 @@ export {
 	parseRemoteFrame,
 	RemoteProtocolError,
 } from "./protocol.js";
+export type { RemoteSessionDiagnostics, RemoteTerminalRequest, RemoteTerminalResult } from "./session-development.js";
 export type {
 	RemoteAck,
 	RemoteCapabilities,

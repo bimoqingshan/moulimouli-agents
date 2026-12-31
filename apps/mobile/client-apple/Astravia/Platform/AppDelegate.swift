@@ -50,10 +50,12 @@ final class QuickActions {
 final class AppDelegate: NSObject, UIApplicationDelegate {
 	func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken token: Data) {
 		DesktopPush.shared.receive(token)
+		SchedulePushRegistration.shared.receive(token)
 	}
 
 	func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
 		DesktopPush.shared.registrationFailed()
+		SchedulePushRegistration.shared.registrationFailed()
 	}
 
 	func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {

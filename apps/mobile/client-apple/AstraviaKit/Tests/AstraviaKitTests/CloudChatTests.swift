@@ -3,15 +3,49 @@ import Testing
 @testable import AstraviaKit
 
 @MainActor
-private final class FakeCloudAPI: CloudAPI {
+final class FakeCloudAPI: CloudAPI {
 	var failFirstFetchMe = false
 	var refreshCount = 0
 	var appended: [CloudMessage] = []
 	var created: [CloudConversationSummary] = []
+	var workspaces: [CloudWorkspace]?
+	var workspaceFiles = false
+	var workspaceGit = false
+	var workspaceRun = false
+	var workspaceSchedules = false
+	var workspaceSchedulePush = false
+	var schedulePushAPI: URLSessionCloudAPI?
+	var beforeSchedulePushWrite: (() async -> Void)?
+	var schedulePushEvents: [String] = []
+	var schedulePushFailure: CloudAPIError?
+	var scheduleDelivery = true
+	var scheduleEnabled = false
+	var scheduleUnread: [String: Int] = [:]
+	var scheduleAPI: URLSessionCloudAPI?
+	var beforeScheduleList: (() async -> Void)?
+	var schedulesBlockRemoval = false
+	var scriptHandler: ((CloudProjectFile, String, [CloudProjectFile]) async throws -> CloudScriptResult)?
+	var gitHistory: [CloudGitCommit] = []
+	var gitSnapshot = "first"
+	var deleteGitConfirmed = false
+	var projectDocuments: [CloudProjectDocument] = []
+	var cloudAssets: [CloudResourceAsset] = []
+	var beforeFiles: (() async -> Void)?
+	var lastUploadChat: String?
+	var lastRunWorkspaceId: String?
+	var legacyRuns = 0
+	var userId = 1
+	var listHandler: ((String?, Int) async throws -> CloudConversationPage)?
+	var beforeCreation: (() async -> Void)?
+	var beforeDetail: (() async throws -> Void)?
+	var submittedMessages: [CloudMessage] = []
 	var lastSystemPrompt = ""
 	var lastReasoningEffort: CloudReasoningEffort = .auto
 	var lastAgentMode: CloudAgentMode?
 	var lastTruncatedFromId: String?
+	var lastForkedFromId: String?
+	var beforeFork: (() async throws -> Void)?
+	var cancelFails = false
 	var simulateAgent404 = false
 	var agentEventsToEmit: [CloudAgentEvent] = []
 	var pollSequence: [CloudMediaTaskPollResult] = []
@@ -57,14 +91,18 @@ private final class FakeCloudAPI: CloudAPI {
 		pushEvents.append("remove \(route)")
 	}
 
-	func logout(serverUrl: String, accessToken: String, refreshToken: String?) async { pushEvents.append("logout") }
+	var logoutServers: [String] = []
+	func logout(serverUrl: String, accessToken: String, refreshToken: String?) async {
+		logoutServers.append(serverUrl)
+		pushEvents.append("logout")
+	}
 
 	func fetchMe(serverUrl: String, accessToken: String) async throws -> CloudUser {
 		if failFirstFetchMe && accessToken == "a1" {
 			failFirstFetchMe = false
 			throw CloudAPIError(statusCode: 401, code: 40100, message: "expired")
 		}
-		return CloudUser(id: 1, username: "alice", nickname: "Alice")
+		return CloudUser(id: userId, username: "alice", nickname: "Alice")
 	}
 
 	func updateProfile(serverUrl: String, accessToken: String, nickname: String) async throws -> CloudUser {
@@ -97,10 +135,11 @@ private final class FakeCloudAPI: CloudAPI {
 	var beforeUpload: (() async -> Void)?
 
 	func uploadCloudAsset(serverUrl: String, accessToken: String, conversationId: String?, kind: String, name: String, mimeType: String, data: Data) async throws -> CloudUploadedAsset {
+		lastUploadChat = conversationId
 		await beforeUpload?()
 		if uploadFails { throw CloudAPIError(statusCode: 503, code: 503, message: "Offline") }
 		uploaded.append(data)
-		return CloudUploadedAsset(id: "asset-\(uploaded.count)", kind: kind, name: name, mimeType: mimeType, sizeBytes: Int64(data.count), assetUrl: "",
+		return CloudUploadedAsset(id: workspaceFiles ? "casset_\(uploaded.count)" : "asset-\(uploaded.count)", kind: kind, name: name, mimeType: mimeType, sizeBytes: Int64(data.count), assetUrl: "",
 			textContent: extractedText, textStatus: extractedText.isEmpty ? "" : "partial")
 	}
 
@@ -126,20 +165,52 @@ private final class FakeCloudAPI: CloudAPI {
 		return CloudAttachment(kind: "image", name: "generated.png", mimeType: "image/png", dataUrl: "data:image/png;base64,AA==")
 	}
 
-	func listConversations(serverUrl: String, accessToken: String) async throws -> [CloudConversationSummary] { created }
+	func listConversations(serverUrl: String, accessToken: String, workspaceId: String?, offset: Int) async throws -> CloudConversationPage {
+		if let listHandler { return try await listHandler(workspaceId, offset) }
+		let rows = created.filter { workspaceId == nil || $0.workspaceId == workspaceId }
+		return CloudConversationPage(conversations: Array(rows.dropFirst(offset).prefix(50)), workspaces: workspaces,
+		                             workspaceFiles: workspaceFiles, workspaceGit: workspaceGit, workspaceRun: workspaceRun,
+		                             workspaceSchedules: workspaceSchedules, scheduleEnabled: scheduleEnabled,
+		                             scheduleUnread: scheduleUnread, workspaceSchedulePush: workspaceSchedulePush)
+	}
 
-	func createConversation(serverUrl: String, accessToken: String, model: String, title: String, systemPrompt: String) async throws -> CloudConversationSummary {
-		let c = CloudConversationSummary(id: "c\(created.count + 1)", title: title, model: model)
+	func saveWorkspace(serverUrl: String, accessToken: String, workspace: CloudWorkspace?, draft: CloudWorkspaceDraft) async throws -> CloudWorkspace {
+		let id = workspace?.id ?? "w\((workspaces?.count ?? 0) + 1)"
+		let saved = CloudWorkspace(id: id, name: draft.normalizedName, instructions: draft.instructions, revision: (workspace?.revision ?? 0) + 1, createdAt: 1, updatedAt: 2)
+		workspaces?.removeAll { $0.id == id }
+		workspaces?.append(saved)
+		return saved
+	}
+
+	func deleteWorkspace(serverUrl: String, accessToken: String, workspace: CloudWorkspace, deleteFiles: Bool, deleteGit: Bool) async throws {
+		if schedulesBlockRemoval { throw CloudAPIError(statusCode: 409, code: 40905, message: "Conflict") }
+		deleteGitConfirmed = deleteGit && deleteFiles
+		workspaces?.removeAll { $0.id == workspace.id }
+		for idx in created.indices where created[idx].workspaceId == workspace.id { created[idx].workspaceId = nil }
+	}
+
+	func moveConversation(serverUrl: String, accessToken: String, conversation: CloudConversationSummary, to workspaceId: String?) async throws -> CloudConversationSummary {
+		guard let idx = created.firstIndex(where: { $0.id == conversation.id }), created[idx].workspaceId == conversation.workspaceId else {
+			throw CloudAPIError(statusCode: 409, code: 40900, message: "moved")
+		}
+		created[idx].workspaceId = workspaceId
+		return created[idx]
+	}
+
+	func createConversation(serverUrl: String, accessToken: String, model: String, title: String, systemPrompt: String, workspaceId: String?) async throws -> CloudConversationSummary {
+		await beforeCreation?()
+		let c = CloudConversationSummary(id: "c\(created.count + 1)", workspaceId: workspaceId, title: title, model: model, systemPrompt: systemPrompt)
 		created.append(c)
 		return c
 	}
 
 	func getConversation(serverUrl: String, accessToken: String, conversationId: String) async throws -> (CloudConversationSummary, [CloudMessage]) {
-		(created.first!, appended)
+		try await beforeDetail?()
+		return (created.first(where: { $0.id == conversationId })!, appended)
 	}
 
 	func updateConversation(serverUrl: String, accessToken: String, conversationId: String, title: String?, model: String?, systemPrompt: String?, pinned: Bool?) async throws -> CloudConversationSummary {
-		var c = created.first!
+		var c = created.first(where: { $0.id == conversationId })!
 		if let title { c.title = title }
 		if let model { c.model = model }
 		if let systemPrompt { c.systemPrompt = systemPrompt }
@@ -153,7 +224,7 @@ private final class FakeCloudAPI: CloudAPI {
 
 	func appendMessages(serverUrl: String, accessToken: String, conversationId: String, messages: [CloudMessage]) async throws -> (CloudConversationSummary, [CloudMessage]) {
 		appended.append(contentsOf: messages)
-		var c = created.first!
+		var c = created.first(where: { $0.id == conversationId })!
 		c.messageCount = appended.count
 		return (c, messages)
 	}
@@ -166,6 +237,23 @@ private final class FakeCloudAPI: CloudAPI {
 		var c = created.first!
 		c.messageCount = appended.count
 		return c
+	}
+
+	func forkConversation(serverUrl: String, accessToken: String, conversationId: String, fromMessageId: String) async throws -> (CloudConversationSummary, [CloudMessage]) {
+		lastForkedFromId = fromMessageId
+		try await beforeFork?()
+		let history = appended.filter { $0.conversationId == conversationId }
+		guard let source = created.first(where: { $0.id == conversationId }),
+		      let index = history.firstIndex(where: { $0.id == fromMessageId }) else { throw CloudWorkspaceIssue.invalidResponse }
+		let branch = CloudConversationSummary(id: "fork-\(created.count + 1)", workspaceId: source.workspaceId, title: source.title, model: source.model, systemPrompt: source.systemPrompt)
+		created.append(branch)
+		let messages = history[..<index].enumerated().map { offset, message in
+			var copy = message
+			copy.id = "\(branch.id)-\(offset)"
+			copy.conversationId = branch.id
+			return copy
+		}
+		return (branch, Array(messages))
 	}
 
 	func listOnlineDesktops(serverUrl: String, accessToken: String) async throws -> [CloudOnlineDesktop] { [] }
@@ -188,6 +276,7 @@ private final class FakeCloudAPI: CloudAPI {
 		onDelta: @MainActor (String) -> Void,
 		onReasoningDelta: @MainActor (String) -> Void
 	) async throws {
+		legacyRuns += 1
 		lastSystemPrompt = systemPrompt
 		lastReasoningEffort = reasoningEffort
 		onReasoningDelta("think")
@@ -198,11 +287,19 @@ private final class FakeCloudAPI: CloudAPI {
 	var agentStreamHandler: ((_ conversationId: String?, _ userMessageId: String, _ assistantMessageId: String, _ onEvent: @MainActor (CloudAgentEvent) -> Void) async throws -> Void)?
 	var lastUserMessageId: String = ""
 	var lastAssistantMessageId: String = ""
+	var cancelledAssistantIds: [String] = []
+
+	func cancelCloudAgentRun(serverUrl: String, accessToken: String, assistantMessageId: String) async throws -> String {
+		cancelledAssistantIds.append(assistantMessageId)
+		if cancelFails { throw URLError(.notConnectedToInternet) }
+		return "cancelled"
+	}
 
 	func streamCloudAgentRun(
 		serverUrl: String,
 		accessToken: String,
 		conversationId: String?,
+		workspaceId: String?,
 		model: String,
 		mode: CloudAgentMode,
 		messages: [CloudMessage],
@@ -217,6 +314,8 @@ private final class FakeCloudAPI: CloudAPI {
 		lastSystemPrompt = systemPrompt
 		lastReasoningEffort = reasoningEffort
 		sentFiles = messages.last?.attachments ?? []
+		submittedMessages = messages
+		lastRunWorkspaceId = workspaceId
 		lastAgentMode = mode
 		lastUserMessageId = userMessageId
 		lastAssistantMessageId = assistantMessageId
@@ -281,6 +380,81 @@ struct CloudChatTests {
 			try? await Task.sleep(for: .milliseconds(10))
 			elapsed += 10
 		}
+	}
+
+	@Test func changingServerAfterImportOnlyClearsTheSharedDraftOnConfirmation() async throws {
+		let api = FakeCloudAPI()
+		let settings = MemoryKeyValueStore()
+		let secrets = MemoryKeyValueStore()
+		let chat = CloudChatModel(settings: settings, secrets: secrets, api: api)
+		let original = "https://chat.example.test"
+		#expect(chat.updateServerUrl(original + "/") == nil)
+		#expect(chat.serverUrl == original)
+		_ = try await chat.login(username: "alice", password: "test")
+		let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+		defer { try? FileManager.default.removeItem(at: root) }
+		let inbox = SharedDraftInbox(root: root)
+		let writer = try SharedDraftInbox.Writer(inbox: inbox)
+		try writer.append(text: "Shared")
+		try writer.append(data: Data([1]), name: "report.txt", mimeType: "text/plain", kind: .file)
+		try writer.save()
+		let entry = try #require(try inbox.next())
+		let shared = try await inbox.load(entry)
+		chat.setDraftText("Keep")
+		try chat.mergeSharedDraft(shared)
+		try inbox.remove(entry)
+
+		#expect(chat.updateServerUrl("  \(original)/// ") == nil)
+		// Cancel Reset by dismissing the review, just as the settings sheet does.
+		do {
+			let reset = try #require(chat.updateServerUrl(defaultCloudServerUrl))
+			#expect(reset.destination == defaultCloudServerUrl)
+		}
+		#expect(chat.authenticated && chat.serverUrl == original)
+		#expect(settings.get(CloudChatModel.serverUrlKey) == original)
+		#expect(chat.draftText == "Keep\nShared" && chat.draftAttachments.map(\.name) == ["report.txt"])
+		#expect(api.logoutServers.isEmpty)
+
+		let change = try #require(chat.updateServerUrl("https://other.example.test/"))
+		#expect(chat.confirmServerChange(change))
+		#expect(!chat.authenticated && chat.user == nil)
+		#expect(chat.draftText.isEmpty && chat.draftAttachments.isEmpty)
+		#expect(settings.get(CloudChatModel.draftTextKey) == nil)
+		#expect(secrets.get(CloudChatModel.accessTokenKey) == nil)
+		#expect(secrets.get(CloudChatModel.refreshTokenKey) == nil)
+		#expect(chat.serverUrl == "https://other.example.test")
+		#expect(settings.get(CloudChatModel.serverUrlKey) == chat.serverUrl)
+		await waitUntil { !api.logoutServers.isEmpty }
+		#expect(api.logoutServers == [original])
+	}
+
+	@Test func oldServerConfirmationCannotSignOutAReplacementSession() async throws {
+		let api = FakeCloudAPI()
+		let chat = CloudChatModel(settings: MemoryKeyValueStore(), secrets: MemoryKeyValueStore(), api: api)
+		_ = try await chat.login(username: "alice", password: "test")
+		let original = chat.serverUrl
+		let change = try #require(chat.updateServerUrl("https://other.example.test"))
+		chat.signOut()
+		_ = try await chat.login(username: "alice", password: "test")
+		try chat.mergeSharedDraft(PromptDraft(text: "New account draft"))
+		#expect(!chat.confirmServerChange(change))
+		#expect(chat.authenticated && chat.serverUrl == original && chat.draftText == "New account draft")
+	}
+
+	@Test func mergeSharedDraftPreservesExistingContentAndNeverSends() async throws {
+		let api = FakeCloudAPI()
+		let chat = CloudChatModel(settings: MemoryKeyValueStore(), secrets: MemoryKeyValueStore(), api: api)
+		let file = PromptAttachment(kind: .file, name: "report.txt", mimeType: "text/plain", data: Data([1]))
+		let shared = PromptDraft(text: "hello", attachments: [file])
+		#expect(throws: CocoaError.self) { try chat.mergeSharedDraft(shared) }
+		_ = try await chat.login(username: "alice", password: "secret")
+		chat.setDraftText("keep")
+		try chat.mergeSharedDraft(shared)
+		#expect(chat.draftText == "keep\nhello" && chat.draftAttachments.map(\.name) == ["report.txt"])
+		let overflow = PromptDraft(text: "extra", attachments: Array(repeating: file, count: CloudDraftAttachment.maxCount))
+		#expect(throws: PromptAttachmentError.tooMany) { try chat.mergeSharedDraft(overflow) }
+		#expect(chat.draftText == "keep\nhello" && chat.draftAttachments.count == 1)
+		#expect(chat.messages.isEmpty && api.uploaded.isEmpty)
 	}
 
 	@Test func firstSendKeepsDraftUntilModelsAndUploadsAreReady() async throws {
@@ -580,8 +754,10 @@ struct CloudChatTests {
 		let userId = model.messages.first!.id
 		let assistantId = model.messages.last!.id
 		model.regenerateFrom(assistantId)
-		await waitUntil { api.lastTruncatedFromId == userId && !model.streaming }
-		#expect(api.lastTruncatedFromId == userId)
+		await waitUntil { api.lastForkedFromId == userId && !model.streaming }
+		#expect(api.lastForkedFromId == userId)
+		#expect(api.lastTruncatedFromId == nil)
+		#expect(api.created.contains { $0.id.hasPrefix("fork-") })
 
 		let md = model.exportConversationMarkdown()
 		#expect(md.contains("## User"))
@@ -591,8 +767,9 @@ struct CloudChatTests {
 
 	@Test func cachesConversationsPersistsDraftAndGeneratesImages() async throws {
 		let settings = MemoryKeyValueStore()
+		let secrets = MemoryKeyValueStore()
 		let api = FakeCloudAPI()
-		let model = CloudChatModel(settings: settings, secrets: MemoryKeyValueStore(), api: api)
+		let model = CloudChatModel(settings: settings, secrets: secrets, api: api)
 		_ = try await model.login(username: "alice", password: "secret")
 		await waitUntil { model.selectedModelId == "gpt-4o-mini" && !model.marketSkills.isEmpty }
 
@@ -602,9 +779,18 @@ struct CloudChatTests {
 		await waitUntil { !model.streaming && api.getAppendedCount() == 2 }
 		#expect(model.messages.last?.attachments.first?.kind == "image")
 
-		let reloaded = CloudChatModel(settings: settings, secrets: MemoryKeyValueStore(), api: api)
+		api.listHandler = { _, _ in throw URLError(.notConnectedToInternet) }
+		let reloaded = CloudChatModel(settings: settings, secrets: secrets, api: api)
+		#expect(reloaded.conversations.isEmpty)
+		reloaded.start()
+		await waitUntil { reloaded.conversationListFailed }
 		#expect(reloaded.draftText == "ios draft")
 		#expect(reloaded.conversations.count == 1)
+		api.userId = 2
+		let other = CloudChatModel(settings: settings, secrets: secrets, api: api)
+		other.start()
+		await waitUntil { other.conversationListFailed }
+		#expect(other.conversations.isEmpty)
 	}
 
 	@Test func currencyFormattingMatchesCnyWalletDisplay() {
@@ -666,6 +852,105 @@ struct CloudChatTests {
 		model.sendMessage("Legacy hello")
 		await waitUntil { !model.streaming && api.getAppendedCount() == 4 }
 		#expect(model.messages.last?.content == "Hello iOS")
+	}
+
+	@Test func editingBranchesFromTheSelectedPromptAndPreservesTheOriginalAfterFailure() async throws {
+		let api = FakeCloudAPI()
+		let model = CloudChatModel(settings: MemoryKeyValueStore(), secrets: MemoryKeyValueStore(), api: api)
+		_ = try await model.login(username: "alice", password: "secret")
+		await waitUntil { model.videoModels.count == 1 }
+		model.sendMessage("First")
+		await waitUntil { !model.streaming }
+		model.sendMessage("Second")
+		await waitUntil { !model.streaming }
+		let sourceId = try #require(model.activeConversationId)
+		let original = model.messages
+		let second = try #require(original.last(where: { $0.role == "user" }))
+		api.beforeFork = { throw URLError(.notConnectedToInternet) }
+		model.editAndResend(messageId: second.id, newText: "Edited")
+		await waitUntil { !model.loadingMessages }
+		#expect(model.error == L10n.Cloud.forkFailed)
+		#expect(model.activeConversationId == sourceId)
+		#expect(model.messages == original)
+		api.beforeFork = nil
+		model.editAndResend(messageId: second.id, newText: "Edited")
+		model.editAndResend(messageId: second.id, newText: "Duplicate")
+		#expect(!model.sendMessage("Concurrent"))
+		await waitUntil { !model.loadingMessages && !model.streaming }
+		#expect(api.created.count == 2)
+		#expect(model.activeConversationId != sourceId)
+		#expect(model.messages.filter { $0.role == "user" }.map(\.content) == ["First", "Edited"])
+		#expect(api.submittedMessages.first?.id != original.first?.id)
+		#expect(api.appended.filter { $0.conversationId == sourceId }.map(\.id) == original.map(\.id))
+	}
+
+	@Test func stoppingCloudAgentCancelsTheServerRun() async throws {
+		let api = FakeCloudAPI()
+		let pending = AsyncStream<Void>.makeStream()
+		api.agentStreamHandler = { _, _, _, emit in
+			emit(.text("Partial"))
+			for await _ in pending.stream {}
+			try Task.checkCancellation()
+		}
+		let model = CloudChatModel(settings: MemoryKeyValueStore(), secrets: MemoryKeyValueStore(), api: api)
+		_ = try await model.login(username: "alice", password: "secret")
+		await waitUntil { model.videoModels.count == 1 }
+		model.sendMessage("Long task")
+		await waitUntil { model.messages.last?.content == "Partial" }
+		let assistantID = try #require(model.messages.last?.id)
+		model.stopStreaming()
+		model.stopStreaming()
+		#expect(!model.streaming)
+		#expect(model.messages.last?.streaming == false)
+		#expect(model.messages.last?.content == "Partial")
+		await waitUntil { api.cancelledAssistantIds.contains(assistantID) }
+		#expect(api.cancelledAssistantIds == [assistantID])
+		#expect(api.appended.isEmpty)
+	}
+
+	@Test func stoppingBeforeStartAllowsTheNextTurnAndSurfacesUnconfirmedCancellation() async throws {
+		let api = FakeCloudAPI()
+		let model = CloudChatModel(settings: MemoryKeyValueStore(), secrets: MemoryKeyValueStore(), api: api)
+		_ = try await model.login(username: "alice", password: "secret")
+		await waitUntil { model.videoModels.count == 1 }
+		model.sendMessage("Stop before the task starts")
+		model.stopStreaming()
+		#expect(!model.streaming)
+		let pending = AsyncStream<Void>.makeStream()
+		api.agentStreamHandler = { _, _, _, _ in
+			for await _ in pending.stream {}
+			try Task.checkCancellation()
+		}
+		api.cancelFails = true
+		#expect(model.sendMessage("Next task"))
+		await waitUntil { !api.lastAssistantMessageId.isEmpty }
+		model.stopStreaming()
+		await waitUntil { model.error != nil }
+		#expect(model.error == L10n.Cloud.stopFailed)
+		#expect(api.cancelledAssistantIds == [api.lastAssistantMessageId])
+		#expect(!model.streaming)
+	}
+
+	@Test func cancellationDoesNotUseCredentialsFromAnotherAccount() async throws {
+		let api = FakeCloudAPI()
+		let model = CloudChatModel(settings: MemoryKeyValueStore(), secrets: MemoryKeyValueStore(), api: api)
+		_ = try await model.login(username: "alice", password: "test")
+		await waitUntil { model.videoModels.count == 1 }
+		let pending = AsyncStream<Void>.makeStream()
+		api.agentStreamHandler = { _, _, _, _ in
+			for await _ in pending.stream {}
+			try Task.checkCancellation()
+		}
+		model.sendMessage("Long task")
+		await waitUntil { !api.lastAssistantMessageId.isEmpty }
+		#expect(!api.lastAssistantMessageId.isEmpty)
+		model.stopStreaming()
+		model.signOut()
+		api.userId = 2
+		_ = try await model.login(username: "bob", password: "test")
+		await waitUntil { model.videoModels.count == 1 }
+		#expect(model.user?.id == 2)
+		#expect(api.cancelledAssistantIds.isEmpty)
 	}
 
 	@Test func oauthPkceNormalizesInvalidServerUrlWithoutCrashing() async throws {

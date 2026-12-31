@@ -2,7 +2,9 @@ import type { RemoteTranscriptEntry } from "@astravia/remote-control";
 import { REMOTE_MAX_TOOL_RESULT_CHARS } from "@astravia/remote-control";
 import type { HistoryEntry } from "@astravia/runtime-core";
 import { describe, expect, it } from "vitest";
+import { ATTACHMENT_ONLY_PROMPT_TEXT } from "../../renderer/shared/conversation/attachment-only-text.js";
 import { extractToolMedia, findToolResult, keyForPath, pageTranscript, toTranscript } from "./remote-transcript.js";
+import { presentUserPrompt } from "./remote-user-turn.js";
 
 describe("remote transcript conversion", () => {
 	it("derives a stable opaque key that never leaks the path", () => {
@@ -10,6 +12,90 @@ describe("remote transcript conversion", () => {
 		expect(key).toMatch(/^[0-9a-f]{24}$/);
 		expect(key).toBe(keyForPath("/Users/me/project/.astravia/sessions/a.jsonl"));
 		expect(key).not.toBe(keyForPath("/Users/me/project/.astravia/sessions/b.jsonl"));
+	});
+
+	it("renders files, directories, images and a skill once without leaking paths, image bytes or the attachment placeholder", () => {
+		const history: HistoryEntry[] = [
+			{
+				type: "prompt_attachments_marker",
+				timestamp: "a",
+				attachments: [
+					{ kind: "file", path: "C:\\private\\report.pdf" },
+					{ kind: "directory", path: "/private/notes" },
+					{ kind: "image", path: "/private/photo.jpg" },
+				],
+			},
+			{
+				type: "custom_marker",
+				customType: "skill_expansion",
+				details: { promptRef: { kind: "skill", name: "review" } },
+				timestamp: "a",
+			},
+			{
+				type: "message",
+				entryId: "u",
+				message: {
+					role: "user",
+					timestamp: 1,
+					content: [
+						{ type: "text", text: ATTACHMENT_ONLY_PROMPT_TEXT },
+						{ type: "image", mimeType: "image/png", data: "private" },
+					],
+				},
+			},
+			{ type: "message", entryId: "next", message: { role: "user", timestamp: 2, content: "plain" } },
+		];
+		expect(toTranscript(history)).toEqual([
+			{
+				kind: "user",
+				id: "u",
+				at: 1,
+				text: "",
+				materials: [
+					{ kind: "file", name: "report.pdf" },
+					{ kind: "directory", name: "notes" },
+					{ kind: "image", name: "photo.jpg" },
+					{ kind: "image" },
+					{ kind: "reference", name: "review" },
+				],
+			},
+			{ kind: "user", id: "next", at: 2, text: "plain", materials: [] },
+		]);
+	});
+
+	it("displays all structured references known at send time and hides path-bearing tokens", () => {
+		const { display } = presentUserPrompt({
+			text: "read @/private/report.md",
+			attachments: [{ kind: "file", path: "/private/report.md" }],
+			promptRefs: [
+				{ kind: "skill", name: "report" },
+				{ kind: "skill", name: "check" },
+			],
+		});
+		expect(display).toEqual({
+			text: "read @report.md",
+			materials: [
+				{ kind: "file", name: "report.md" },
+				{ kind: "reference", name: "report" },
+				{ kind: "reference", name: "check" },
+			],
+		});
+	});
+
+	it("bounds a large user entry together with its materials inside one history frame", () => {
+		const history: HistoryEntry[] = [
+			{
+				type: "prompt_attachments_marker",
+				timestamp: "a",
+				attachments: Array.from({ length: 101 }, () => ({ kind: "file", path: `/private/${"文".repeat(256)}` })),
+			},
+			{ type: "message", entryId: "u", message: { role: "user", timestamp: 1, content: "\u0000".repeat(100_000) } },
+		];
+		const page = pageTranscript(toTranscript(history), { limit: 10 });
+		expect(Buffer.byteLength(JSON.stringify(page.entries))).toBeLessThanOrEqual(400 * 1024);
+		expect(page.entries[0]).toMatchObject({ kind: "user", id: "u", text: expect.stringMatching(/…$/) });
+		const first = page.entries[0];
+		expect(first?.kind === "user" && first.materials?.length).toBe(100);
 	});
 
 	it("folds tool results into the assistant entry that issued the call", () => {
@@ -44,7 +130,7 @@ describe("remote transcript conversion", () => {
 		] as unknown as HistoryEntry[];
 
 		expect(toTranscript(history)).toEqual([
-			{ kind: "user", id: "u1", text: "read the file", at: 1 },
+			{ kind: "user", id: "u1", text: "read the file", at: 1, materials: [] },
 			{
 				kind: "assistant",
 				id: "a1",

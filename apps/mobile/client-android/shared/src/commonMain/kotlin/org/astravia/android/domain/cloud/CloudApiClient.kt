@@ -8,7 +8,10 @@ import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.patch
 import io.ktor.client.request.post
+import io.ktor.client.request.prepareGet
 import io.ktor.client.request.preparePost
+import io.ktor.client.request.request
+import io.ktor.http.HttpMethod
 import io.ktor.client.request.put
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
@@ -18,8 +21,12 @@ import io.ktor.client.statement.readRawBytes
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.contentType
+import io.ktor.http.contentLength
+import io.ktor.http.encodeURLPathPart
 import io.ktor.http.encodeURLQueryComponent
 import io.ktor.utils.io.readUTF8Line
+import io.ktor.utils.io.readRemaining
+import kotlinx.io.readByteArray
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 import kotlinx.coroutines.Dispatchers
@@ -28,16 +35,19 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import org.astravia.android.core.net.platformHttpClientEngine
+import org.astravia.android.core.nowEpochMs
 
 class CloudApiException(
     val statusCode: Int,
@@ -115,7 +125,55 @@ interface CloudApi {
         aspectRatio: String = "",
     ): CloudAttachment
 
-    suspend fun listConversations(serverUrl: String, accessToken: String, query: String = ""): List<CloudConversationSummary>
+    suspend fun listConversations(
+        serverUrl: String, accessToken: String, query: String = "", workspaceId: String = "", offset: Int = 0,
+    ): CloudConversationPage
+
+    suspend fun saveWorkspace(serverUrl: String, accessToken: String, change: CloudWorkspaceChange.Save): CloudWorkspace
+
+    suspend fun deleteWorkspace(serverUrl: String, accessToken: String, workspace: CloudWorkspace,
+        deleteFiles: Boolean = false, deleteGit: Boolean = false,
+    ): Boolean
+
+    suspend fun listWorkspaceFiles(serverUrl: String, accessToken: String, workspaceId: String): List<CloudWorkspaceFile>
+
+    suspend fun readWorkspaceFile(serverUrl: String, accessToken: String, workspaceId: String, fileId: String): CloudWorkspaceFileDetail
+
+    suspend fun saveWorkspaceFile(serverUrl: String, accessToken: String, workspaceId: String, change: CloudFileSave): CloudWorkspaceFile
+
+    suspend fun deleteWorkspaceFile(serverUrl: String, accessToken: String, file: CloudWorkspaceFile): Boolean
+
+    suspend fun runWorkspaceScript(
+        serverUrl: String, accessToken: String, workspaceId: String, fileId: String, revision: Int,
+        stdin: String = "", files: List<CloudRunInput> = emptyList(),
+    ): CloudRunResult
+
+    suspend fun scheduleReminders(serverUrl: String, accessToken: String): CloudScheduleReminders
+    suspend fun listSchedules(serverUrl: String, accessToken: String, workspaceId: String): List<CloudSchedule>
+    suspend fun createSchedule(
+        serverUrl: String, accessToken: String, workspaceId: String, name: String, fileId: String, fileRevision: Int,
+        stdin: String, files: List<CloudRunInput>, cycle: String, nextAt: Long,
+    ): CloudSchedule
+    suspend fun updateSchedule(
+        serverUrl: String, accessToken: String, workspaceId: String, scheduleId: String, revision: Int, nextAt: Long? = null,
+    ): CloudSchedule
+    suspend fun deleteSchedule(serverUrl: String, accessToken: String, workspaceId: String, scheduleId: String, revision: Int): Boolean
+    suspend fun listScheduleRuns(serverUrl: String, accessToken: String, workspaceId: String, scheduleId: String): List<CloudScheduleRun>
+    suspend fun markScheduleRead(serverUrl: String, accessToken: String, workspaceId: String, scheduleId: String, runId: String): Boolean
+
+    suspend fun workspaceGit(serverUrl: String, accessToken: String, workspaceId: String): CloudGitStatus
+    suspend fun workspaceGitCommit(serverUrl: String, accessToken: String, workspaceId: String, oid: String): CloudGitCommitDetail
+    suspend fun workspaceGitChange(
+        serverUrl: String, accessToken: String, workspaceId: String, path: String, snapshot: String? = null, oid: String? = null,
+    ): CloudGitChangeDetail
+    suspend fun commitWorkspaceGit(
+        serverUrl: String, accessToken: String, workspaceId: String, snapshot: String, message: String,
+    ): CloudGitCommit
+    suspend fun workspaceGitBundle(serverUrl: String, accessToken: String, workspaceId: String, head: String): ByteArray
+
+    suspend fun moveConversation(
+        serverUrl: String, accessToken: String, change: CloudWorkspaceChange.Move,
+    ): CloudConversationSummary
 
     suspend fun createConversation(
         serverUrl: String,
@@ -123,6 +181,7 @@ interface CloudApi {
         model: String,
         title: String = "",
         systemPrompt: String = "",
+        workspaceId: String = "",
     ): CloudConversationSummary
 
     suspend fun getConversation(
@@ -149,6 +208,14 @@ interface CloudApi {
         conversationId: String,
         messages: List<CloudMessage>,
     ): Pair<CloudConversationSummary, List<CloudMessage>>
+
+    suspend fun forkConversation(
+        serverUrl: String,
+        accessToken: String,
+        conversationId: String,
+        fromMessageId: String,
+    ): Pair<CloudConversationSummary, List<CloudMessage>> =
+        throw CloudApiException(0, -1, "Conversation branching unsupported")
 
     suspend fun truncateConversation(
         serverUrl: String,
@@ -198,8 +265,15 @@ interface CloudApi {
         mediaOptions: CloudMediaOptions = CloudMediaOptions(),
         userMessageId: String = "",
         assistantMessageId: String = "",
+        workspaceId: String = "",
         onEvent: (CloudAgentEvent) -> Unit,
     )
+
+    suspend fun cancelCloudAgentRun(
+        serverUrl: String,
+        accessToken: String,
+        assistantMessageId: String,
+    ): String = throw CloudApiException(0, -1, "Cloud agent cancellation unsupported")
 
     suspend fun pollMediaTask(
         serverUrl: String,
@@ -243,6 +317,12 @@ interface CloudApi {
     ) {
         throw CloudApiException(0, -1, "Account deletion unsupported")
     }
+
+    suspend fun schedulePushStatus(serverUrl: String, accessToken: String, route: String): CloudSchedulePushStatus
+    suspend fun registerSchedulePush(
+        serverUrl: String, accessToken: String, route: String, token: String, language: String,
+    ): CloudSchedulePushStatus
+    suspend fun removeSchedulePush(serverUrl: String, accessToken: String, route: String): CloudSchedulePushStatus
 
     suspend fun registerPush(serverUrl: String, accessToken: String, route: String, token: String): Boolean =
         throw UnsupportedOperationException()
@@ -929,6 +1009,41 @@ class CloudApiClient : CloudApi {
         readEnvelopeData(response)
     }
 
+    private fun schedulePushUrl(serverUrl: String, route: String): String {
+        require(CloudSchedulePush.validRoute(route))
+        return "${normalize(serverUrl)}/api/v1/cloud-schedule-push/$route/android"
+    }
+
+    override suspend fun schedulePushStatus(serverUrl: String, accessToken: String, route: String): CloudSchedulePushStatus {
+        val response = client.get(schedulePushUrl(serverUrl, route)) {
+            header(HttpHeaders.Authorization, "Bearer $accessToken")
+        }
+        return json.decodeFromJsonElement<CloudSchedulePushStatus>(readEnvelopeData(response))
+    }
+
+    override suspend fun registerSchedulePush(
+        serverUrl: String, accessToken: String, route: String, token: String, language: String,
+    ): CloudSchedulePushStatus {
+        require(token.isNotBlank() && language in setOf("zh", "en"))
+        val response = client.request(schedulePushUrl(serverUrl, route)) {
+            method = HttpMethod.Put
+            header(HttpHeaders.Authorization, "Bearer $accessToken")
+            contentType(ContentType.Application.Json)
+            setBody(buildJsonObject {
+                put("token", token)
+                put("language", language)
+            }.toString())
+        }
+        return json.decodeFromJsonElement<CloudSchedulePushStatus>(readEnvelopeData(response))
+    }
+
+    override suspend fun removeSchedulePush(serverUrl: String, accessToken: String, route: String): CloudSchedulePushStatus {
+        val response = client.delete(schedulePushUrl(serverUrl, route)) {
+            header(HttpHeaders.Authorization, "Bearer $accessToken")
+        }
+        return json.decodeFromJsonElement<CloudSchedulePushStatus>(readEnvelopeData(response))
+    }
+
     override suspend fun registerPush(serverUrl: String, accessToken: String, route: String, token: String): Boolean {
         require(RemotePush.validRoute(route) && token.isNotBlank())
         val response =
@@ -1167,15 +1282,375 @@ class CloudApiClient : CloudApi {
         )
     }
 
-    override suspend fun listConversations(serverUrl: String, accessToken: String, query: String): List<CloudConversationSummary> {
-        val qs = if (query.isNotBlank()) "?q=${query.trim().encodeURLQueryComponent()}" else ""
-        val response =
-            client.get("${normalize(serverUrl)}/api/v1/cloud-chats$qs") {
-                header(HttpHeaders.Authorization, "Bearer $accessToken")
+    override suspend fun listConversations(
+        serverUrl: String, accessToken: String, query: String, workspaceId: String, offset: Int,
+    ): CloudConversationPage {
+        val response = client.get("${normalize(serverUrl)}/api/v1/cloud-chats") {
+            header(HttpHeaders.Authorization, "Bearer $accessToken")
+            url {
+                parameters.append("include_workspaces", "1")
+                parameters.append("limit", CLOUD_CHAT_PAGE_SIZE.toString())
+                parameters.append("offset", offset.toString())
+                if (query.isNotBlank()) parameters.append("q", query.trim())
+                if (workspaceId.isNotEmpty()) parameters.append("workspace_id", workspaceId)
             }
+        }
         val data = readEnvelopeData(response)
-        val rows = data["conversations"] as? JsonArray ?: return emptyList()
-        return rows.mapNotNull { (it as? JsonObject)?.toConversationSummary() }
+        val spaces = data["workspaces"]?.let { value ->
+            require(value is JsonArray)
+            value.map { workspace -> readWorkspace(workspace as JsonObject) }
+                .also { require(it.distinctBy(CloudWorkspace::id).size == it.size) }
+        }
+        val rows = (data["conversations"] as JsonArray).map { (it as JsonObject).toConversationSummary() }
+        val files = spaces != null && data["workspace_files"] == JsonPrimitive(true)
+        val reminders = if (files && data["workspace_schedules"] == JsonPrimitive(true)) {
+            json.decodeFromJsonElement<CloudScheduleReminders>(data)
+        } else null
+        return CloudConversationPage(
+            rows, spaces, files,
+            workspaceSchedules = reminders != null, scheduleEnabled = reminders?.scheduleEnabled == true,
+            workspaceSchedulePush = data["workspace_schedule_push"] == JsonPrimitive(true),
+            scheduleUnread = reminders?.scheduleUnread.orEmpty(),
+            workspaceGit = files && data["workspace_git"] == JsonPrimitive(true),
+            workspaceRun = files && data["workspace_run"] == JsonPrimitive(true),
+        )
+    }
+
+    private fun readWorkspace(data: JsonObject): CloudWorkspace {
+        val row = json.decodeFromJsonElement<CloudWorkspace>(data)
+        require(row.id.isNotBlank() && row.id !in setOf(".", "..") && row.revision >= 1 && CloudWorkspaceChange.Save(row).valid)
+        return row
+    }
+
+    override suspend fun saveWorkspace(serverUrl: String, accessToken: String, change: CloudWorkspaceChange.Save): CloudWorkspace {
+        require(change.valid)
+        val base = "${normalize(serverUrl)}/api/v1/cloud-workspaces"
+        val body = buildJsonObject {
+            put("name", change.name.trim())
+            put("instructions", change.instructions.trim())
+            change.original?.let { put("revision", it.revision) }
+        }
+        val response = client.request(base + (change.original?.let { "/" + it.id.encodeURLPathPart() } ?: "")) {
+            method = if (change.original == null) HttpMethod.Post else HttpMethod.Patch
+            header(HttpHeaders.Authorization, "Bearer $accessToken")
+            contentType(ContentType.Application.Json)
+            setBody(body.toString())
+        }
+        return readWorkspace(readEnvelopeData(response))
+    }
+
+    override suspend fun deleteWorkspace(serverUrl: String, accessToken: String, workspace: CloudWorkspace,
+        deleteFiles: Boolean, deleteGit: Boolean,
+    ): Boolean {
+        val response = client.delete("${normalize(serverUrl)}/api/v1/cloud-workspaces/${workspace.id.encodeURLPathPart()}?revision=${workspace.revision}") {
+            if (deleteFiles) url { parameters.append("delete_files", "true") }
+            if (deleteFiles && deleteGit) url { parameters.append("delete_git", "true") }
+            header(HttpHeaders.Authorization, "Bearer $accessToken")
+        }
+        return readEnvelopeData(response)["deleted"] == JsonPrimitive(true)
+    }
+
+    private fun segment(id: String): String {
+        require(id.isNotBlank() && id != "." && id != "..")
+        return id.encodeURLPathPart()
+    }
+
+    private fun fileUrl(serverUrl: String, workspaceId: String, fileId: String? = null): String {
+        val base = "${normalize(serverUrl)}/api/v1/cloud-workspaces/${segment(workspaceId)}/files"
+        return if (fileId == null) base else "$base/${segment(fileId)}"
+    }
+
+    private fun parseFile(row: JsonObject, workspaceId: String): CloudWorkspaceFile {
+        val file = json.decodeFromJsonElement<CloudWorkspaceFile>(row)
+        require(file.id.isNotBlank() && file.workspaceId == workspaceId && file.revision >= 1 && validWorkspacePath(file.path))
+        require(file.mimeType.isNotBlank() && file.sizeBytes >= 0 && when (file.kind) {
+            "text" -> file.assetId.isEmpty() && file.sizeBytes <= WORKSPACE_TEXT_BYTES
+            "asset" -> file.assetId.isNotBlank()
+            else -> false
+        })
+        return file
+    }
+
+    override suspend fun listWorkspaceFiles(serverUrl: String, accessToken: String, workspaceId: String): List<CloudWorkspaceFile> {
+        val response = client.get(fileUrl(serverUrl, workspaceId)) { header(HttpHeaders.Authorization, "Bearer $accessToken") }
+        val rows = readEnvelopeData(response)["files"] as JsonArray
+        return rows.map { parseFile(it as JsonObject, workspaceId) }.also { files ->
+            require(files.distinctBy { it.id }.size == files.size && files.distinctBy { it.path }.size == files.size)
+        }
+    }
+
+    override suspend fun readWorkspaceFile(
+        serverUrl: String, accessToken: String, workspaceId: String, fileId: String,
+    ): CloudWorkspaceFileDetail {
+        val response = client.get(fileUrl(serverUrl, workspaceId, fileId)) { header(HttpHeaders.Authorization, "Bearer $accessToken") }
+        val data = readEnvelopeData(response)
+        val file = parseFile(data["file"] as JsonObject, workspaceId)
+        require(file.id == fileId)
+        if (file.isText) {
+            val text = data["content"] as? JsonPrimitive
+            require(text != null && text.isString && validWorkspaceText(text.content))
+            require(text.content.encodeToByteArray().size.toLong() == file.sizeBytes)
+            return CloudWorkspaceFileDetail(file, content = text.content)
+        }
+        val row = data["attachment"] as JsonObject
+        val attachment = requireNotNull(row.toCloudAttachment())
+        require(attachment.assetId == file.assetId && attachment.assetUrl.isNotBlank() && attachment.sizeBytes == file.sizeBytes)
+        require(row.str("mime_type").isNotBlank() && row.str("kind").isNotBlank())
+        return CloudWorkspaceFileDetail(file, attachment = attachment)
+    }
+
+    override suspend fun saveWorkspaceFile(
+        serverUrl: String, accessToken: String, workspaceId: String, change: CloudFileSave,
+    ): CloudWorkspaceFile {
+        val previous = change.original
+        require(change.valid && (previous == null || previous.workspaceId == workspaceId))
+        val response = client.request(fileUrl(serverUrl, workspaceId, previous?.id)) {
+            method = if (previous == null) HttpMethod.Post else HttpMethod.Patch
+            header(HttpHeaders.Authorization, "Bearer $accessToken")
+            contentType(ContentType.Application.Json)
+            setBody(buildJsonObject {
+                if (change.path != previous?.path) put("path", change.path)
+                previous?.let { put("revision", it.revision) }
+                change.content?.let { put("content", it) }
+                change.assetId?.let { put("asset_id", it) }
+            }.toString())
+        }
+        val saved = parseFile(readEnvelopeData(response), workspaceId)
+        require(saved.path == change.path && saved.assetId == (change.assetId ?: previous?.assetId.orEmpty()))
+        if (previous != null) require(saved.id == previous.id && saved.revision > previous.revision)
+        change.content?.let { require(saved.sizeBytes == it.encodeToByteArray().size.toLong()) }
+        return saved
+    }
+
+    override suspend fun deleteWorkspaceFile(serverUrl: String, accessToken: String, file: CloudWorkspaceFile): Boolean {
+        val response = client.delete(fileUrl(serverUrl, file.workspaceId, file.id)) {
+            header(HttpHeaders.Authorization, "Bearer $accessToken")
+            url { parameters.append("revision", file.revision.toString()) }
+        }
+        return readEnvelopeData(response)["deleted"] == JsonPrimitive(true)
+    }
+
+    override suspend fun runWorkspaceScript(
+        serverUrl: String, accessToken: String, workspaceId: String, fileId: String, revision: Int,
+        stdin: String, files: List<CloudRunInput>,
+    ): CloudRunResult {
+        val response = client.post(fileUrl(serverUrl, workspaceId, fileId) + "/run") {
+            header(HttpHeaders.Authorization, "Bearer $accessToken")
+            contentType(ContentType.Application.Json)
+            setBody(buildJsonObject {
+                put("revision", revision)
+                scriptInputs(fileId, revision, stdin, files)
+            }.toString())
+        }
+        val result = json.decodeFromJsonElement<CloudRunResult>(readEnvelopeData(response))
+        require(result.fileId == fileId && result.revision == revision)
+        return result
+    }
+
+    private fun JsonObjectBuilder.scriptInputs(fileId: String, revision: Int, stdin: String, files: List<CloudRunInput>) {
+        require(fileId.isNotBlank() && revision > 0 && validWorkspaceStdin(stdin))
+        require(files.size <= WORKSPACE_MAX_INPUTS && files.none { it.id == fileId } && files.distinctBy { it.id }.size == files.size)
+        put("stdin", stdin)
+        put("files", buildJsonArray {
+            for (input in files) add(buildJsonObject {
+                put("id", input.id)
+                put("revision", input.revision)
+            })
+        })
+    }
+
+    private fun schedulesUrl(serverUrl: String, workspaceId: String, scheduleId: String? = null): String {
+        val base = "${normalize(serverUrl)}/api/v1/cloud-workspaces/${segment(workspaceId)}/schedules"
+        return if (scheduleId == null) base else "$base/${segment(scheduleId)}"
+    }
+
+    override suspend fun scheduleReminders(serverUrl: String, accessToken: String): CloudScheduleReminders {
+        val response = client.get("${normalize(serverUrl)}/api/v1/cloud-schedule-reminders") {
+            header(HttpHeaders.Authorization, "Bearer $accessToken")
+        }
+        return json.decodeFromJsonElement<CloudScheduleReminders>(readEnvelopeData(response))
+    }
+
+    override suspend fun listSchedules(serverUrl: String, accessToken: String, workspaceId: String): List<CloudSchedule> {
+        val response = client.get(schedulesUrl(serverUrl, workspaceId)) { header(HttpHeaders.Authorization, "Bearer $accessToken") }
+        return json.decodeFromJsonElement<List<CloudSchedule>>(readEnvelopeData(response).getValue("items")).also { rows ->
+            require(rows.size <= 20 && rows.distinctBy { it.id }.size == rows.size && rows.all { it.workspaceId == workspaceId })
+        }
+    }
+
+    override suspend fun createSchedule(
+        serverUrl: String, accessToken: String, workspaceId: String, name: String, fileId: String, fileRevision: Int,
+        stdin: String, files: List<CloudRunInput>, cycle: String, nextAt: Long,
+    ): CloudSchedule {
+        require(validScheduleName(name) && cycle in scheduleCycles && nextAt > nowEpochMs())
+        val response = client.post(schedulesUrl(serverUrl, workspaceId)) {
+            header(HttpHeaders.Authorization, "Bearer $accessToken")
+            contentType(ContentType.Application.Json)
+            setBody(buildJsonObject {
+                put("name", name.trim())
+                put("file_id", fileId)
+                put("file_revision", fileRevision)
+                scriptInputs(fileId, fileRevision, stdin, files)
+                put("cycle", cycle)
+                put("next_at", nextAt)
+            }.toString())
+        }
+        return json.decodeFromJsonElement<CloudSchedule>(readEnvelopeData(response)).also { row ->
+            require(row.workspaceId == workspaceId && row.name == name.trim() && row.fileId == fileId && row.fileRevision == fileRevision)
+            require(row.stdin == stdin && row.cycle == cycle && row.nextAt == nextAt && row.state == "active")
+            require(row.files.associate { it.id to it.revision } == files.associate { it.id to it.revision })
+        }
+    }
+
+    override suspend fun updateSchedule(
+        serverUrl: String, accessToken: String, workspaceId: String, scheduleId: String, revision: Int, nextAt: Long?,
+    ): CloudSchedule {
+        require(revision > 0 && (nextAt == null || nextAt > nowEpochMs()))
+        val state = if (nextAt == null) "paused" else "active"
+        val response = client.request(schedulesUrl(serverUrl, workspaceId, scheduleId)) {
+            method = HttpMethod.Patch
+            header(HttpHeaders.Authorization, "Bearer $accessToken")
+            contentType(ContentType.Application.Json)
+            setBody(buildJsonObject {
+                put("revision", revision)
+                put("state", state)
+                if (nextAt != null) put("next_at", nextAt)
+            }.toString())
+        }
+        return json.decodeFromJsonElement<CloudSchedule>(readEnvelopeData(response)).also { row ->
+            require(row.workspaceId == workspaceId && row.id == scheduleId && row.state == state && row.revision > revision)
+            if (nextAt != null) require(row.nextAt == nextAt)
+        }
+    }
+
+    override suspend fun deleteSchedule(
+        serverUrl: String, accessToken: String, workspaceId: String, scheduleId: String, revision: Int,
+    ): Boolean {
+        require(revision > 0)
+        val response = client.delete(schedulesUrl(serverUrl, workspaceId, scheduleId)) {
+            header(HttpHeaders.Authorization, "Bearer $accessToken")
+            url { parameters.append("revision", revision.toString()) }
+        }
+        return readEnvelopeData(response)["deleted"] == JsonPrimitive(true)
+    }
+
+    override suspend fun listScheduleRuns(
+        serverUrl: String, accessToken: String, workspaceId: String, scheduleId: String,
+    ): List<CloudScheduleRun> {
+        val response = client.get(schedulesUrl(serverUrl, workspaceId, scheduleId) + "/runs") {
+            header(HttpHeaders.Authorization, "Bearer $accessToken")
+        }
+        return json.decodeFromJsonElement<List<CloudScheduleRun>>(readEnvelopeData(response).getValue("items")).also { rows ->
+            require(rows.size <= 20 && rows.distinctBy { it.id }.size == rows.size)
+            require(rows.all { it.workspaceId == workspaceId && it.scheduleId == scheduleId })
+        }
+    }
+
+    override suspend fun markScheduleRead(
+        serverUrl: String, accessToken: String, workspaceId: String, scheduleId: String, runId: String,
+    ): Boolean {
+        val path = schedulesUrl(serverUrl, workspaceId, scheduleId) + "/runs/${segment(runId)}/read"
+        val response = client.post(path) {
+            header(HttpHeaders.Authorization, "Bearer $accessToken")
+            contentType(ContentType.Application.Json)
+            setBody("{}")
+        }
+        return readEnvelopeData(response)["read"] == JsonPrimitive(true)
+    }
+
+    private fun gitUrl(serverUrl: String, workspaceId: String): String {
+        require(workspaceId.isNotBlank() && workspaceId != "." && workspaceId != "..")
+        return "${normalize(serverUrl)}/api/v1/cloud-workspaces/${workspaceId.encodeURLPathPart()}/git"
+    }
+
+    override suspend fun workspaceGit(serverUrl: String, accessToken: String, workspaceId: String): CloudGitStatus {
+        val response = client.get(gitUrl(serverUrl, workspaceId)) { header(HttpHeaders.Authorization, "Bearer $accessToken") }
+        return json.decodeFromJsonElement(readEnvelopeData(response))
+    }
+
+    override suspend fun workspaceGitCommit(
+        serverUrl: String, accessToken: String, workspaceId: String, oid: String,
+    ): CloudGitCommitDetail {
+        require(gitOid.matches(oid))
+        val response = client.get(gitUrl(serverUrl, workspaceId) + "/commits/$oid") {
+            header(HttpHeaders.Authorization, "Bearer $accessToken")
+        }
+        val detail = json.decodeFromJsonElement<CloudGitCommitDetail>(readEnvelopeData(response))
+        require(detail.commit.oid == oid)
+        return detail
+    }
+
+    override suspend fun workspaceGitChange(
+        serverUrl: String, accessToken: String, workspaceId: String, path: String, snapshot: String?, oid: String?,
+    ): CloudGitChangeDetail {
+        require(validWorkspacePath(path))
+        require(if (oid == null) !snapshot.isNullOrEmpty() else snapshot == null && gitOid.matches(oid))
+        val response = client.get(gitUrl(serverUrl, workspaceId) + "/change") {
+            header(HttpHeaders.Authorization, "Bearer $accessToken")
+            url {
+                parameters.append("path", path)
+                if (oid == null) parameters.append("snapshot", requireNotNull(snapshot)) else parameters.append("oid", oid)
+            }
+        }
+        val detail = json.decodeFromJsonElement<CloudGitChangeDetail>(readEnvelopeData(response))
+        require(detail.path == path)
+        return detail
+    }
+
+    override suspend fun commitWorkspaceGit(
+        serverUrl: String, accessToken: String, workspaceId: String, snapshot: String, message: String,
+    ): CloudGitCommit {
+        require(snapshot.isNotEmpty() && validCloudCommitMessage(message))
+        val response = client.post(gitUrl(serverUrl, workspaceId) + "/commits") {
+            header(HttpHeaders.Authorization, "Bearer $accessToken")
+            contentType(ContentType.Application.Json)
+            setBody(buildJsonObject {
+                put("snapshot", snapshot)
+                put("message", message.trim())
+            }.toString())
+        }
+        val commit = json.decodeFromJsonElement<CloudGitCommit>(readEnvelopeData(response))
+        require(commit.message == message.trim())
+        return commit
+    }
+
+    override suspend fun workspaceGitBundle(
+        serverUrl: String, accessToken: String, workspaceId: String, head: String,
+    ): ByteArray {
+        require(gitOid.matches(head))
+        return client.prepareGet(gitUrl(serverUrl, workspaceId) + "/bundle") {
+            header(HttpHeaders.Authorization, "Bearer $accessToken")
+            url { parameters.append("head", head) }
+        }.execute { response ->
+            if (response.status.value !in 200..299) readEnvelopeData(response)
+            require(response.contentType()?.withoutParameters().toString() == CLOUD_GIT_BUNDLE_TYPE)
+            val limit = CLOUD_GIT_BUNDLE_LIMIT.toLong()
+            val length = response.contentLength()
+            if (length != null && length > limit) throw CloudApiException(413, 41300, "Bundle too large")
+            val bytes = response.bodyAsChannel().readRemaining(limit + 1).readByteArray()
+            if (bytes.size > limit) throw CloudApiException(413, 41300, "Bundle too large")
+            require(length == null || length == bytes.size.toLong())
+            val start = bytes.decodeToString(endIndex = minOf(bytes.size, 256))
+            val refs = start.substringBefore("\n\nPACK").lines()
+            require("\n\nPACK" in start && refs.first() == "# v2 git bundle")
+            val main = "$head refs/heads/main"
+            require(main in refs && refs.drop(1).all { it == main || it == "$head HEAD" })
+            bytes
+        }
+    }
+
+    override suspend fun moveConversation(
+        serverUrl: String, accessToken: String, change: CloudWorkspaceChange.Move,
+    ): CloudConversationSummary {
+        val response = client.patch("${normalize(serverUrl)}/api/v1/cloud-chats/${change.chat.id.encodeURLPathPart()}") {
+            header(HttpHeaders.Authorization, "Bearer $accessToken")
+            contentType(ContentType.Application.Json)
+            setBody(buildJsonObject {
+                put("workspace_id", change.workspaceId)
+                put("previous_workspace_id", change.chat.workspaceId)
+            }.toString())
+        }
+        return readEnvelopeData(response).toConversationSummary()
     }
 
     override suspend fun createConversation(
@@ -1184,11 +1659,13 @@ class CloudApiClient : CloudApi {
         model: String,
         title: String,
         systemPrompt: String,
+        workspaceId: String,
     ): CloudConversationSummary {
         val body =
             buildJsonObject {
                 put("model", model)
                 if (title.isNotBlank()) put("title", title)
+                if (workspaceId.isNotEmpty()) put("workspace_id", workspaceId)
                 if (systemPrompt.isNotBlank()) put("system_prompt", systemPrompt)
             }
         val response =
@@ -1355,6 +1832,31 @@ class CloudApiClient : CloudApi {
         val data = readEnvelopeData(response)
         return (data["conversation"] as? JsonObject)?.toConversationSummary()
             ?: throw CloudApiException(response.status.value, 50000, "Invalid truncate response")
+    }
+
+    override suspend fun forkConversation(
+        serverUrl: String,
+        accessToken: String,
+        conversationId: String,
+        fromMessageId: String,
+    ): Pair<CloudConversationSummary, List<CloudMessage>> {
+        val body = buildJsonObject { put("from_message_id", fromMessageId) }
+        val response =
+            client.post("${normalize(serverUrl)}/api/v1/cloud-chats/$conversationId/fork") {
+                header(HttpHeaders.Authorization, "Bearer $accessToken")
+                contentType(ContentType.Application.Json)
+                setBody(body.toString())
+            }
+        val data = readEnvelopeData(response)
+        val conv = (data["conversation"] as? JsonObject)?.toConversationSummary()
+            ?: throw CloudApiException(response.status.value, 50000, "Invalid fork response")
+        val rows = data["messages"] as? JsonArray
+        require(conv.id.isNotBlank() && conv.id != conversationId && rows != null && rows.size == conv.messageCount)
+        val messages = rows.map { row ->
+            require(row is JsonObject && row.str("id").isNotBlank() && row.str("conversation_id") == conv.id)
+            row.toCloudMessage()
+        }
+        return conv to messages
     }
 
     override suspend fun listOnlineDesktops(serverUrl: String, accessToken: String): List<CloudOnlineDesktop> {
@@ -1537,6 +2039,7 @@ class CloudApiClient : CloudApi {
         mediaOptions: CloudMediaOptions,
         userMessageId: String,
         assistantMessageId: String,
+        workspaceId: String,
         onEvent: (CloudAgentEvent) -> Unit,
     ) {
         val body =
@@ -1545,6 +2048,7 @@ class CloudApiClient : CloudApi {
                 put("mode", mode.wire)
                 put("web_search", webSearchEnabled)
                 if (!conversationId.isNullOrBlank()) put("conversation_id", conversationId)
+                if (workspaceId.isNotEmpty()) put("workspace_id", workspaceId)
                 if (userMessageId.isNotBlank()) put("user_message_id", userMessageId)
                 if (assistantMessageId.isNotBlank()) put("assistant_message_id", assistantMessageId)
                 if (systemPrompt.isNotBlank()) put("system_prompt", systemPrompt.trim())
@@ -1624,6 +2128,21 @@ class CloudApiClient : CloudApi {
                 }
             }
         }
+    }
+
+    override suspend fun cancelCloudAgentRun(
+        serverUrl: String,
+        accessToken: String,
+        assistantMessageId: String,
+    ): String {
+        val encoded = assistantMessageId.encodeURLPathPart()
+        val response = client.post("${normalize(serverUrl)}/api/v1/cloud-agent/runs/$encoded/cancel") {
+            header(HttpHeaders.Authorization, "Bearer $accessToken")
+            contentType(ContentType.Application.Json)
+        }
+        val status = readEnvelopeData(response).str("status")
+        require(status == "cancelled" || status == "already_finished")
+        return status
     }
 
     override suspend fun pollMediaTask(
@@ -1730,36 +2249,40 @@ class CloudApiClient : CloudApi {
             pinned = bool("pinned", false),
             messageCount = int("message_count"),
             lastMessagePreview = str("last_message_preview"),
+            workspaceId = this["workspace_id"]?.let {
+                require(it is JsonPrimitive && it.isString)
+                it.content
+            }.orEmpty(),
             createdAt = long("created_at"),
             updatedAt = long("updated_at"),
         )
 
+    private fun JsonObject.toCloudAttachment(): CloudAttachment? {
+        val name = str("name")
+        if (name.isBlank()) return null
+        return CloudAttachment(
+            kind = str("kind").ifBlank { "file" },
+            name = name,
+            mimeType = str("mime_type").ifBlank { "application/octet-stream" },
+            dataUrl = str("data_url"),
+            textContent = str("text_content"),
+            textStatus = str("text_status"),
+            assetId = str("asset_id"),
+            assetUrl = str("asset_url"),
+            title = str("title"),
+            taskId = str("task_id"),
+            protocol = str("protocol"),
+            status = str("status"),
+            durationSeconds = int("duration_seconds"),
+            pageCount = int("page_count"),
+            previewAssetId = str("preview_asset_id"),
+            previewUrl = str("preview_url"),
+            sizeBytes = long("size_bytes"),
+        )
+    }
+
     private fun JsonObject.toCloudMessage(): CloudMessage {
-        val attachments =
-            (this["attachments"] as? JsonArray).orEmpty().mapNotNull { el ->
-                val obj = el as? JsonObject ?: return@mapNotNull null
-                val name = obj.str("name")
-                if (name.isBlank()) return@mapNotNull null
-                CloudAttachment(
-                    kind = obj.str("kind").ifBlank { "file" },
-                    name = name,
-                    mimeType = obj.str("mime_type").ifBlank { "application/octet-stream" },
-                    dataUrl = obj.str("data_url"),
-                    textContent = obj.str("text_content"),
-                    textStatus = obj.str("text_status"),
-                    assetId = obj.str("asset_id"),
-                    assetUrl = obj.str("asset_url"),
-                    title = obj.str("title"),
-                    taskId = obj.str("task_id"),
-                    protocol = obj.str("protocol"),
-                    status = obj.str("status"),
-                    durationSeconds = obj.int("duration_seconds"),
-                    pageCount = obj.int("page_count"),
-                    previewAssetId = obj.str("preview_asset_id"),
-                    previewUrl = obj.str("preview_url"),
-                    sizeBytes = obj.long("size_bytes"),
-                )
-            }
+        val attachments = (this["attachments"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonObject)?.toCloudAttachment() }
         val toolCalls =
             (this["tool_calls"] as? JsonArray).orEmpty().mapNotNull { el ->
                 val obj = el as? JsonObject ?: return@mapNotNull null

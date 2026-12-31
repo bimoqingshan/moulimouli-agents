@@ -2,7 +2,12 @@ import { type AgentTeamDocument, createAgentTeamFixture } from "@astravia/agent-
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AgentTeamStore } from "../agent-teams/agent-team-store.js";
 import { registerPresetPluginBlueprints } from "../agent-teams/preset-plugin-blueprints.testing.js";
-import { sessionAgentCatalog, teamMemberCatalog, updateRemoteTeamMembers } from "./remote-team-members.js";
+import {
+	manageRemoteTeam,
+	sessionAgentCatalog,
+	teamMemberCatalog,
+	updateRemoteTeamMembers,
+} from "./remote-team-members.js";
 
 vi.mock("../logger.js", () => ({
 	getAppLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }),
@@ -52,6 +57,132 @@ async function setup() {
 
 describe("remote team members", () => {
 	beforeEach(() => registerPresetPluginBlueprints());
+	it("creates, edits and retires an expert and a team, requiring a fresh review of affected teams", async () => {
+		const { store, read, third, remove } = await setup();
+		const manage = (input: unknown) => manageRemoteTeam(store, input);
+		const profile = { name: "Release planner", mentionHandle: "@planner-new", description: "Schedule releases" };
+		await expect(manage({ action: "createAgent", ...profile })).resolves.toEqual({ saved: true });
+		const agent = read().agents.find((item) => item.mentionHandle === "planner-new");
+		if (!agent) throw new Error("Profile not saved");
+		const agentProfileId = agent.id;
+		await expect(
+			manage({
+				action: "updateAgent",
+				agentProfileId,
+				expectedRevision: 1,
+				...profile,
+				name: "Planner",
+				systemPrompt: "ignored",
+			}),
+		).resolves.toEqual({ saved: true });
+		expect(read().agents.find((item) => item.id === agentProfileId)).toMatchObject({
+			name: "Planner",
+			revision: 2,
+			abilities: agent.abilities,
+		});
+		expect(JSON.stringify(read())).not.toContain("ignored");
+		const fields = { name: "Mobile", description: "Delivery", maxAutomaticRetries: 1 };
+		const member = { kind: "new", leader: true, bindingKind: "reference", agentProfileId };
+		for (const patch of [
+			{ maxAutomaticRetries: 11 },
+			{ members: [{ ...member, agentProfileId: remove.binding.agentProfileId }] },
+			{ members: [] },
+			{ members: [{ ...member, leader: false }] },
+		]) {
+			await expect(manage({ action: "createTeam", ...fields, members: [member], ...patch })).rejects.toMatchObject({
+				code: "invalid_frame",
+			});
+		}
+		await expect(
+			manage({
+				action: "createTeam",
+				...fields,
+				members: [member, { ...member, leader: false, agentProfileId: third.id, bindingKind: "copy" }],
+			}),
+		).resolves.toEqual({ saved: true });
+		const team = read().teams.find((item) => item.name === "Mobile");
+		if (!team) throw new Error("Team not saved");
+		const target = { teamId: team.id, expectedRevision: 1 };
+		const reviewedTeams = () =>
+			teamMemberCatalog(read()).agents.find((item) => item.id === agentProfileId)?.deleteImpact;
+		expect(reviewedTeams()).toMatchObject([
+			{ teamId: team.id, teamRevision: 1, deletesTeam: false, nextLeaderName: third.name },
+		]);
+		const stale = { action: "deleteAgent", agentProfileId, expectedRevision: 2, reviewedTeams: reviewedTeams() };
+		await expect(
+			manage({
+				action: "updateTeam",
+				...target,
+				...fields,
+				name: "Delivery",
+				maxAutomaticRetries: 0,
+				removedMemberIds: [],
+				members: team.members.map((item) => ({
+					kind: "existing",
+					memberId: item.id,
+					leader: item.id === team.leaderMemberId,
+				})),
+			}),
+		).resolves.toEqual({ saved: true });
+		expect(read().teams.find((item) => item.id === team.id)).toMatchObject({
+			name: "Delivery",
+			maxAutomaticRetries: 0,
+		});
+		await expect(manage(stale)).resolves.toEqual({ conflict: true });
+		await expect(manage({ ...stale, reviewedTeams: reviewedTeams() })).resolves.toEqual({ saved: true });
+		expect(read().agents.some((item) => item.id === agentProfileId)).toBe(false);
+		const updated = read().teams.find((item) => item.id === team.id);
+		expect(updated?.members).toHaveLength(1);
+		expect(updated?.leaderMemberId).toBe(team.members[1]?.id);
+		await expect(manage({ action: "deleteTeam", ...target })).resolves.toEqual({ conflict: true });
+		await expect(manage({ action: "deleteTeam", ...target, expectedRevision: updated?.revision })).resolves.toEqual({
+			saved: true,
+		});
+		expect(read().teams.some((item) => item.id === team.id)).toBe(false);
+		expect(read().agents.some((item) => item.id === team.members[1]?.binding.agentProfileId)).toBe(false);
+	});
+	it("keeps private instructions and tools intact when two phones edit the same profile", async () => {
+		const { store, read } = await setup();
+		const [blueprint] = await store.listBlueprints();
+		if (!blueprint) throw new Error("Missing blueprint");
+		const profile = await store.createAgent({
+			name: "Writer",
+			mentionHandle: "writer-new",
+			blueprintId: blueprint.id,
+		});
+		const original = await store.updateAgent(profile.id, {
+			expectedRevision: 1,
+			name: profile.name,
+			description: "Editor",
+			mentionHandle: profile.mentionHandle,
+			systemPrompt: "Keep local",
+			avatar: "avatar.png",
+			abilities: { ...profile.abilities, skills: ["draft"] },
+		});
+		const change = {
+			action: "updateAgent",
+			agentProfileId: profile.id,
+			expectedRevision: original.revision,
+			name: "Coordinator",
+			description: "Coordinate",
+			mentionHandle: profile.mentionHandle,
+			abilities: {},
+			systemPrompt: "Replace",
+		};
+		const outcomes = await Promise.all([
+			manageRemoteTeam(store, change),
+			manageRemoteTeam(store, { ...change, name: "Another" }),
+		]);
+		expect(outcomes).toEqual([{ saved: true }, { conflict: true }]);
+		expect(read().agents.find((item) => item.id === profile.id)).toMatchObject({
+			name: "Coordinator",
+			systemPrompt: "Keep local",
+			abilities: original.abilities,
+			avatar: original.avatar,
+		});
+		expect(JSON.stringify(teamMemberCatalog(read()))).not.toContain("Keep local");
+	});
+
 	it("offers only library profiles for standalone chats without exposing instructions or private copies", async () => {
 		const { read, first, remove } = await setup();
 		const profiles = sessionAgentCatalog(read());

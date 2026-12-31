@@ -1,5 +1,14 @@
 package org.astravia.android.ui.work
 
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.material3.FilterChip
+import org.astravia.android.domain.work.PromptDraft
+import org.astravia.android.resources.chat_attach_files
+import org.astravia.android.resources.chat_attach_photos
+import org.astravia.android.resources.chat_media_image
+import org.astravia.android.resources.chat_remove_attachment
+import org.astravia.android.resources.versions_keep
+import org.astravia.android.resources.versions_add_failed
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -77,6 +86,8 @@ internal fun MessageVersionsDialog(
     var page by remember(sessionId) { mutableStateOf<MessageVersions?>(null) }
     var editing by remember(sessionId) { mutableStateOf<MessageVersion?>(null) }
     var deleting by remember(sessionId, deletionAvailable) { mutableStateOf<MessageVersion?>(null) }
+    var kept by remember(editing) { mutableStateOf(editing?.materials?.indices?.toSet().orEmpty()) }
+    var additions by remember(editing) { mutableStateOf(PromptDraft()) }
     var draft by remember(sessionId) { mutableStateOf("") }
     var problem by remember(sessionId) { mutableStateOf<StringResource?>(null) }
     var busy by remember(sessionId) { mutableStateOf(false) }
@@ -179,6 +190,45 @@ internal fun MessageVersionsDialog(
                     }
                 } else {
                     Text(stringResource(Res.string.versions_caption), style = MaterialTheme.typography.bodySmall)
+                    if (item.canEditMaterials) {
+                        val picker = rememberAttachmentLaunchers { pick ->
+                            val files = (pick as? AttachmentPick.Picked)?.attachments
+                            if (files == null || additions.attachments.size + files.size > PromptDraft.MAX_ATTACHMENTS ||
+                                files.any { it.data.size !in 1..PromptDraft.MAX_ATTACHMENT_BYTES }
+                            ) problem = Res.string.versions_add_failed
+                            else {
+                                additions = additions.copy(attachments = additions.attachments + files)
+                                problem = null
+                            }
+                        }
+                        if (item.materials.isNotEmpty()) {
+                            Text(stringResource(Res.string.versions_keep), style = MaterialTheme.typography.bodySmall)
+                        }
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            item.materials.forEachIndexed { index, part ->
+                                FilterChip(
+                                    selected = index in kept,
+                                    onClick = { kept = if (index in kept) kept - index else kept + index },
+                                    enabled = !busy,
+                                    label = { Text(part.name ?: stringResource(Res.string.chat_media_image)) },
+                                    modifier = Modifier.testTag("versions.material.$index"),
+                                )
+                            }
+                            additions.attachments.forEach { file ->
+                                TextButton(
+                                    onClick = { additions = additions.copy(attachments = additions.attachments - file) },
+                                    enabled = !busy,
+                                ) { Text(stringResource(Res.string.chat_remove_attachment, file.name)) }
+                            }
+                        }
+                        Row {
+                            val room = !busy && additions.attachments.size < PromptDraft.MAX_ATTACHMENTS
+                            TextButton(onClick = picker.files, enabled = room, modifier = Modifier.testTag("versions.attach")) {
+                                Text(stringResource(Res.string.chat_attach_files))
+                            }
+                            TextButton(onClick = picker.photos, enabled = room) { Text(stringResource(Res.string.chat_attach_photos)) }
+                        }
+                    }
                     OutlinedTextField(
                         value = draft,
                         onValueChange = { draft = it },
@@ -203,9 +253,15 @@ internal fun MessageVersionsDialog(
                     } else {
                         TextButton(onClick = { editing = null }, enabled = !busy) { Text(stringResource(Res.string.cancel)) }
                         TextButton(
-                            onClick = { change(item, MessageVersionAction.Edit(draft)) },
+                            onClick = {
+                                val action = if (item.materials.isEmpty() && additions.attachments.isEmpty()) MessageVersionAction.Edit(draft)
+                                else MessageVersionAction.Revise(draft, kept, additions.attachments)
+                                change(item, action)
+                            },
                             modifier = Modifier.testTag("versions.send"),
-                            enabled = !busy && draft.isNotBlank() && draft != item.text && draft.length <= 100_000,
+                            enabled = !busy && draft.length <= 100_000 &&
+                                (draft.isNotBlank() || kept.isNotEmpty() || additions.attachments.isNotEmpty()) &&
+                                (draft != item.text || kept.size != item.materials.size || additions.attachments.isNotEmpty()),
                         ) { Text(stringResource(Res.string.versions_send)) }
                     }
                 }
@@ -241,8 +297,17 @@ private fun MessageVersionRow(
     onDelete: () -> Unit,
     onAction: (MessageVersionAction) -> Unit,
 ) {
-    Text(item.text, maxLines = 6, overflow = TextOverflow.Ellipsis)
-    if (!item.canEdit) Text(stringResource(Res.string.versions_protected), style = MaterialTheme.typography.bodySmall)
+    if (item.text.isNotBlank()) Text(item.text, maxLines = 6, overflow = TextOverflow.Ellipsis)
+    if (item.materials.isNotEmpty()) {
+        val image = stringResource(Res.string.chat_media_image)
+        Text(
+            item.materials.joinToString(" · ") { it.name ?: image },
+            style = MaterialTheme.typography.bodySmall,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+    if (!item.canRevise) Text(stringResource(Res.string.versions_protected), style = MaterialTheme.typography.bodySmall)
     if (item.count > 1) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             TextButton(
@@ -259,7 +324,7 @@ private fun MessageVersionRow(
         }
     }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        if (item.canEdit) {
+        if (item.canRevise) {
             TextButton(onClick = onEdit, enabled = !busy, modifier = Modifier.testTag("versions.edit.${item.id}")) {
                 Text(stringResource(Res.string.versions_edit))
             }

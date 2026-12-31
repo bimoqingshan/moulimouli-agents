@@ -3,7 +3,7 @@ import Foundation
 /// Materialize a picker result before its scoped access ends. File providers may
 /// omit the size or return short reads, so metadata alone cannot enforce a limit.
 public nonisolated enum AttachmentFile {
-	public static func read(_ url: URL, maxBytes: Int) throws -> Data {
+	public static func read(_ url: URL, maxBytes: Int, allowEmpty: Bool = false) throws -> Data {
 		let scoped = url.startAccessingSecurityScopedResource()
 		defer { if scoped { url.stopAccessingSecurityScopedResource() } }
 		guard maxBytes > 0, maxBytes < Int.max else { throw CocoaError(.fileReadUnknown) }
@@ -19,7 +19,7 @@ public nonisolated enum AttachmentFile {
 			guard part.count <= maxBytes - bytes.count else { throw PromptAttachmentError.tooLarge(name: url.lastPathComponent) }
 			bytes.append(part)
 		}
-		guard !bytes.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
+		guard allowEmpty || !bytes.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
 		return bytes
 	}
 }

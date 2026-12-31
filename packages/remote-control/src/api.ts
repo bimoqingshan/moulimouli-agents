@@ -7,6 +7,17 @@
  * restarts, unlike the runtime's live session ids.
  */
 
+import type {
+	RemoteAutomationNotificationsRequest,
+	RemoteAutomationNotificationsResult,
+	RemoteIntegrationRequest,
+	RemoteIntegrationResult,
+	RemoteKnowledgeSettingsRequest,
+	RemoteKnowledgeSettingsResult,
+} from "./desktop-settings.js";
+import type { RemoteSshRequest, RemoteSshResult } from "./desktop-ssh.js";
+import type { RemoteSessionDiagnostics, RemoteTerminalRequest, RemoteTerminalResult } from "./session-development.js";
+
 export type RemoteSessionStatus = "idle" | "running" | "thinking" | "waiting_input" | "completed" | "error" | "aborted";
 
 /** Only these two icon kinds cross the wire; the desktop drops anything else. */
@@ -170,6 +181,41 @@ export type RemoteSessionQueueAction =
 	| { readonly action: "guide"; readonly itemId: string }
 	| { readonly action: "remove"; readonly itemId: string; readonly draftId?: string };
 
+export type RemoteSessionTagRequest =
+	| { readonly action: "list" }
+	| { readonly action: "create"; readonly version: string; readonly name: string; readonly color: string }
+	| {
+			readonly action: "update";
+			readonly version: string;
+			readonly id: string;
+			readonly name: string;
+			readonly color: string;
+	  }
+	| { readonly action: "delete"; readonly version: string; readonly id: string }
+	| { readonly action: "assign"; readonly version: string; readonly id: string; readonly assigned: boolean };
+
+export interface RemoteSessionTags {
+	readonly version: string;
+	readonly tags: readonly {
+		readonly id: string;
+		readonly name: string;
+		readonly color: string;
+		readonly assigned: boolean;
+	}[];
+}
+
+export interface RemoteSessionSearchRequest {
+	readonly query: string;
+	readonly limit?: number;
+	readonly sourceKind?: "conversation" | "project" | "batch" | "claw";
+	readonly projectCwd?: string;
+	readonly modifiedFrom?: number;
+	readonly modifiedBefore?: number;
+	readonly tagId?: string;
+	/** Last visible result's opaque session ID. */
+	readonly before?: string;
+}
+
 export interface RemoteSessionSearchResult {
 	readonly session: RemoteSessionSummary;
 	readonly snippet: string;
@@ -185,6 +231,11 @@ export interface RemoteTimelineHit {
 
 /** Visible user turns in reverse chronological order. Sibling IDs never leave the desktop. */
 export interface RemoteMessageVersion {
+	/** Presence enables material edits. An empty list permits the first upload. Nonempty lists exclude legacy text edits and deletes. */
+	readonly materials?: readonly {
+		readonly kind: "file" | "directory" | "image" | "reference";
+		readonly name?: string;
+	}[];
 	readonly entryId: string;
 	readonly text: string;
 	readonly canEdit: boolean;
@@ -194,6 +245,12 @@ export interface RemoteMessageVersion {
 
 export type RemoteMessageVersionChange = { readonly version: string; readonly entryId: string } & (
 	| { readonly action: "edit"; readonly text: string }
+	| {
+			readonly action: "editWithMaterials";
+			readonly text: string;
+			readonly keep: readonly number[];
+			readonly attachments?: readonly string[];
+	  }
 	| { readonly action: "previous" | "next" | "fork" | "delete" }
 );
 
@@ -339,7 +396,12 @@ export interface RemoteToolEvent {
 }
 
 export type RemoteMessageEvent =
-	| { readonly kind: "user"; readonly text: string; readonly at: number }
+	| {
+			readonly kind: "user";
+			readonly text: string;
+			readonly at: number;
+			readonly materials?: RemoteMessageVersion["materials"];
+	  }
 	| { readonly kind: "assistant_delta"; readonly text: string }
 	| { readonly kind: "thinking_delta"; readonly text: string }
 	| { readonly kind: "turn_end"; readonly at: number };
@@ -446,7 +508,13 @@ export interface RemotePluginCallRequest {
 }
 
 export type RemoteTranscriptEntry =
-	| { readonly kind: "user"; readonly id: string; readonly text: string; readonly at?: number }
+	| {
+			readonly kind: "user";
+			readonly id: string;
+			readonly text: string;
+			readonly at?: number;
+			readonly materials?: RemoteMessageVersion["materials"];
+	  }
 	| {
 			readonly kind: "assistant";
 			readonly id: string;
@@ -631,6 +699,13 @@ export interface RemoteDeviceStatus {
 	readonly messageDeletion?: boolean;
 	readonly sessionTimeline?: boolean;
 	readonly sessionExport?: boolean;
+	readonly sessionExportHtml?: boolean;
+	readonly knowledgeSettings?: boolean;
+	readonly automationNotifications?: boolean;
+	readonly desktopIntegrations?: boolean;
+	readonly sessionTerminal?: boolean;
+	readonly sessionDiagnostics?: boolean;
+	readonly desktopSsh?: boolean;
 	readonly automationBinding?: boolean;
 	readonly sessionAgents?: boolean;
 	readonly automationModels?: boolean;
@@ -647,7 +722,10 @@ export interface RemoteDeviceStatus {
 	readonly messageVersions?: boolean;
 	readonly queueEditing?: boolean;
 	readonly teamMembers?: boolean;
+	readonly teamManagement?: boolean;
+	readonly teamAttachments?: boolean;
 	readonly batchCreate?: boolean;
+	readonly batchConfiguration?: boolean;
 	readonly automationManagement?: boolean;
 	readonly approvals?: boolean;
 	/** Changes only on authorized links. Refetch on reconnect even when the revision is unchanged. */
@@ -700,6 +778,8 @@ export interface RemoteDeviceStatus {
 	/** Enables chunked session and knowledge transfers. */
 	readonly chunkedUploads?: boolean;
 	readonly sessionSearch?: boolean;
+	readonly sessionTags?: boolean;
+	readonly advancedSearch?: boolean;
 	readonly sessionQueue?: boolean;
 }
 
@@ -837,7 +917,18 @@ export interface RemoteKnowledgeReadResponse {
 
 // ---- Agent Teams ----
 
+interface ReviewedTeam {
+	readonly teamId: string;
+	readonly teamRevision: number;
+}
+
 export interface RemoteAgentProfileSummary {
+	readonly editableRevision?: number;
+	readonly deleteImpact?: readonly (ReviewedTeam & {
+		readonly teamName: string;
+		readonly deletesTeam: boolean;
+		readonly nextLeaderName?: string;
+	})[];
 	/** Only profiles in the shared library can join a team. */
 	readonly libraryHandle?: string;
 	readonly id: string;
@@ -858,7 +949,16 @@ export interface RemoteTeamMemberSummary {
 	readonly isLeader: boolean;
 }
 
+/** A structured team mention emitted by a mobile composer. Offsets are UTF-16. */
+export interface RemoteTeamMessageMention {
+	readonly participantId: string;
+	readonly handle: string;
+	readonly start: number;
+	readonly end: number;
+}
+
 export interface RemoteTeamSummary {
+	readonly maxAutomaticRetries?: number;
 	/** Omitted for provider-owned teams and on older hosts. */
 	readonly editableRevision?: number;
 	readonly id: string;
@@ -876,6 +976,21 @@ export type RemoteTeamMemberChange = {
 	| { readonly kind: "existing"; readonly memberId: string }
 	| { readonly kind: "new"; readonly agentProfileId: string; readonly bindingKind: "reference" | "copy" }
 );
+
+type TeamFields = { readonly name: string; readonly description: string; readonly maxAutomaticRetries: number };
+type ProfileFields = { readonly name: string; readonly description: string; readonly mentionHandle: string };
+type ProfileTarget = { readonly agentProfileId: string; readonly expectedRevision: number };
+
+export type RemoteTeamManagementRequest =
+	| ({ readonly action: "createAgent" } & ProfileFields)
+	| ({ readonly action: "updateAgent" } & ProfileTarget & ProfileFields)
+	| ({ readonly action: "deleteAgent"; readonly reviewedTeams: readonly ReviewedTeam[] } & ProfileTarget)
+	| ({
+			readonly action: "createTeam";
+			readonly members: readonly Extract<RemoteTeamMemberChange, { kind: "new" }>[];
+	  } & TeamFields)
+	| ({ readonly action: "updateTeam" } & TeamFields & RemoteTeamMembersRequest)
+	| { readonly action: "deleteTeam"; readonly teamId: string; readonly expectedRevision: number };
 
 export interface RemoteTeamMembersRequest {
 	readonly teamId: string;
@@ -899,6 +1014,7 @@ export interface RemoteTeamMessage {
 	readonly role: string;
 	readonly senderId?: string;
 	readonly senderName?: string;
+	readonly attachmentNames?: readonly string[];
 	readonly content: string;
 	readonly timestamp: number;
 }
@@ -926,12 +1042,40 @@ export interface RemoteTeamCatalogResponse {
 
 /** Create pending work from local project folders already visible on the computer. */
 export interface RemoteBatchCreateRequest {
+	readonly configuration?: RemoteBatchConfiguration;
 	readonly name: string;
 	readonly prompt: string;
 	readonly folders: readonly string[];
 	readonly concurrency: number;
 	readonly executionMode: "sandbox" | "full-access";
 }
+
+export interface RemoteBatchConfiguration {
+	readonly modelKey?: string;
+	readonly skills: readonly string[];
+	readonly timeoutMinutes: number;
+	readonly artifactPatterns: readonly string[];
+	readonly notifyEnabled: boolean;
+}
+
+export interface RemoteBatchRevision {
+	readonly projectId: string;
+	readonly updatedAt: number;
+}
+
+export interface RemoteBatchUpdateRequest extends RemoteBatchRevision {
+	readonly prompt: string;
+	readonly folders: readonly string[];
+	readonly concurrency: number;
+	readonly executionMode: "sandbox" | "full-access" | "inherit";
+	readonly configuration: RemoteBatchConfiguration;
+}
+
+export type RemoteBatchRecovery = RemoteBatchRevision &
+	(
+		| { readonly action: "resume"; readonly taskId: string; readonly text: string }
+		| { readonly action: "retry" | "reset"; readonly taskIds: readonly string[] }
+	);
 
 export interface RemoteBatchTaskItem {
 	readonly id: string;
@@ -1215,7 +1359,8 @@ export interface RemoteRequestPayloads {
 		  }
 		| undefined;
 	/** Searches readable desktop sessions beyond the loaded list. At most 200 UTF-16 units, 1–50 hits. */
-	readonly "session.search": { readonly query: string; readonly limit?: number };
+	readonly "session.search": RemoteSessionSearchRequest;
+	readonly "session.tags": RemoteSessionTagRequest;
 	readonly "session.goal": RemoteGoalAction;
 	readonly "session.queue": RemoteSessionQueueAction;
 	readonly "session.versions": { readonly before?: string; readonly version?: string };
@@ -1319,7 +1464,13 @@ export interface RemoteRequestPayloads {
 	readonly "automation.abort": { readonly id: string; readonly runId: string };
 	readonly "knowledge.records": { readonly id?: string } | undefined;
 	readonly "session.timeline": { readonly query: string; readonly before?: string };
-	readonly "session.export": RemoteTextCursor;
+	readonly "session.export": RemoteTextCursor & { readonly format?: "html" };
+	readonly "knowledge.settings": RemoteKnowledgeSettingsRequest;
+	readonly "automation.notifications": RemoteAutomationNotificationsRequest;
+	readonly "desktop.integrations": RemoteIntegrationRequest;
+	readonly "desktop.ssh": RemoteSshRequest;
+	readonly "session.terminal": RemoteTerminalRequest;
+	readonly "session.diagnostics": Record<string, never>;
 	readonly "session.agents": undefined;
 	readonly "session.agent.create": RemoteRequestPayloads["session.create"] & { readonly agentProfileId: string };
 	readonly "automation.models": undefined;
@@ -1368,12 +1519,16 @@ export interface RemoteRequestPayloads {
 	};
 	readonly "team.catalog": undefined;
 	readonly "team.members.update": RemoteTeamMembersRequest;
+	readonly "team.manage": RemoteTeamManagementRequest;
+	readonly "team.session.upload": RemoteRequestPayloads["session.upload"];
 	readonly "team.session.get": { readonly sessionId: string; readonly coordinationSessionPath?: string };
 	readonly "team.session.create": { readonly teamId: string };
 	readonly "team.session.send": {
 		readonly sessionId: string;
+		readonly attachments?: readonly string[];
 		readonly text: string;
 		readonly targetMemberIds?: readonly string[];
+		readonly memberMentions?: readonly RemoteTeamMessageMention[];
 	};
 	readonly "team.session.abort": { readonly sessionId: string };
 	readonly "team.session.rename": {
@@ -1384,6 +1539,9 @@ export interface RemoteRequestPayloads {
 	readonly "team.session.delete": { readonly sessionId: string; readonly coordinationSessionPath?: string };
 	readonly "batch.list": undefined;
 	readonly "batch.create": RemoteBatchCreateRequest;
+	readonly "batch.options": RemoteBatchRevision | undefined;
+	readonly "batch.update": RemoteBatchUpdateRequest;
+	readonly "batch.recover": RemoteBatchRecovery;
 	readonly "batch.action": {
 		readonly action: RemoteBatchAction;
 		readonly projectId: string;
@@ -1415,6 +1573,7 @@ export interface RemoteResponsePayloads {
 	};
 	readonly "session.list": { readonly sessions: readonly RemoteSessionSummary[]; readonly hasMore?: boolean };
 	readonly "session.create": { readonly session: RemoteSessionSummary };
+	readonly "session.tags": RemoteSessionTags;
 	readonly "session.search": { readonly results: readonly RemoteSessionSearchResult[]; readonly hasMore: boolean };
 	readonly "session.goal":
 		| { readonly status: "ok" | "conflict"; readonly goal: RemoteSessionGoal | null }
@@ -1493,6 +1652,12 @@ export interface RemoteResponsePayloads {
 	readonly "knowledge.records": { readonly record: RemoteKnowledgeRecord | null };
 	readonly "session.timeline": { readonly hits: readonly RemoteTimelineHit[]; readonly hasMore: boolean };
 	readonly "session.export": RemoteTextPage;
+	readonly "knowledge.settings": RemoteKnowledgeSettingsResult;
+	readonly "automation.notifications": RemoteAutomationNotificationsResult;
+	readonly "desktop.integrations": RemoteIntegrationResult;
+	readonly "desktop.ssh": RemoteSshResult;
+	readonly "session.terminal": RemoteTerminalResult;
+	readonly "session.diagnostics": RemoteSessionDiagnostics;
 	readonly "session.agents": Pick<RemoteTeamCatalogResponse, "agents">;
 	readonly "session.agent.create": RemoteResponsePayloads["session.create"] & { readonly agentProfileId: string };
 	readonly "automation.models": RemoteResponsePayloads["model.list"];
@@ -1519,6 +1684,8 @@ export interface RemoteResponsePayloads {
 		| (RemoteFileChunk & { readonly name: string; readonly isWiki: boolean });
 	readonly "team.catalog": RemoteTeamCatalogResponse;
 	readonly "team.members.update": { readonly saved: true } | { readonly conflict: true };
+	readonly "team.manage": RemoteResponsePayloads["team.members.update"];
+	readonly "team.session.upload": RemoteResponsePayloads["session.upload"];
 	readonly "team.session.get": RemoteTeamSessionSnapshot;
 	readonly "team.session.create": RemoteTeamSessionSnapshot;
 	readonly "team.session.send": { readonly accepted: true };
@@ -1527,6 +1694,14 @@ export interface RemoteResponsePayloads {
 	readonly "team.session.delete": { readonly deleted: true };
 	readonly "batch.list": { readonly projects: readonly RemoteBatchProjectSummary[] };
 	readonly "batch.create": { readonly projectId: string } | { readonly nameTaken: true };
+	readonly "batch.options": {
+		readonly models: readonly { key: string; name: string }[];
+		readonly skills: readonly { name: string; alias?: string }[];
+		readonly sources: readonly string[];
+		readonly configuration: RemoteBatchConfiguration;
+	};
+	readonly "batch.update": RemoteBatchRevision;
+	readonly "batch.recover": { readonly affectedTaskIds: readonly string[] };
 	readonly "batch.action": { readonly ok: true };
 	readonly "session.archive": { readonly archived: boolean };
 	readonly "session.archived.list": { readonly sessions: readonly RemoteArchivedSession[] };
@@ -1778,12 +1953,38 @@ export function readToolEvent(value: unknown): RemoteToolEvent | undefined {
 	};
 }
 
+/** Omission preserves local echoes from older desktops. An explicit empty list clears them. */
+function readUserMaterials(value: unknown): Pick<RemoteMessageVersion, "materials"> | undefined {
+	if (value === undefined) return {};
+	if (!Array.isArray(value) || value.length > 100) return undefined;
+	const materials: NonNullable<RemoteMessageVersion["materials"]>[number][] = [];
+	for (const item of value) {
+		if (!isRecord(item)) return undefined;
+		const { kind, name } = item;
+		if (kind !== "image" && kind !== "file" && kind !== "directory" && kind !== "reference") return undefined;
+		if (kind === "image" && name === undefined) materials.push({ kind });
+		else if (
+			typeof name === "string" &&
+			name.length > 0 &&
+			name.length <= 256 &&
+			!name.includes("/") &&
+			!name.includes("\\")
+		)
+			materials.push({ kind, name });
+		else return undefined;
+	}
+	return { materials };
+}
+
 export function readMessageEvent(value: unknown): RemoteMessageEvent | undefined {
 	if (!isRecord(value)) return undefined;
 	switch (value.kind) {
 		case "user": {
 			const text = str(value.text);
-			return text === undefined ? undefined : { kind: "user", text, at: num(value.at) ?? Date.now() };
+			const parts = readUserMaterials(value.materials);
+			return text === undefined || !parts
+				? undefined
+				: { kind: "user", text, at: num(value.at) ?? Date.now(), ...parts };
 		}
 		case "assistant_delta":
 		case "thinking_delta": {
@@ -1804,8 +2005,11 @@ export function readTranscriptEntries(value: unknown): RemoteTranscriptEntry[] {
 		const id = str(entry.id);
 		if (!id) return [];
 		switch (entry.kind) {
-			case "user":
-				return [{ kind: "user", id, text: str(entry.text) ?? "", at: num(entry.at) }];
+			case "user": {
+				const parts = readUserMaterials(entry.materials);
+				if (!parts) return [];
+				return [{ kind: "user", id, text: str(entry.text) ?? "", at: num(entry.at), ...parts }];
+			}
 			case "assistant":
 				return [
 					{
@@ -1870,6 +2074,15 @@ export function readDeviceStatus(value: unknown): RemoteDeviceStatus | undefined
 		...(typeof value.messageDeletion === "boolean" ? { messageDeletion: value.messageDeletion } : {}),
 		...(typeof value.sessionTimeline === "boolean" ? { sessionTimeline: value.sessionTimeline } : {}),
 		...(typeof value.sessionExport === "boolean" ? { sessionExport: value.sessionExport } : {}),
+		...(typeof value.sessionExportHtml === "boolean" ? { sessionExportHtml: value.sessionExportHtml } : {}),
+		...(typeof value.knowledgeSettings === "boolean" ? { knowledgeSettings: value.knowledgeSettings } : {}),
+		...(typeof value.automationNotifications === "boolean"
+			? { automationNotifications: value.automationNotifications }
+			: {}),
+		...(typeof value.desktopIntegrations === "boolean" ? { desktopIntegrations: value.desktopIntegrations } : {}),
+		...(typeof value.sessionTerminal === "boolean" ? { sessionTerminal: value.sessionTerminal } : {}),
+		...(typeof value.sessionDiagnostics === "boolean" ? { sessionDiagnostics: value.sessionDiagnostics } : {}),
+		...(typeof value.desktopSsh === "boolean" ? { desktopSsh: value.desktopSsh } : {}),
 		...(typeof value.automationBinding === "boolean" ? { automationBinding: value.automationBinding } : {}),
 		...(typeof value.sessionAgents === "boolean" ? { sessionAgents: value.sessionAgents } : {}),
 		...(typeof value.automationModels === "boolean" ? { automationModels: value.automationModels } : {}),
@@ -1888,6 +2101,9 @@ export function readDeviceStatus(value: unknown): RemoteDeviceStatus | undefined
 		...(typeof value.messageVersions === "boolean" ? { messageVersions: value.messageVersions } : {}),
 		...(typeof value.queueEditing === "boolean" ? { queueEditing: value.queueEditing } : {}),
 		...(typeof value.teamMembers === "boolean" ? { teamMembers: value.teamMembers } : {}),
+		...(typeof value.teamManagement === "boolean" ? { teamManagement: value.teamManagement } : {}),
+		...(typeof value.teamAttachments === "boolean" ? { teamAttachments: value.teamAttachments } : {}),
+		...(typeof value.batchConfiguration === "boolean" ? { batchConfiguration: value.batchConfiguration } : {}),
 		...(typeof value.batchCreate === "boolean" ? { batchCreate: value.batchCreate } : {}),
 		...(typeof value.automationManagement === "boolean" ? { automationManagement: value.automationManagement } : {}),
 		...(typeof value.pushRoute === "string" && /^pr_[a-f0-9]{32}$/.test(value.pushRoute)
@@ -1912,6 +2128,8 @@ export function readDeviceStatus(value: unknown): RemoteDeviceStatus | undefined
 		workspaceAdmin: value.workspaceAdmin === true,
 		...(value.chunkedUploads === true ? { chunkedUploads: true } : {}),
 		...(value.sessionSearch === true ? { sessionSearch: true } : {}),
+		...(value.sessionTags === true ? { sessionTags: true } : {}),
+		...(value.advancedSearch === true ? { advancedSearch: true } : {}),
 		...(value.sessionQueue === true ? { sessionQueue: true } : {}),
 	};
 }
@@ -2511,6 +2729,34 @@ export function readKnowledgeReadResponse(value: unknown): RemoteKnowledgeReadRe
 	};
 }
 
+function readProfileManagement(
+	raw: Record<string, unknown>,
+): Pick<RemoteAgentProfileSummary, "editableRevision" | "deleteImpact"> {
+	if (!Number.isSafeInteger(raw.editableRevision) || !Array.isArray(raw.deleteImpact)) return {};
+	const deleteImpact = raw.deleteImpact.flatMap((item) => {
+		if (
+			!isRecord(item) ||
+			!str(item.teamId) ||
+			!str(item.teamName) ||
+			!Number.isSafeInteger(item.teamRevision) ||
+			typeof item.deletesTeam !== "boolean"
+		)
+			return [];
+		return [
+			{
+				teamId: String(item.teamId),
+				teamName: String(item.teamName),
+				teamRevision: Number(item.teamRevision),
+				deletesTeam: item.deletesTeam,
+				...(str(item.nextLeaderName) ? { nextLeaderName: str(item.nextLeaderName) } : {}),
+			},
+		];
+	});
+	return deleteImpact.length === raw.deleteImpact.length
+		? { editableRevision: Number(raw.editableRevision), deleteImpact }
+		: {};
+}
+
 export function readTeamCatalogResponse(value: unknown): RemoteTeamCatalogResponse {
 	if (!isRecord(value)) return { agents: [], teams: [], sessions: [] };
 	const agents: RemoteAgentProfileSummary[] = (Array.isArray(value.agents) ? value.agents : []).flatMap((raw) => {
@@ -2524,6 +2770,7 @@ export function readTeamCatalogResponse(value: unknown): RemoteTeamCatalogRespon
 				name,
 				role: str(raw.role) ?? "",
 				description: str(raw.description) ?? "",
+				...readProfileManagement(raw),
 				...(str(raw.libraryHandle) ? { libraryHandle: str(raw.libraryHandle) } : {}),
 				...(str(raw.modelKey) ? { modelKey: str(raw.modelKey) } : {}),
 			},
@@ -2556,6 +2803,9 @@ export function readTeamCatalogResponse(value: unknown): RemoteTeamCatalogRespon
 				name,
 				description: str(raw.description) ?? "",
 				leaderMemberId: str(raw.leaderMemberId) ?? "",
+				...(Number.isSafeInteger(raw.maxAutomaticRetries)
+					? { maxAutomaticRetries: Number(raw.maxAutomaticRetries) }
+					: {}),
 				...(Number.isSafeInteger(raw.editableRevision) &&
 				Array.isArray(raw.members) &&
 				members.length === raw.members.length
@@ -2608,6 +2858,9 @@ export function readTeamSessionSnapshot(value: unknown): RemoteTeamSessionSnapsh
 				role: str(raw.role) ?? "assistant",
 				...(str(raw.senderId) ? { senderId: str(raw.senderId) } : {}),
 				...(str(raw.senderName) ? { senderName: str(raw.senderName) } : {}),
+				...(Array.isArray(raw.attachmentNames)
+					? { attachmentNames: raw.attachmentNames.filter((name): name is string => typeof name === "string") }
+					: {}),
 				content: typeof raw.content === "string" ? raw.content : "",
 				timestamp: num(raw.timestamp) ?? 0,
 			},

@@ -46,6 +46,44 @@ describe("paired phone search scopes", () => {
 		await expect(queries.run("one", { query: "retry" }, hits, list)).resolves.toMatchObject({ hasMore: false });
 		expect(vi.getTimerCount()).toBe(0);
 	});
+	it("paginates by time and path with a stable tie break and rejects invalid filters", async () => {
+		const queries = new RemoteSearchRequests();
+		const visible = async () => new Map(["a", "b", "c"].map((id) => [id, { ...summary, id }]));
+		const search: RemoteSessionSearch = async (_query, _limit, _signal, paths, filters) => {
+			expect(filters).toMatchObject({
+				sourceKind: "project",
+				projectCwd: "/work",
+				modifiedFrom: 10,
+				modifiedBefore: 14,
+			});
+			return { results: Array.from(paths, (path) => ({ path, snippet: "" })), limited: false };
+		};
+		const options = {
+			query: "",
+			sourceKind: "project",
+			projectCwd: "/work",
+			modifiedFrom: 10,
+			modifiedBefore: 14,
+			limit: 2,
+		};
+		const first = await queries.run("phone", options, search, visible);
+		expect(first.results.map(({ session }) => session.id)).toEqual(["a", "b"]);
+		expect(first.hasMore).toBe(true);
+		const next = await queries.run("phone", { ...options, before: "b" }, search, visible);
+		expect(next.results.map(({ session }) => session.id)).toEqual(["c"]);
+		expect(next.hasMore).toBe(false);
+		for (const extra of [
+			{ modifiedFrom: 14 },
+			{ modifiedBefore: 1.5 },
+			{ sourceKind: "hidden" },
+			{ tagId: "" },
+			{ before: 2 },
+		])
+			await expect(queries.run("phone", { ...options, ...extra }, search, visible)).rejects.toMatchObject({
+				code: "invalid_frame",
+			});
+	});
+
 	it("caps visible queued messages, preserving identity and the pause state", () => {
 		const entries = Array.from({ length: 51 }, (_, index) => ({
 			id: String(index),

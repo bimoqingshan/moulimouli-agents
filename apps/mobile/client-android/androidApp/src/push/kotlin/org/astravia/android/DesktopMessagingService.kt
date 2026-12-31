@@ -9,8 +9,8 @@ import kotlin.coroutines.suspendCoroutine
 import org.astravia.android.app.AppContainer
 import org.astravia.android.app.SessionNotifier
 
-internal fun installPush(container: AppContainer) {
-    container.push.install {
+internal fun installPush(container: AppContainer, allowed: () -> Boolean) {
+    container.installPush(allowed) {
         suspendCoroutine { continuation ->
             FirebaseMessaging.getInstance().token.addOnCompleteListener { task ->
                 if (task.isSuccessful) continuation.resume(task.result)

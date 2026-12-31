@@ -42,12 +42,20 @@ import org.astravia.android.domain.cloud.AppMode
 import org.astravia.android.domain.cloud.CloudConversationSummary
 import org.astravia.android.domain.cloud.CloudState
 import org.astravia.android.domain.remote.RemoteSkillOption
+import org.astravia.android.domain.remote.TagCatalog
+import org.astravia.android.domain.remote.TagChange
+import org.astravia.android.domain.remote.SessionTag
 import org.astravia.android.domain.remote.RemoteSessionHit
 import org.astravia.android.domain.remote.RemoteSessionSearch
 import org.astravia.android.domain.remote.RemoteSessionStatus
 import org.astravia.android.domain.remote.RemoteSessionWorktree
 import org.astravia.android.domain.remote.RemoteSessionSummary
 import org.astravia.android.domain.remote.BatchCreationResult
+import org.astravia.android.domain.remote.BatchOptions
+import org.astravia.android.domain.remote.BatchRecovery
+import org.astravia.android.domain.remote.RemoteBatchConfiguration
+import org.astravia.android.domain.remote.RemoteBatchProjectSummary
+import org.astravia.android.domain.remote.RemoteBatchTaskItem
 import org.astravia.android.domain.remote.RemoteBatchCreateRequest
 import org.astravia.android.domain.remote.RemoteAutomationModel
 import org.astravia.android.domain.remote.RemoteAutomationPolicy
@@ -62,6 +70,7 @@ import org.astravia.android.domain.remote.RemoteAutomationHistory
 import org.astravia.android.domain.remote.AutomationChatResult
 import org.astravia.android.domain.remote.RemoteAutomationRun
 import org.astravia.android.domain.remote.WorkspaceSaveResult
+import org.astravia.android.domain.remote.TeamChange
 import org.astravia.android.domain.remote.TeamMembersDraft
 import org.astravia.android.domain.remote.RemoteTeamSummary
 import org.astravia.android.domain.remote.RemoteTeamMemberSummary
@@ -197,6 +206,76 @@ class DesktopSettingsFlowTest {
     }
 
     @Test
+    fun createsEditsUnassignsAndConfirmsDeletingAComputerTag() {
+        var tag: SessionTag? = null
+        composeRule.setContent {
+            AstraviaTheme(ThemeMode.Light) {
+                SessionTagsDialog("desk", "session", onTags = { _, sessionId, change ->
+                    assertEquals("session", sessionId)
+                    tag = when (change) {
+                        TagChange.List -> tag
+                        is TagChange.Save -> SessionTag("t", change.name, change.color, tag?.assigned ?: true)
+                        is TagChange.Assign -> tag?.copy(assigned = change.assigned)
+                        is TagChange.Delete -> null
+                    }
+                    TagCatalog("v", listOfNotNull(tag))
+                }, onDismiss = {})
+            }
+        }
+        composeRule.onNodeWithTag("tags.new").performClick()
+        composeRule.onNodeWithTag("tags.save").assertIsNotEnabled()
+        composeRule.onNodeWithTag("tags.name").performTextInput("Review")
+        composeRule.onNodeWithTag("tags.save").performClick()
+        composeRule.onNodeWithTag("tags.choose.t").assertIsSelected().assertTextContains("Review")
+        composeRule.onNodeWithTag("tags.edit.t").performClick()
+        composeRule.onNodeWithTag("tags.name").performTextReplacement("Checked")
+        composeRule.onNodeWithTag("tags.save").performClick()
+        composeRule.onNodeWithTag("tags.choose.t").assertTextContains("Checked").performClick()
+        composeRule.runOnIdle { assertEquals(false, tag?.assigned) }
+        composeRule.onNodeWithTag("tags.delete.t").performClick()
+        composeRule.runOnIdle { assertEquals("Checked", tag?.name) }
+        composeRule.onNodeWithTag("tags.confirmDelete").performClick()
+        composeRule.onNodeWithTag("tags.choose.t").assertDoesNotExist()
+    }
+
+    @Test
+    fun filtersByTagWithoutTextAndLoadsTheNextComputerPage() {
+        val chat = RemoteSessionSummary("first", "/a", "Project", "First hit", null, 2, RemoteSessionStatus.Idle, true)
+        var opened: String? = null
+        composeRule.setContent {
+            AstraviaTheme(ThemeMode.Light) {
+                GlobalSearchScreen(
+                    conversations = listOf(CloudConversationSummary("cloud", title = "Cloud hit")),
+                    sessions = emptyList(), projects = emptyList(),
+                    onBack = {}, onOpenCloudConversation = {}, onOpenDesktopSession = { opened = it }, onOpenProject = {},
+                    desktopId = "desk", advancedSearch = true,
+                    onTags = { _, _, _ -> TagCatalog("1", listOf(SessionTag("t", "Review", "#ff5f57", false))) },
+                    onSearchDesktop = { query, _, filters, before ->
+                        assertTrue(query == "" || query == "hit")
+                        assertEquals("t", filters.tagId)
+                        val hit = if (before == null) chat else chat.copy(id = "second", title = "Older hit")
+                        RemoteSessionSearch(listOf(RemoteSessionHit(hit, "")), before == null)
+                    },
+                )
+            }
+        }
+        composeRule.onNodeWithTag("search.filters").performClick()
+        composeRule.onNodeWithTag("tags.choose.t").performScrollTo().performClick()
+        composeRule.onNodeWithTag("search.apply").performClick()
+        composeRule.mainClock.advanceTimeBy(400)
+        composeRule.onNodeWithText("First hit").assertExists()
+        composeRule.onNodeWithTag("search.query").performTextInput("hit")
+        composeRule.mainClock.advanceTimeBy(400)
+        composeRule.onNodeWithText("First hit").assertExists()
+        composeRule.onNodeWithText("Cloud hit").assertDoesNotExist()
+        composeRule.onNodeWithTag("search.results").performScrollToNode(hasTestTag("search.more"))
+        composeRule.onNodeWithTag("search.more").performClick()
+        composeRule.onNodeWithTag("search.results").performScrollToNode(hasText("Older hit"))
+        composeRule.onNodeWithText("Older hit").performClick()
+        composeRule.runOnIdle { assertEquals("second", opened) }
+    }
+
+    @Test
     fun desktopSearchKeepsLocalHitsWhileRetryingAndOpensAnOlderBodyMatch() {
         val local = RemoteSessionSummary("s1", "/a", "First", "Budget local", null, 2, RemoteSessionStatus.Idle, true)
         val old = local.copy(id = "older", title = "Other title")
@@ -214,7 +293,7 @@ class DesktopSettingsFlowTest {
                     onOpenDesktopSession = { opened = it },
                     onOpenProject = {},
                     desktopId = key,
-                    onSearchDesktop = { query, computer ->
+                    onSearchDesktop = { query, computer, _, _ ->
                         assertEquals("Budget", query)
                         assertEquals("desk", computer)
                         if (fail) null else RemoteSessionSearch(
@@ -1773,6 +1852,48 @@ class DesktopSettingsFlowTest {
     }
 
     @Test
+    fun createsATeamFromALibraryExpert() {
+        var state by mutableStateOf(connected.copy(
+            link = connected.link.copy(desktop = connected.link.desktop!!.copy(teams = true, teamManagement = true)),
+        ))
+        var sent: TeamMembersDraft? = null
+        composeRule.setContent {
+            AstraviaTheme(ThemeMode.Light) {
+                AgentTeamsScreen(
+                    workState = state, onRefresh = {}, onBack = {},
+                    onCreateSession = { _, _ -> error("Unexpected session") },
+                    onLoadSession = { _, _ -> null }, onSendMessage = { _, _, _, _ -> false }, onAbortSession = {},
+                    onManageTeam = { change, done ->
+                        val draft = (change as TeamChange.Save).draft
+                        state = state.copy(agentProfiles = listOf(RemoteAgentProfileSummary("a", draft.name, libraryHandle = draft.handle)))
+                        done(WorkspaceSaveResult.Saved)
+                    },
+                    onUpdateTeam = { draft, done -> sent = draft; done(WorkspaceSaveResult.Saved) },
+                )
+            }
+        }
+        composeRule.onNodeWithTag("teams.agents").performClick()
+        composeRule.onNodeWithTag("agent.create").performClick()
+        composeRule.onNodeWithTag("agent.name").performTextInput("Reviewer")
+        composeRule.onNodeWithTag("agent.save").assertIsNotEnabled()
+        composeRule.onNodeWithTag("agent.handle").performTextInput("review")
+        composeRule.onNodeWithTag("agent.save").performClick()
+        composeRule.onNodeWithText("Reviewer").assertIsDisplayed()
+        composeRule.onNodeWithText("@review").assertIsDisplayed()
+        composeRule.onNodeWithTag("teams.teams").performClick()
+        composeRule.onNodeWithTag("team.create").performClick()
+        composeRule.onNodeWithTag("team.save").assertIsNotEnabled()
+        composeRule.onNodeWithTag("team.name").performTextInput("Release")
+        composeRule.onNodeWithTag("team.add.a").performScrollTo().performClick()
+        composeRule.onNodeWithTag("team.save").performClick()
+        composeRule.runOnIdle {
+            val draft = checkNotNull(sent)
+            assertEquals("Release", draft.name)
+            assertEquals("profile:a", draft.leader)
+        }
+    }
+
+    @Test
     fun addsAnExpertAndTransfersLeadership() {
         val member = RemoteTeamMemberSummary("m", "lead", "Lead", isLeader = true, bindingKind = "reference", responsibility = "")
         val team = RemoteTeamSummary("t", "Review team", leaderMemberId = "m", members = listOf(member), editableRevision = 1)
@@ -1786,7 +1907,8 @@ class DesktopSettingsFlowTest {
                 AgentTeamsScreen(
                     workState = state, onRefresh = {}, onBack = {},
                     onCreateSession = { _, _ -> error("Unexpected session") },
-                    onLoadSession = { _, _ -> null }, onSendMessage = { _, _, _ -> false }, onAbortSession = {},
+                    onLoadSession = { _, _ -> null }, onSendMessage = { _, _, _, _ -> false }, onAbortSession = {},
+                    onManageTeam = { _, _ -> error("Unexpected team management") },
                     onUpdateTeam = { draft, done -> sent = draft; done(WorkspaceSaveResult.Saved) },
                 )
             }
@@ -1831,6 +1953,46 @@ class DesktopSettingsFlowTest {
     }
 
     @Test
+    fun editsABatchAndReviewsFailedTasksBeforeRetry() {
+        val project = RemoteBatchProjectSummary("reports", "Reports", prompt = "Review", updatedAt = 2,
+            tasks = listOf(RemoteBatchTaskItem("task", "Draft", status = "failed")))
+        val state = connected.copy(batchProjects = listOf(project), link = connected.link.copy(
+            desktop = connected.link.desktop!!.copy(batchTasks = true, batchConfiguration = true),
+        ))
+        val config = RemoteBatchConfiguration("local/text", emptyList(), 60, emptyList(), true)
+        val sent = mutableListOf<RemoteBatchCreateRequest>()
+        val actions = mutableListOf<BatchRecovery>()
+        composeRule.setContent {
+            AstraviaTheme(ThemeMode.Light) {
+                BatchTasksScreen(
+                    workState = state, onRefresh = {}, onRefreshProjects = {},
+                    onAction = { _, _, _ -> error("Unexpected action") }, onBack = {},
+                    onOptions = { BatchOptions(mapOf("local/text" to "Text"), mapOf("audit" to "Audit"), setOf("/a"), config) },
+                    onUpdate = { _, draft -> sent.add(draft) },
+                    onRecover = { _, action -> actions.add(action) },
+                    onCreate = { _, _ -> error("Unexpected creation") },
+                )
+            }
+        }
+        composeRule.onNodeWithTag("batch.edit.reports").performClick()
+        composeRule.onNodeWithTag("batch.folder./b").performScrollTo().performClick()
+        composeRule.onNodeWithTag("batch.timeout").performScrollTo().performTextReplacement("0")
+        composeRule.onNodeWithTag("batch.save").assertIsNotEnabled()
+        composeRule.onNodeWithTag("batch.timeout").performTextReplacement("30")
+        composeRule.onNodeWithTag("batch.skills").performScrollTo().performClick()
+        composeRule.onNodeWithTag("batch.skill.audit").performScrollTo().performClick()
+        composeRule.onNodeWithTag("batch.save").performClick()
+        composeRule.runOnIdle {
+            assertEquals(listOf("/b"), sent.single().folders)
+            assertEquals(config.copy(timeoutMinutes = 30, skills = listOf("audit")), sent.single().configuration)
+        }
+        composeRule.onNodeWithTag("batch.retryFailed.reports").performClick()
+        composeRule.runOnIdle { assertTrue(actions.isEmpty()) }
+        composeRule.onNodeWithTag("batch.confirmRecovery").performClick()
+        composeRule.runOnIdle { assertEquals(BatchRecovery.Retry, actions.single()) }
+    }
+
+    @Test
     fun batchNeedsAFolderAndKeepsTheDraftOnConflict() {
         val state = connected.copy(link = connected.link.copy(
             desktop = connected.link.desktop!!.copy(batchTasks = true, batchCreate = true),
@@ -1841,6 +2003,8 @@ class DesktopSettingsFlowTest {
                 BatchTasksScreen(
                     workState = state, onRefresh = {}, onRefreshProjects = {},
                     onAction = { _, _, _ -> error("Unexpected action") }, onBack = {},
+                    onOptions = { error("Older computer") }, onUpdate = { _, _ -> error("Older computer") },
+                    onRecover = { _, _ -> error("Older computer") },
                     onCreate = { draft, done ->
                         sent.add(draft)
                         done(if (sent.size == 1) BatchCreationResult.NameTaken else BatchCreationResult.Created)

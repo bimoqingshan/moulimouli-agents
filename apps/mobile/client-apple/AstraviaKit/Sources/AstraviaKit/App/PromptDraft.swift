@@ -71,8 +71,8 @@ enum RecalledDraftError: Error { case unavailable }
 /// What the composer holds before sending: text, attachments and referenced
 /// skills for one prompt.
 public struct PromptDraft: Equatable, Sendable {
-	public static let maxAttachmentBytes = RemoteAPI.maxFileBytes
-	public static let maxAttachments = 6
+	public nonisolated static let maxAttachmentBytes = RemoteAPI.maxFileBytes
+	public nonisolated static let maxAttachments = 6
 	public static let maxGoalLength = 16_000
 
 	public var isPlainText: Bool { materials == nil && attachments.isEmpty && references.isEmpty && skills.isEmpty }

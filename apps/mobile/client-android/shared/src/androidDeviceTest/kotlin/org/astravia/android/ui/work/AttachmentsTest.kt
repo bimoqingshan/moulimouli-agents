@@ -81,6 +81,28 @@ class AttachmentsTest {
     }
 
     @Test
+    fun multipleSharedTextItemsKeepTheirOrderAndAccompanyTheFile() = runBlocking {
+        val file = File.createTempFile("share", ".txt", context.cacheDir)
+        try {
+            file.writeText("notes")
+            val intent = Intent(Intent.ACTION_SEND_MULTIPLE)
+                .putExtra(Intent.EXTRA_SUBJECT, "Title")
+                .putCharSequenceArrayListExtra(Intent.EXTRA_TEXT, arrayListOf<CharSequence>("First", " ", "Second", "First"))
+                .putParcelableArrayListExtra(Intent.EXTRA_STREAM, arrayListOf(Uri.fromFile(file)))
+            val share = assertNotNull(readShare(context, intent))
+            assertEquals("Title\nFirst\nSecond\nFirst", share.text)
+            assertEquals(file.name, share.attachments.single().name)
+            assertEquals("notes", share.attachments.single().data.decodeToString())
+            assertEquals(0, share.skipped)
+
+            intent.putExtra(Intent.EXTRA_SUBJECT, "Second")
+            assertEquals("First\nSecond\nFirst", assertNotNull(readShare(context, intent)).text)
+        } finally {
+            file.delete()
+        }
+    }
+
+    @Test
     fun pickerAndShareKeepTheOriginalFileAndReportEmptyStreams() = runBlocking {
         val pdf = File(context.cacheDir, "sample.pdf")
         val empty = File(context.cacheDir, "empty.pdf")

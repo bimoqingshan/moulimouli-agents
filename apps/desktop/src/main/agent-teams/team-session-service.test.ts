@@ -3,6 +3,7 @@ import {
 	AGENT_TEAM_PUBLICATION_LIFECYCLE,
 	createAgentTeamExtensionRegistry,
 	createAgentTeamFixture,
+	parseSendTeamMessageInput,
 	type TeamSessionDocument,
 } from "@astravia/agent-team";
 import { createAssistantMessage } from "@astravia/ai";
@@ -21,6 +22,7 @@ import {
 } from "@astravia/runtime-core/observation";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { DesktopTeamSessionStreamEvent } from "../../preload/api-types/team-conversation-display.js";
+import { ATTACHMENT_ONLY_PROMPT_TEXT } from "../../renderer/shared/conversation/attachment-only-text.js";
 import type {
 	ConversationOwnershipCatalogPort,
 	ConversationOwnershipRecord,
@@ -1231,6 +1233,38 @@ describe("AgentTeamSessionService streaming contract", () => {
 			created.coordinationRuntime?.sessionId,
 			expect.anything(),
 			{ userText: "do work", assistantText: "" },
+		);
+
+		// A phone can follow up with just a file. The public message stays textless, but
+		// the work item must still be readable when the member starts or resumes it.
+		const attachments = [{ kind: "file", path: "/uploads/1/brief.md" }];
+		const followUp = parseSendTeamMessageInput({
+			requestId: "attachment-only",
+			text: "",
+			attachments,
+			targetMemberIds: [team.leaderMemberId],
+		});
+		await service.send(created.id, followUp);
+		const afterUpload = await service.readCollaborationState(created.id);
+		expect(afterUpload.workItems.find((item) => item.requestTurnId === "attachment-only")).toMatchObject({
+			objective: ATTACHMENT_ONLY_PROMPT_TEXT,
+			artifactRefs: attachments,
+			state: "waiting",
+		});
+		expect(runtime.prompt).toHaveBeenLastCalledWith(
+			expect.any(String),
+			expect.objectContaining({
+				text: ATTACHMENT_ONLY_PROMPT_TEXT,
+				attachments,
+			}),
+		);
+		expect(runtime.appendConversationMessage).toHaveBeenLastCalledWith(
+			expect.any(String),
+			expect.objectContaining({
+				kind: "user",
+				message: expect.objectContaining({ content: "" }),
+				attachments,
+			}),
 		);
 	});
 

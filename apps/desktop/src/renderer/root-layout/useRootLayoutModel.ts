@@ -59,6 +59,7 @@ import { showToast } from "../shared/store/toast-atoms";
 import { shouldShowChatRoutePending } from "./chat-route-pending";
 import { syncPendingInteractions } from "./pending-interaction-sync";
 import type { RootLayoutModel } from "./types";
+import { useNotificationNavigation } from "./useNotificationNavigation";
 import { useSandboxApprovals } from "./useSandboxApprovals";
 
 type SessionRestoreState = "pending" | "restoring" | "complete";
@@ -272,18 +273,7 @@ export function useRootLayoutModel(): RootLayoutModel {
 		if (sessionPath) recordRecentSessionVisit(sessionPath);
 	}, [currentPath, activeSession, recordRecentSessionVisit]);
 
-	// 点击系统通知 → 主进程已前台化窗口，这里把对应 session 打开并路由到聊天页。
-	useEffect(() => {
-		return window.astravia.notification.onNavigate((payload) => {
-			if (payload.type === "agent-turn-complete" || payload.type === "agent-question-pending") {
-				void openSession(payload.cwd, payload.sessionPath);
-				return;
-			}
-			if (payload.type === "remote-settings") {
-				void navigate({ to: "/settings/$tab", params: { tab: "remote" } });
-			}
-		});
-	}, [openSession, navigate]);
+	useNotificationNavigation(openSession, navigate);
 
 	useEffect(
 		() =>

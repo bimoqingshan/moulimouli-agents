@@ -29,7 +29,14 @@ import {
 
 describe("remote api payload readers", () => {
 	it("recognizes new workspace features only when present and preserves read-only teams", () => {
-		const flags = { automationManagement: true, batchCreate: true, teamMembers: true };
+		const flags = {
+			automationManagement: true,
+			batchCreate: true,
+			batchConfiguration: true,
+			teamMembers: true,
+			teamManagement: true,
+			teamAttachments: true,
+		};
 		expect(readDeviceStatus({ deviceName: "Desk", ...flags })).toMatchObject(flags);
 		expect(readDeviceStatus({ deviceName: "Desk" })?.teamMembers).toBeUndefined();
 		const member = {
@@ -41,7 +48,15 @@ describe("remote api payload readers", () => {
 			responsibility: "Ship",
 		};
 		const team = { id: "t", editableRevision: 4, members: [member] };
-		const agent = { id: "a", libraryHandle: "lead" };
+		const agent = {
+			id: "a",
+			libraryHandle: "lead",
+			editableRevision: 1,
+			deleteImpact: [{ teamId: "t", teamName: "Team", teamRevision: 4, deletesTeam: true }],
+		};
+		expect(
+			readTeamCatalogResponse({ agents: [{ ...agent, deleteImpact: [null] }] }).agents[0]?.editableRevision,
+		).toBeUndefined();
 		const catalog = readTeamCatalogResponse({
 			agents: [agent],
 			teams: [team, { id: "r" }, { ...team, id: "bad", members: [member, null] }],
@@ -155,6 +170,21 @@ describe("remote api payload readers", () => {
 		expect(readDeviceStatus({ deviceName: "PC", sessionTimeline: true })?.sessionTimeline).toBe(true);
 		expect(readDeviceStatus({ deviceName: "PC" })?.sessionTimeline).toBeUndefined();
 		expect(readDeviceStatus({ deviceName: "PC", sessionTimeline: "yes" })?.sessionTimeline).toBeUndefined();
+	});
+
+	it.each([
+		"sessionExportHtml",
+		"knowledgeSettings",
+		"automationNotifications",
+		"desktopIntegrations",
+		"desktopSsh",
+		"sessionTerminal",
+		"sessionDiagnostics",
+	] as const)("exposes %s only when explicitly supported", (feature) => {
+		expect(readDeviceStatus({ deviceName: "PC", [feature]: true })?.[feature]).toBe(true);
+		expect(readDeviceStatus({ deviceName: "PC", [feature]: false })?.[feature]).toBe(false);
+		expect(readDeviceStatus({ deviceName: "PC" })?.[feature]).toBeUndefined();
+		expect(readDeviceStatus({ deviceName: "PC", [feature]: "yes" })?.[feature]).toBeUndefined();
 	});
 
 	it("only advertises sessionExport on explicit support", () => {
@@ -496,7 +526,13 @@ describe("remote api payload readers", () => {
 			}),
 		).toMatchObject({ results: [hit], hasMore: true });
 		expect(readSessionSearchResults({ results: [], hasMore: "false" })).toBeUndefined();
-		const flags = { deviceName: "PC", sessionSearch: true, sessionQueue: true };
+		const flags = {
+			deviceName: "PC",
+			sessionSearch: true,
+			sessionTags: true,
+			advancedSearch: true,
+			sessionQueue: true,
+		};
 		expect(readDeviceStatus(flags)).toMatchObject(flags);
 		expect(readDeviceStatus({ deviceName: "PC", sessionSearch: "true", sessionQueue: 1 })).not.toHaveProperty(
 			"sessionQueue",
@@ -620,6 +656,42 @@ describe("remote api payload readers", () => {
 	it("caps one upload well inside a sealed frame", () => {
 		// base64 grows by 4/3 and the frame is sealed JSON; ~1.05 MB of plaintext fits the relay.
 		expect(Math.ceil(REMOTE_MAX_UPLOAD_BYTES / 3) * 4).toBeLessThan(1_000_000);
+	});
+
+	it("reads authoritative user materials in both histories and events without treating legacy messages as empty lists", () => {
+		const user = { kind: "user", text: "", at: 12 };
+		const materials = [
+			{ kind: "image" },
+			{ kind: "file", name: "notes.md" },
+			{ kind: "directory", name: "specs" },
+			{ kind: "reference", name: "review" },
+		];
+		for (const parts of [materials, []]) {
+			const event = { ...user, materials: parts };
+			expect(readMessageEvent(event)).toEqual(event);
+			expect(readTranscriptEntries({ entries: [{ ...event, id: "turn" }] })).toEqual([{ ...event, id: "turn" }]);
+		}
+		expect(readMessageEvent(user)).toEqual(user);
+		expect(readTranscriptEntries({ entries: [{ ...user, id: "old" }] })).toEqual([{ ...user, id: "old" }]);
+		for (const invalid of [
+			null,
+			[{ kind: "file", name: "/hidden/source.md" }],
+			[{ kind: "directory", name: "C:\\hidden" }],
+			[{ kind: "reference" }],
+			[{ kind: "image", name: null }],
+			Array(101).fill({ kind: "image" }),
+		]) {
+			const event = { ...user, materials: invalid };
+			expect(readMessageEvent(event)).toBeUndefined();
+			expect(
+				readTranscriptEntries({
+					entries: [
+						{ ...event, id: "turn" },
+						{ ...user, id: "ok" },
+					],
+				}),
+			).toEqual([{ ...user, id: "ok" }]);
+		}
 	});
 
 	it("reads message, tool and transcript payloads", () => {

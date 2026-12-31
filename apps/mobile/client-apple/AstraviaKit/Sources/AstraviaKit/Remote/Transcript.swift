@@ -54,14 +54,19 @@ public nonisolated struct AssistantTurn: Equatable, Codable, Sendable {
 	public var error: String?
 }
 
-/// A picture or file sent with a prompt from this phone, shown on its bubble.
+/// Display metadata only. The cached raw values "file" and "image" stay unchanged.
 public nonisolated struct TranscriptAttachment: Equatable, Codable, Sendable {
-	public var kind: PromptAttachment.Kind
+	public var kind: VersionMaterial.Kind
 	public var name: String
 
 	public init(kind: PromptAttachment.Kind, name: String) {
-		self.kind = kind
+		self.kind = kind == .image ? .image : .file
 		self.name = name
+	}
+
+	@MainActor init(_ material: VersionMaterial) {
+		kind = material.kind
+		name = material.name ?? ""
 	}
 }
 
@@ -138,7 +143,7 @@ public enum TranscriptReducer {
 		case let .history(entries, snapshot, hasOlder):
 			var sessionState = snapshot
 			sessionState.queue = snapshot.queue ?? state.sessionState.queue
-			var items = keepingAttachments(entries.map(fromHistoryEntry), from: state.items)
+			var items = historyItems(entries, previous: state.items)
 			// A snapshot taken mid-turn ends in the partial reply; later deltas must
 			// continue that bubble instead of opening a second one below it.
 			if sessionState.status.isActive, case var .assistant(turn) = items.last {
@@ -156,7 +161,7 @@ public enum TranscriptReducer {
 		case let .older(entries, hasOlder):
 			// A refetch since the request went out may already hold some of them.
 			let known = Set(state.items.map(\.id))
-			next.items = entries.map(fromHistoryEntry).filter { !known.contains($0.id) } + state.items
+			next.items = historyItems(entries).filter { !known.contains($0.id) } + state.items
 			next.hasOlder = hasOlder
 			return next
 		case let .localUser(text, at, attachments):
@@ -215,51 +220,52 @@ public enum TranscriptReducer {
 		}
 	}
 
-	/// The desktop's history does not know what this phone attached; a refetch
-	/// keeps those attachments on the matching user messages, in order.
-	private static func keepingAttachments(_ items: [TranscriptItem], from previous: [TranscriptItem]) -> [TranscriptItem] {
-		var known: [(text: String, attachments: [TranscriptAttachment])] = previous.compactMap {
-			if case let .user(_, text, _, attachments) = $0, !attachments.isEmpty { return (text, attachments) }
+	/// Only older desktops omit materials. Consume each prior match once, even when
+	/// the replacement explicitly cleared its files, so duplicates cannot inherit them.
+	private static func historyItems(_ entries: [RemoteTranscriptEntry], previous: [TranscriptItem] = []) -> [TranscriptItem] {
+		let ids = Set(entries.compactMap { entry -> String? in
+			if case let .user(id, _, _, _) = entry { return id }
 			return nil
+		})
+		var known: [String: (text: String, files: [TranscriptAttachment])] = [:]
+		var pending: [String: [[TranscriptAttachment]]] = [:]
+		for case let .user(id, text, _, files) in previous.reversed() {
+			if ids.contains(id) { known[id] = (text, files) }
+			else { pending[text, default: []].append(files) }
 		}
-		guard !known.isEmpty else { return items }
-		return items.map { item in
-			guard case let .user(id, text, at, attachments) = item, attachments.isEmpty,
-			      let index = known.firstIndex(where: { $0.text == text })
-			else { return item }
-			return .user(id: id, text: text, at: at, attachments: known.remove(at: index).attachments)
-		}
-	}
-
-	private static func fromHistoryEntry(_ entry: RemoteTranscriptEntry) -> TranscriptItem {
-		switch entry {
-		case let .user(id, text, at):
-			return .user(id: id, text: text, at: at)
-		case let .assistant(id, text, thinking, toolCalls, at, error):
-			return .assistant(AssistantTurn(
-				id: id,
-				text: text,
-				thinking: thinking ?? "",
-				tools: toolCalls.map { call in
-					ToolCard(toolCallId: call.toolCallId, toolName: call.toolName, status: call.isError ? .failed : .done, args: call.args, result: call.result, durationMs: call.durationMs, media: call.media)
-				},
-				streaming: false,
-				at: at,
-				error: error
-			))
-		case let .marker(id, text, at):
-			return .marker(id: id, text: text, at: at)
+		return entries.map { entry in
+			switch entry {
+			case let .user(id, text, at, materials):
+				let fallback: [TranscriptAttachment]
+				if let old = known[id] { fallback = old.text == text ? old.files : [] }
+				else { fallback = pending[text]?.popLast() ?? [] }
+				let attachments = materials?.map(TranscriptAttachment.init) ?? fallback
+				return .user(id: id, text: text, at: at, attachments: attachments)
+			case let .assistant(id, text, thinking, toolCalls, at, error):
+				return .assistant(AssistantTurn(
+					id: id,
+					text: text,
+					thinking: thinking ?? "",
+					tools: toolCalls.map { call in
+						ToolCard(toolCallId: call.toolCallId, toolName: call.toolName, status: call.isError ? .failed : .done, args: call.args, result: call.result, durationMs: call.durationMs, media: call.media)
+					},
+					streaming: false,
+					at: at,
+					error: error
+				))
+			case let .marker(id, text, at):
+				return .marker(id: id, text: text, at: at)
+			}
 		}
 	}
 
 	private static func applyMessage(_ state: TranscriptState, _ event: RemoteMessageEvent) -> TranscriptState {
 		switch event {
-		case let .user(text, at):
-			// The optimistic bubble for our own prompt is replaced by the desktop's
-			// authoritative copy, which keeps the attachments only this phone knows about.
+		case let .user(text, at, materials):
 			var next = state
-			let (items, attachments) = dropMatchingLocalUser(state.items, text)
+			let (items, local) = dropMatchingLocalUser(state.items, text)
 			next.items = items
+			let attachments = materials?.map(TranscriptAttachment.init) ?? local
 			next.items.append(.user(id: nextLocalId("user"), text: text, at: at, attachments: attachments))
 			return next
 		case let .assistantDelta(text):

@@ -23,6 +23,8 @@ import org.astravia.android.domain.remote.parsePairingInvite
 import org.astravia.android.domain.remote.protocol.InviteCode
 import org.astravia.android.domain.work.NotificationPrefs
 import org.astravia.android.domain.work.ProjectScope
+import org.astravia.android.domain.work.ShareInbox
+import org.astravia.android.ui.work.WorkViewModel
 import org.astravia.android.resources.Res
 import org.astravia.android.resources.invalid_pairing_invite
 import org.astravia.android.resources.invalid_pairing_invite_hint
@@ -146,10 +148,14 @@ class AppViewModel(
         viewModelScope.launch {
             container.preferences.notifications.collect { prefs -> _state.update { it.copy(notifications = prefs) } }
         }
-        // Nothing left to show (never paired): back to the start. An unpairing keeps the
-        // sessions readable, so the screen the user is on stays.
+        // An unpairing keeps the current desktop readable. Session and project IDs
+        // are local to that computer, so a different desktop starts at a fresh slot.
         viewModelScope.launch {
-            container.mirror.state.map { it.paired || it.unlinked != null }.distinctUntilChanged().collect { shown -> if (!shown) reset() }
+            var previous = container.mirror.state.value.desktop?.desktopIdentityKey
+            container.mirror.state.map { it.desktop?.desktopIdentityKey }.distinctUntilChanged().collect { identity ->
+                if (identity == null || (previous != null && previous != identity)) reset()
+                previous = identity
+            }
         }
         container.mirror.start()
         container.cloud.start()
@@ -168,6 +174,25 @@ class AppViewModel(
             container.cloud.refreshOnlineDesktops()
         }
         _state.update { it.copy(mode = mode, drawerOpen = false) }
+    }
+
+    fun importSharedDraft(
+        entry: ShareInbox.Entry,
+        mode: AppMode,
+        work: WorkViewModel,
+        expectedDesktop: String? = container.mirror.state.value.desktop?.desktopIdentityKey,
+    ): Boolean {
+        if (container.shares.current.value !== entry) return false
+        when (mode) {
+            AppMode.Cloud -> if (!container.cloud.stageShareForCloud(entry.share)) return false
+            AppMode.Computer -> {
+                if (!work.importShare(entry.share, expectedDesktop)) return false
+                if (state.value.slot !is Slot.NewSession) startNewSession()
+            }
+        }
+        setMode(mode)
+        container.shares.dismiss(entry)
+        return true
     }
 
     fun openCloudAuth() = _state.update { it.copy(showCloudAuth = true) }

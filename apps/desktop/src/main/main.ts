@@ -98,6 +98,7 @@ import {
 	stopDesktopRemoteDesktopHost,
 } from "./remote-control/desktop-remote-desktop-host.js";
 import { RemoteAccountPresence } from "./remote-control/remote-account-presence.js";
+import { createRemoteIntegrations } from "./remote-control/remote-integrations-host.js";
 import { RemotePluginCallBridge } from "./remote-control/remote-plugin-call.js";
 import { RemotePluginViewsHost } from "./remote-control/remote-plugin-views.js";
 import { configureRemoteVideoEncoding } from "./remote-control/remote-video-encoding.js";
@@ -923,6 +924,7 @@ if (!gotSingleLock) {
 			remotePluginViews,
 			schedulerService,
 			batchTaskService,
+			createRemoteIntegrations(pluginActionService, mainWindow),
 		);
 
 		remoteAccountPresence = new RemoteAccountPresence({

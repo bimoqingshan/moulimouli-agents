@@ -477,7 +477,9 @@ struct AutomationEditor: View {
 					} header: {
 						Text(L10n.TaskPolicy.title)
 					} footer: {
-						if editing.policy != nil { Text(L10n.TaskPolicy.hint) }
+						if editing.policy != nil {
+							Text(model.link.desktop?.automationNotifications == true ? L10n.TaskNotifications.editHint : L10n.TaskPolicy.hint)
+						}
 					}
 				}
 				if model.link.desktop?.automationAgents == true && model.link.desktop?.sessionAgents == true {

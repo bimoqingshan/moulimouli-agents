@@ -10,6 +10,7 @@ final class DesktopPush {
 	private(set) var busy = false
 	private(set) var problem: String?
 	private var requestedRoute: String?
+	var wantsNotifications: Bool { requestedRoute != nil || busy || active }
 	@ObservationIgnored private var token: String?
 	@ObservationIgnored private weak var model: AppModel?
 	@ObservationIgnored private weak var cloud: CloudChatModel?
@@ -38,16 +39,17 @@ final class DesktopPush {
 		self.cloud = cloud
 		busy = true
 		problem = nil
-		requestedRoute = route
+		requestedRoute = nil
 		do {
 			guard try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) else {
 				busy = false
 				problem = L10n.Push.permission
 				return
 			}
-			guard route == model.pushRoute, cloud.authenticated else { registrationFailed(); return }
+			guard route == model.pushRoute, cloud.authenticated else { fail(); return }
+			requestedRoute = route
 			UIApplication.shared.registerForRemoteNotifications()
-		} catch { registrationFailed() }
+		} catch { fail() }
 	}
 
 	func receive(_ data: Data) {
@@ -87,6 +89,12 @@ final class DesktopPush {
 	}
 
 	func registrationFailed() {
+		guard busy, requestedRoute != nil, token == nil else { return }
+		fail()
+	}
+
+	private func fail() {
+		requestedRoute = nil
 		busy = false
 		active = false
 		problem = L10n.Push.unavailable
@@ -98,7 +106,7 @@ final class DesktopPush {
 		active = false
 		busy = false
 		problem = nil
-		UIApplication.shared.unregisterForRemoteNotifications()
+		if cloud?.schedulePush.wantsNotifications != true { UIApplication.shared.unregisterForRemoteNotifications() }
 	}
 
 	func disable(model: AppModel, cloud: CloudChatModel) async {

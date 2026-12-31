@@ -131,9 +131,13 @@ export class KnowledgeService {
 		return { ...(await readDesktopConfig()).knowledgeBase };
 	}
 
-	async setProcessing(data: KnowledgeProcessingUpdate): Promise<KnowledgeBaseConfig> {
+	async setProcessing(
+		data: KnowledgeProcessingUpdate,
+		checkCurrent?: (current: Readonly<KnowledgeBaseConfig>) => void,
+	): Promise<KnowledgeBaseConfig> {
 		let normalized: KnowledgeBaseConfig = {};
 		await updateDesktopConfig((config) => {
+			checkCurrent?.(config.knowledgeBase ?? {});
 			const knowledgeBase = { ...config.knowledgeBase };
 			if (data.enabled !== undefined) knowledgeBase.enabled = data.enabled;
 			if (data.pollIntervalMinutes !== undefined) knowledgeBase.pollIntervalMinutes = data.pollIntervalMinutes;

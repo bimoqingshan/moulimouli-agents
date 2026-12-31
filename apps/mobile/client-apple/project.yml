@@ -37,9 +37,12 @@ targets:
       - package: AstraviaKit
       - package: AstraviaRTC
       - target: AstraviaWidgets
+      - target: MouliShare
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.astravia.mobile
+        PROVISIONING_PROFILE: $(MOULI_APP_PROFILE)
+        MOULI_PUSH_ENTITLEMENTS_: Config/SharedDrafts.entitlements
         MOULI_PUSH_ENTITLEMENTS_development: Config/RemotePush.entitlements
         MOULI_PUSH_ENTITLEMENTS_production: Config/RemotePush.entitlements
         CODE_SIGN_ENTITLEMENTS: $(MOULI_PUSH_ENTITLEMENTS_$(MOULI_APNS_ENVIRONMENT))
@@ -93,6 +96,37 @@ targets:
           - fetch
         BGTaskSchedulerPermittedIdentifiers:
           - com.astravia.mobile.refresh
+  MouliShare:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: MouliShare
+    dependencies:
+      - package: AstraviaKit
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.astravia.mobile.share
+        PROVISIONING_PROFILE: $(MOULI_SHARE_PROFILE)
+        PRODUCT_NAME: MouliShare
+        TARGETED_DEVICE_FAMILY: "1,2"
+        CODE_SIGN_ENTITLEMENTS: Config/SharedDrafts.entitlements
+        INFOPLIST_FILE: MouliShare/Info.plist
+    info:
+      path: MouliShare/Info.plist
+      properties:
+        CFBundleDisplayName: MouliMouli
+        CFBundleDevelopmentRegion: en
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
+          NSExtensionAttributes:
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsText: true
+              NSExtensionActivationSupportsImageWithMaxCount: 6
+              NSExtensionActivationSupportsFileWithMaxCount: 6
+              NSExtensionActivationSupportsWebURLWithMaxCount: 1
   AstraviaWidgets:
     type: app-extension
     platform: iOS
@@ -104,6 +138,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.astravia.mobile.widgets
+        PROVISIONING_PROFILE: $(MOULI_WIDGETS_PROFILE)
         PRODUCT_NAME: AstraviaWidgets
         TARGETED_DEVICE_FAMILY: "1,2"
         INFOPLIST_FILE: AstraviaWidgets/Info.plist

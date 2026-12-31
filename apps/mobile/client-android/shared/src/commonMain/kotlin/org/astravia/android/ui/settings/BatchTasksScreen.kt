@@ -47,6 +47,12 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import org.jetbrains.compose.resources.stringResource
 import org.astravia.android.domain.remote.BatchCreationResult
+import org.astravia.android.domain.remote.BatchOptions
+import org.astravia.android.domain.remote.BatchRecovery
+import org.astravia.android.resources.batch_editor_edit
+import org.astravia.android.resources.batch_editor_retry_failed
+import org.astravia.android.resources.batch_editor_reset_failed
+import org.astravia.android.resources.batch_editor_resume_text
 import org.astravia.android.domain.remote.RemoteBatchCreateRequest
 import org.astravia.android.domain.remote.RemoteBatchProjectSummary
 import org.astravia.android.domain.remote.RemoteBatchTaskItem
@@ -82,6 +88,9 @@ fun BatchTasksScreen(
     onRefreshProjects: suspend () -> Unit,
     onCreate: (RemoteBatchCreateRequest, (BatchCreationResult) -> Unit) -> Unit,
     onAction: (action: String, projectId: String, taskId: String?) -> Unit,
+    onOptions: suspend (RemoteBatchProjectSummary?) -> BatchOptions?,
+    onUpdate: suspend (RemoteBatchProjectSummary, RemoteBatchCreateRequest) -> Boolean,
+    onRecover: suspend (RemoteBatchProjectSummary, BatchRecovery) -> Boolean,
     onOpenSession: (sessionId: String) -> Unit = {},
     onBack: () -> Unit,
 ) {
@@ -90,6 +99,9 @@ fun BatchTasksScreen(
     var deletingTask by remember { mutableStateOf<Pair<String, RemoteBatchTaskItem>?>(null) }
 
     val canCreate = supported && workState.link.desktop.batchCreate == true
+    val advanced = supported && workState.link.desktop.batchConfiguration == true
+    var editing by remember { mutableStateOf<RemoteBatchProjectSummary?>(null) }
+    var review by remember { mutableStateOf<BatchReview?>(null) }
     var creating by remember { mutableStateOf(false) }
     val running = workState.batchProjects.any { it.running > 0 }
     LaunchedEffect(supported) { if (supported) onRefresh() }
@@ -101,10 +113,14 @@ fun BatchTasksScreen(
             }
         }
     }
-    if (canCreate && creating) {
+    if ((canCreate && creating) || (advanced && editing != null)) {
         LaunchedEffect(Unit) { onRefreshProjects() }
-        BatchProjectEditor(workState.projects, onCreate) { creating = false }
+        BatchProjectEditor(workState.projects, editing, advanced, onOptions, onUpdate, onCreate) {
+            editing = null
+            creating = false
+        }
     }
+    if (advanced) review?.let { BatchRecoveryDialog(it, onRecover) { review = null } }
 
     Column(Modifier.fillMaxSize().background(MaterialTheme.astraviaExtra.pageBackground).statusBarsPadding().navigationBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -129,6 +145,11 @@ fun BatchTasksScreen(
                         Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(project.name, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                                if (advanced) {
+                                    TextButton(onClick = { editing = project }, modifier = Modifier.testTag("batch.edit."+project.id)) {
+                                        Text(stringResource(Res.string.batch_editor_edit))
+                                    }
+                                }
                                 IconButton(onClick = { deletingProject = project }) {
                                     Icon(Icons.Outlined.Delete, contentDescription = stringResource(Res.string.batch_delete_project), tint = MaterialTheme.workColors.red, modifier = Modifier.size(18.dp))
                                 }
@@ -148,6 +169,16 @@ fun BatchTasksScreen(
                                 Button(onClick = { onAction("start_project", project.id, null) }) { Text(stringResource(Res.string.batch_start), style = MaterialTheme.typography.labelSmall) }
                                 OutlinedButton(onClick = { onAction("stop_project", project.id, null) }) { Text(stringResource(Res.string.batch_stop), style = MaterialTheme.typography.labelSmall) }
                                 OutlinedButton(onClick = { onAction("reset_project", project.id, null) }) { Text(stringResource(Res.string.batch_reset), style = MaterialTheme.typography.labelSmall) }
+                            }
+                            if (advanced && project.tasks.any { it.status == "failed" }) {
+                                Row {
+                                    TextButton(onClick = { review = BatchReview(project, retry = true) }, modifier = Modifier.weight(1f).testTag("batch.retryFailed."+project.id)) {
+                                        Text(stringResource(Res.string.batch_editor_retry_failed))
+                                    }
+                                    TextButton(onClick = { review = BatchReview(project) }, modifier = Modifier.weight(1f).testTag("batch.resetFailed."+project.id)) {
+                                        Text(stringResource(Res.string.batch_editor_reset_failed))
+                                    }
+                                }
                             }
                             project.tasks.forEach { task ->
                                 Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -173,6 +204,11 @@ fun BatchTasksScreen(
                                         IconButton(onClick = { deletingTask = project.id to task }, modifier = Modifier.size(28.dp)) {
                                             Icon(Icons.Outlined.Delete, contentDescription = stringResource(Res.string.batch_delete_task), tint = MaterialTheme.workColors.red, modifier = Modifier.size(16.dp))
                                         }
+                                    }
+                                }
+                                if (advanced && task.status == "paused") {
+                                    TextButton(onClick = { review = BatchReview(project, task) }, modifier = Modifier.testTag("batch.resume."+task.id)) {
+                                        Text(stringResource(Res.string.batch_editor_resume_text))
                                     }
                                 }
                             }

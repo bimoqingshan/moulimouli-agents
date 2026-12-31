@@ -79,7 +79,12 @@ import org.astravia.android.ui.settings.SessionAutomationEditor
 import org.astravia.android.ui.settings.ScheduleChatItem
 import org.astravia.android.resources.Res
 import org.astravia.android.resources.chat_export_title
+import org.astravia.android.resources.chat_export_picker
 import org.astravia.android.resources.timeline_title
+import org.astravia.android.resources.terminal_title
+import org.astravia.android.resources.diagnostics_title
+import org.astravia.android.resources.session_tags_title
+import org.astravia.android.ui.settings.SessionTagsDialog
 import org.astravia.android.resources.chat_compacted
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -171,12 +176,31 @@ fun SessionScreen(
             onAction = { actions.sessionGoal(id, it) },
         )
     }
+    val tagsAvailable = !starting && state.online && computer != null && state.link.desktop?.sessionTags == true
+    var tagsOpen by remember(id, computer, tagsAvailable) { mutableStateOf(false) }
+    if (tagsOpen && computer != null) {
+        SessionTagsDialog(computer.first, id, actions::sessionTags, onDismiss = { tagsOpen = false })
+    }
+    val terminalAvailable = !starting && state.online && state.paired && state.link.desktop?.canOpenTerminal == true
+    val diagnosticsAvailable = !starting && state.online && state.paired && state.link.desktop?.sessionDiagnostics == true
+    var terminalOpen by remember(id, computer, terminalAvailable, state.link.onlineSince) { mutableStateOf(false) }
+    var diagnosticsOpen by remember(id, computer, diagnosticsAvailable) { mutableStateOf(false) }
+    if (terminalOpen) {
+        val terminal = remember(id, computer, actions) { actions.terminal(id) }
+        SessionTerminalDialog(terminal, state.session(id)?.projectCwd) { terminalOpen = false }
+    }
+    if (diagnosticsOpen) {
+        SessionDiagnosticsDialog(
+            id, actions, (actions as? SessionActivityActions)?.takeIf { state.link.desktop?.activity == true },
+        ) { diagnosticsOpen = false }
+    }
     val timelineAvailable = !starting && state.online && state.link.desktop?.sessionTimeline == true
     var timelineOpen by remember(id, computer, timelineAvailable) { mutableStateOf(false) }
     val exportAvailable = !starting && state.online && state.link.desktop?.sessionExport == true
-    var exportOpen by remember(id, computer, exportAvailable) { mutableStateOf(false) }
+    val htmlAvailable = state.link.desktop?.sessionExportHtml == true
+    var exportOpen by remember(id, computer, exportAvailable, htmlAvailable) { mutableStateOf(false) }
     if (exportOpen) {
-        ChatExportDialog(id, state.session(id)?.title, actions, onDismiss = { exportOpen = false })
+        ChatExportDialog(id, state.session(id)?.title, actions, onDismiss = { exportOpen = false }, htmlAvailable = htmlAvailable)
     }
     val versionsAvailable = state.link.desktop?.messageVersions == true
     var versionsOpen by remember(id, computer) { mutableStateOf(false) }
@@ -193,8 +217,8 @@ fun SessionScreen(
     var reviewPlan by remember { mutableStateOf(false) }
     val pendingPlan = state.session(id)?.pendingPlanReview ?: transcript.sessionState.pendingPlanReview
     val canReview = pendingPlan && state.online && state.link.desktop?.activity == true && files != null && actions is SessionActivityActions
-    LaunchedEffect(id, canReview, goalOpen, timelineOpen, exportOpen, scheduling) {
-        if (canReview && !filesOpen && !goalOpen && !timelineOpen && !exportOpen && scheduling == null) {
+    LaunchedEffect(id, canReview, goalOpen, timelineOpen, tagsOpen, exportOpen, terminalOpen, diagnosticsOpen, scheduling) {
+        if (canReview && !filesOpen && !goalOpen && !timelineOpen && !tagsOpen && !exportOpen && !terminalOpen && !diagnosticsOpen && scheduling == null) {
             reviewPlan = true
             filesOpen = true
         }
@@ -296,7 +320,7 @@ fun SessionScreen(
             headerActions()
             // The desktop's files (ADR-0139). The folder stays in the corner; an older desktop
             // explains itself when the panel opens. Pin, rename, and refresh live on the session list.
-            if (schedulable != null || timelineAvailable || exportAvailable || versionsAvailable || (files != null && actions is WorkViewModel)) {
+            if (schedulable != null || tagsAvailable || timelineAvailable || exportAvailable || terminalAvailable || diagnosticsAvailable || versionsAvailable || (files != null && actions is WorkViewModel)) {
                 var moreMenuOpen by remember(id, computer) { mutableStateOf(false) }
                 Box {
                     IconButton(
@@ -310,6 +334,13 @@ fun SessionScreen(
                         if (schedulable != null) {
                             ScheduleChatItem(id) { moreMenuOpen = false; scheduling = schedulable }
                         }
+                        if (tagsAvailable) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(Res.string.session_tags_title)) },
+                                modifier = Modifier.testTag("chat.tags"),
+                                onClick = { moreMenuOpen = false; tagsOpen = true },
+                            )
+                        }
                         if (timelineAvailable) {
                             DropdownMenuItem(
                                 text = { Text(stringResource(Res.string.timeline_title)) },
@@ -317,9 +348,23 @@ fun SessionScreen(
                                 onClick = { moreMenuOpen = false; timelineOpen = true },
                             )
                         }
+                        if (terminalAvailable) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(Res.string.terminal_title)) },
+                                modifier = Modifier.testTag("chat.terminal"),
+                                onClick = { moreMenuOpen = false; terminalOpen = true },
+                            )
+                        }
+                        if (diagnosticsAvailable) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(Res.string.diagnostics_title)) },
+                                modifier = Modifier.testTag("chat.diagnostics"),
+                                onClick = { moreMenuOpen = false; diagnosticsOpen = true },
+                            )
+                        }
                         if (exportAvailable) {
                             DropdownMenuItem(
-                                text = { Text(stringResource(Res.string.chat_export_title)) },
+                                text = { Text(stringResource(if (htmlAvailable) Res.string.chat_export_picker else Res.string.chat_export_title)) },
                                 modifier = Modifier.testTag("chat.export"),
                                 onClick = { moreMenuOpen = false; exportOpen = true },
                             )

@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Bundle
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.RemoteInput
@@ -25,6 +26,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.astravia.android.core.nowEpochMs
 import org.astravia.android.domain.cloud.CloudChatStore
+import org.astravia.android.domain.cloud.CloudSchedulePush
 import org.astravia.android.domain.remote.RemotePush
 import org.astravia.android.domain.remote.RemoteQuestionRequest
 import org.astravia.android.domain.remote.connection.PlatformRemoteLogger
@@ -48,6 +50,8 @@ import org.astravia.android.resources.notify_reply
 import org.astravia.android.resources.notify_reply_failed
 import org.astravia.android.resources.notify_reply_hint
 import org.astravia.android.resources.notify_summary
+import org.astravia.android.resources.cloud_push_success
+import org.astravia.android.resources.cloud_push_failure
 import org.astravia.android.resources.push_approval
 import org.astravia.android.resources.push_completed
 import org.astravia.android.resources.push_failed_task
@@ -67,6 +71,7 @@ object SessionNotifier {
     /** The intent extra naming the session a notification opens. */
     const val EXTRA_SESSION_ID = "org.astravia.android.extra.SESSION_ID"
 
+    private const val EXTRA_SCHEDULE = "org.astravia.android.extra.CLOUD_SCHEDULE"
     private const val EXTRA_PUSH_ROUTE = "org.astravia.android.extra.PUSH_ROUTE"
     private const val EXTRA_PUSH_KIND = "org.astravia.android.extra.PUSH_KIND"
     private const val EXTRA_PUSH_SESSION = "org.astravia.android.extra.PUSH_SESSION"
@@ -87,6 +92,18 @@ object SessionNotifier {
     fun watch(context: Context, container: AppContainer, scope: CoroutineScope) {
         // News that came while the app still counted as on screen, in case it was already leaving.
         val held = mutableListOf<HeldAlert>()
+        scope.launch {
+            var previous = container.cloud.state.value.schedulePushRoute
+            container.cloud.state.map { it.schedulePushRoute?.takeUnless { _ -> it.schedulePushRemoving } }
+                .distinctUntilChanged().collect { route ->
+                    val old = previous
+                    previous = route
+                    if (old != null && route != old) {
+                        val manager = context.getSystemService(NotificationManager::class.java) ?: return@collect
+                        manager.activeNotifications.filter { it.tag == old }.forEach { manager.cancel(old, it.id) }
+                    }
+                }
+        }
         suspend fun announce(alert: SessionAlert) {
             runCatching {
                 val state = container.mirror.state.value
@@ -124,6 +141,14 @@ object SessionNotifier {
 
     /** FCM invokes this on a worker. Finish the local notification before the service returns. */
     fun receive(context: Context, data: Map<String, String>) {
+        if (data["kind"]?.startsWith("schedule_") == true || data["route"]?.startsWith("sp_") == true) {
+            val schedule = CloudSchedulePush.read(data) ?: return
+            if (!scheduleAllowed(context) || Settings().getStringOrNull(CloudChatStore.KEY_SCHEDULE_PUSH) == null) return
+            runBlocking(Dispatchers.Main.immediate) {
+                postSchedule(context, AndroidAppContainer.get(context), schedule)
+            }
+            return
+        }
         val push = RemotePush.read(data) ?: return
         if (!allowed(context) || Settings().getStringOrNull(CloudChatStore.KEY_PUSH_ROUTE) != push.route) return
         runBlocking(Dispatchers.Main.immediate) {
@@ -148,13 +173,58 @@ object SessionNotifier {
     }
 
     fun rotated(context: Context, token: String) {
-        if (Settings().getStringOrNull(CloudChatStore.KEY_PUSH_ROUTE) == null) return
+        val settings = Settings()
+        if (settings.getStringOrNull(CloudChatStore.KEY_PUSH_ROUTE) == null &&
+            settings.getStringOrNull(CloudChatStore.KEY_SCHEDULE_PUSH) == null) return
         runBlocking(Dispatchers.Main.immediate) {
             val container = AndroidAppContainer.get(context)
             container.scope.launch {
                 container.cloud.state.first { it.ready }
-                container.push.rotated(token)
+                launch { container.push.rotated(token) }
+                container.schedulePush.rotated(token) { scheduleAllowed(context) }
             }
+        }
+    }
+
+    fun scheduleAllowed(context: Context): Boolean = allowed(context) && NotificationManagerCompat.from(context).areNotificationsEnabled()
+
+    internal fun scheduleIntent(intent: Intent, push: CloudSchedulePush): Intent =
+        intent.setAction("org.astravia.android.SCHEDULE." + push.runId)
+            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            .putExtra(EXTRA_SCHEDULE, Bundle().apply {
+                putString("route", push.route)
+                putString("kind", push.kind)
+                putString("workspaceId", push.workspaceId)
+                putString("scheduleId", push.scheduleId)
+                putString("runId", push.runId)
+            })
+
+    fun takeSchedulePush(intent: Intent): CloudSchedulePush? {
+        val data = intent.getBundleExtra(EXTRA_SCHEDULE) ?: return null
+        intent.removeExtra(EXTRA_SCHEDULE)
+        return CloudSchedulePush.read(data.keySet().associateWith { data.getString(it).orEmpty() })
+    }
+
+    private suspend fun postSchedule(context: Context, container: AppContainer, push: CloudSchedulePush) {
+        val time = LocalTime.now()
+        val delivery = push.delivery(container.cloud.state.value, container.visible.value,
+            container.preferences.notifications.value, time.hour * 60 + time.minute)
+        if (delivery == Delivery.Skip) return
+        val launch = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return
+        val intent = PendingIntent.getActivity(context, 0, scheduleIntent(launch, push),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val silent = delivery == Delivery.Silent
+        ensureChannels(context)
+        val notice = NotificationCompat.Builder(context, if (silent) CHANNEL_SESSIONS_QUIET else CHANNEL_SESSIONS)
+            .setSmallIcon(R.drawable.ic_stat_astravia)
+            .setContentTitle(context.applicationInfo.loadLabel(context.packageManager))
+            .setContentText(getString(if (push.completed) Res.string.cloud_push_success else Res.string.cloud_push_failure))
+            .setSilent(silent)
+            .setAutoCancel(true)
+            .setContentIntent(intent)
+            .build()
+        if (push.matches(container.cloud.state.value) && !container.visible.value && scheduleAllowed(context)) {
+            NotificationManagerCompat.from(context).notify(push.route, push.runId.hashCode(), notice)
         }
     }
 

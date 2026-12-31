@@ -243,7 +243,14 @@ public final class AppModel {
 	}
 
 	private func resetAllTranscripts() {
+		for write in transcriptSave.values { write.cancel() }
+		transcriptSave.removeAll()
 		openedOutsidePage = nil
+		startedSessions.removeAll()
+		startingSessions.removeAll()
+		freshSessions.removeAll()
+		olderFailed.removeAll()
+		awaitingOutput.removeAll()
 		transcripts = [:]
 		for box in transcriptBoxes.values {
 			box.state = .empty
@@ -268,9 +275,20 @@ public final class AppModel {
 		return true
 	}
 
-	func searchSessionMessages(_ query: String) async throws -> RemoteSessionSearchResults {
-		guard let manager, online, link.desktop?.sessionSearch == true, (1...200).contains(query.utf16.count) else { throw LinkOfflineError() }
-		let payload: JSONValue = ["query": .string(query), "limit": 50]
+	public func sessionTags(_ change: SessionTagChange, desktopKey: String, sessionId: String?) async throws -> SessionTags {
+		guard let manager, online, desktop?.desktopIdentityKey == desktopKey, link.desktop?.sessionTags == true else { throw LinkOfflineError() }
+		let result = try await manager.request(.sessionTags, payload: change.payload, sessionId: sessionId)
+		guard self.manager === manager, online, desktop?.desktopIdentityKey == desktopKey, link.desktop?.sessionTags == true else { throw LinkOfflineError() }
+		guard let tags = SessionTags(result) else { throw RemoteRequestError("Invalid session.tags response") }
+		return tags
+	}
+
+	func searchSessionMessages(_ query: String, filters: DesktopSearchFilters, before: String? = nil) async throws -> RemoteSessionSearchResults {
+		guard let manager, online, link.desktop?.sessionSearch == true, query.utf16.count <= 200,
+		      !query.isEmpty || filters.active, filters.valid,
+		      (!filters.active && before == nil) || link.desktop?.advancedSearch == true,
+		      filters.tagId == nil || link.desktop?.sessionTags == true else { throw LinkOfflineError() }
+		let payload = filters.payload(query: query, before: before)
 		let result = try await manager.request(.sessionSearch, payload: payload)
 		guard self.manager === manager, online, link.desktop?.sessionSearch == true else { throw LinkOfflineError() }
 		guard let hits = RemoteAPI.readSessionSearch(result) else { throw RemoteRequestError("Invalid session.search response") }
@@ -471,6 +489,10 @@ public final class AppModel {
 	}
 
 	private func resetWorkspaceTasks() {
+		resources = []
+		knowledgeBases = []
+		knowledgeProcessing = false
+		archivedSessions = []
 		agentTeams = []
 		agentProfiles = []
 		teamSessions = []
@@ -498,7 +520,6 @@ public final class AppModel {
 		lastModelChoice = platform.settings.get(Self.lastModelKeyPrefix + key)
 			.flatMap { try? JSONDecoder().decode(ModelChoice.self, from: Data($0.utf8)) } ?? ModelChoice()
 		resetAllTranscripts()
-		freshSessions = []
 		fileCache.removeAll()
 		resetPluginViews(for: key)
 		link = .offline
@@ -555,6 +576,10 @@ public final class AppModel {
 		automationLoad = .idle
 		loadingTeams = false
 		loadingBatch = false
+		loadingResources = false
+		loadingKnowledge = false
+		loadingArchived = false
+		olderLoading.removeAll()
 		loadingMoreSessions = false
 		respondingToPlans.removeAll()
 		memoryRevision += 1
@@ -567,6 +592,7 @@ public final class AppModel {
 		manager = nil
 		remoteDesktopTarget = nil
 		screen = nil
+		screenCursor = nil
 	}
 
 	// MARK: Remote desktop
@@ -720,7 +746,7 @@ public final class AppModel {
 			if case .thinkingDelta = message, !preferences.liveThinking { return }
 			dispatch(sessionId, .message(message))
 			if case .turnEnd = message, preferences.haptics, active { platform.onTurnEnd?() }
-			if case let .user(text, at) = message {
+			if case let .user(text, at, _) = message {
 				patchSession(sessionId) {
 					$0.preview = text
 					$0.updatedAt = at
@@ -759,6 +785,9 @@ public final class AppModel {
 			Task { await refreshSessions() }
 		case .automationChanged:
 			if active, link.desktop?.automationEvents == true { automationChanges += 1 }
+		case .deviceRevoked:
+			unpair()
+			lastError = L10n.Settings.revoked
 		case .deviceStatus:
 			let status = RemoteAPI.readDeviceStatus(event.payload)
 			followRelay(status?.relayBaseUrl)
@@ -934,13 +963,16 @@ public final class AppModel {
 		      let before = transcript.items.first?.id
 		else { return nil }
 		olderLoading.insert(sessionId)
-		defer { olderLoading.remove(sessionId) }
+		let owner = manager
+		defer { if manager === owner { olderLoading.remove(sessionId) } }
 		olderFailed.remove(sessionId)
 		do {
 			let payload: JSONValue = ["limit": .number(Double(Self.historyPage)), "before": .string(before)]
 			let page = try await requireManager().request(.sessionHistory, payload: payload, sessionId: sessionId)
+			guard manager === owner else { return nil }
 			return OlderPage(before: before, entries: RemoteAPI.readTranscriptEntries(page), hasOlder: page?["hasMore"]?.boolValue == true)
 		} catch {
+			guard manager === owner else { return nil }
 			olderFailed.insert(sessionId)
 			if !(error is LinkOfflineError) { log.info("older history failed: \(String(describing: type(of: error)), privacy: .public)") }
 			return nil
@@ -1175,9 +1207,15 @@ public final class AppModel {
 	public func changeMessageVersion(_ sessionId: String, page: MessageVersions, item: MessageVersion, action: MessageVersionAction) async -> MessageVersionResult {
 		guard let manager, online, link.desktop?.messageVersions == true,
 		      action != .delete || link.desktop?.messageDeletion == true,
-		      let payload = action.payload(for: item, in: page) else { return .failed }
+		      var fields = action.payload(for: item, in: page)?.objectValue else { return .failed }
+		let target = resolve(sessionId)
 		do {
-			let value = try await manager.request(.sessionVersionsChange, payload: payload, sessionId: resolve(sessionId))
+			if case let .revise(_, _, adding) = action, !adding.isEmpty {
+				try checkUploadSupport(adding)
+				fields["attachments"] = .array(try await uploadAttachments(adding, to: target, using: manager))
+				guard self.manager === manager else { return .failed }
+			}
+			let value = try await manager.request(.sessionVersionsChange, payload: .object(fields), sessionId: target)
 			guard self.manager === manager else { return .failed }
 			switch value?["status"]?.stringValue {
 			case "changed" where action != .fork: return .changed
@@ -1376,22 +1414,27 @@ public final class AppModel {
 		rememberModel(ModelChoice(modelKey: modelKey, thinkingLevel: thinkingLevel))
 		Task {
 			defer { startingSessions.remove(localId) }
+			guard startingSessions.contains(localId) else { return }
 			do {
 				try checkUploadSupport(attachments)
 				let target = try await createSession(projectCwd: projectCwd, agentProfileId: agentProfileId)
+				guard startingSessions.contains(localId) else { return }
 				// Hand the chat over before anything is sent, so the desktop's events land in it.
 				let handedOver = _transcripts[localId] ?? .empty
 				removeTranscript(localId)
 				setTranscript(target, handedOver, historyLoaded: true)
 				startedSessions[localId] = target
 				await configure(target, modelKey: modelKey, thinkingLevel: thinkingLevel)
+				guard startingSessions.contains(localId) else { return }
 				if asGoal {
 					guard await sessionGoal(target, .start(trimmed, replacing: nil)) == .ok else { throw RemoteRequestError("Goal rejected") }
 				} else {
 					try await deliver(target, trimmed, attachments: attachments, references: references, echo: false)
 				}
-				freshSessions.insert(target)
+				if startingSessions.contains(localId) { freshSessions.insert(target) }
 			} catch {
+				// A reset invalidates the old computer's draft as well as its pending request.
+				guard startingSessions.contains(localId) else { return }
 				removeTranscript(localId)
 				reportError(error)
 				onFailure()
@@ -1441,12 +1484,12 @@ public final class AppModel {
 		return session.id
 	}
 
-	private func uploadAttachments(_ attachments: [PromptAttachment], to target: String, using manager: ChannelManager) async throws -> [JSONValue] {
+	private func uploadAttachments(_ attachments: [PromptAttachment], to target: String, using manager: ChannelManager, method: RemoteRequestMethod = .sessionUpload) async throws -> [JSONValue] {
 		var uploadIds: [JSONValue] = []
 		for attachment in attachments {
 			let uploaded = try await RemoteUpload.send(data: attachment.data, fields: attachment.uploadFields,
 				chunked: link.desktop?.chunkedUploads == true, channel: { link.channel }) { payload in
-				try await manager.request(.sessionUpload, payload: payload, sessionId: target)
+				try await manager.request(method, payload: payload, sessionId: target)
 			}
 			guard let uploadId = uploaded?["uploadId"]?.stringValue else {
 				throw RemoteRequestError("session.upload returned no uploadId")
@@ -1812,6 +1855,69 @@ public final class AppModel {
 			let value = try await manager.request(.toolResult, payload: ["toolCallId": .string(tool.toolCallId)], sessionId: sessionId)
 			guard let output = ToolOutput(value, for: tool) else { throw ToolOutputProblem.unavailable }
 			return output
+		}
+	}
+
+	public func sessionDiagnostics(_ sessionId: String) async throws(DesktopSettingsIssue) -> SessionDiagnostics {
+		guard let manager, online, link.desktop?.sessionDiagnostics == true else { throw .unavailable }
+		let value: JSONValue?
+		do {
+			value = try await manager.request(.sessionDiagnostics, payload: .object([:]), sessionId: resolve(sessionId))
+		} catch {
+			throw .failed
+		}
+		guard self.manager === manager, online, link.desktop?.sessionDiagnostics == true, !Task.isCancelled else { throw .unavailable }
+		guard let value, let report = SessionDiagnostics.parse(value) else { throw .failed }
+		return report
+	}
+
+	public func sessionTerminal(_ sessionId: String) -> SessionTerminal? {
+		guard let manager, online, link.desktop?.allowsSessionTerminal == true else { return nil }
+		return SessionTerminal(sessionId: resolve(sessionId), owner: manager)
+	}
+
+	func settingsRequest(
+		_ method: RemoteRequestMethod, payload: JSONValue, expecting status: String
+	) async throws(DesktopSettingsIssue) -> JSONValue {
+		func supported() -> Bool {
+			guard online, let desktop = link.desktop else { return false }
+			switch method {
+			case .knowledgeSettings: return desktop.knowledge && desktop.knowledgeSettings == true
+			case .automationNotifications: return desktop.automations && desktop.automationNotifications == true
+			case .desktopIntegrations: return desktop.desktopIntegrations == true
+			case .desktopSsh: return desktop.allowsSSH
+			default: return false
+			}
+		}
+		guard let manager, supported(), !Task.isCancelled else { throw .unavailable }
+		let result: JSONValue?
+		do {
+			// Reading a saved notification template can require approval too.
+			let approval = status != "ready" || method == .automationNotifications
+			result = try await manager.request(method, payload: payload, timeoutMs: approval ? 120_000 : nil)
+		} catch {
+			throw .failed
+		}
+		guard self.manager === manager, supported(), !Task.isCancelled else { throw .unavailable }
+		guard let result, let reply = result["status"]?.stringValue else { throw .failed }
+		switch reply {
+		case "cancelled": throw .cancelled
+		case "conflict": throw .conflict
+		case "duplicate" where method == .desktopSsh: throw .duplicate
+		case "inUse" where method == .desktopSsh: throw .inUse
+		case status: return result
+		default: throw .failed
+		}
+	}
+
+	public func exportChatHTML(_ sessionId: String) async throws(ToolOutputProblem) -> ChatHTML {
+		let id = resolve(sessionId)
+		return try await readOutput(supported: { self.link.desktop?.sessionExportHtml == true }) { manager in
+			let source = try await PagedText.read(parameters: ["format": "html"]) { payload in
+				guard self.manager === manager, self.link.desktop?.sessionExportHtml == true else { throw ToolOutputProblem.unavailable }
+				return try await manager.request(.sessionExport, payload: payload, sessionId: id)
+			}
+			return try await ChatHTML.render(source, image: L10n.Chat.mediaImage)
 		}
 	}
 
@@ -2191,13 +2297,14 @@ public final class AppModel {
 			return
 		}
 		loadingResources = true
-		defer { loadingResources = false }
+		defer { if self.manager === manager { loadingResources = false } }
 		do {
 			let payload: JSONValue? = sessionId.flatMap { $0.isEmpty ? nil : .object(["sessionId": .string($0)]) }
 			let result = try await manager.request(.resourceList, payload: payload)
+			guard self.manager === manager else { return }
 			resources = RemoteAPI.readResourceItems(result)
 		} catch {
-			reportError(error)
+			if self.manager === manager { reportError(error) }
 		}
 	}
 
@@ -2224,14 +2331,15 @@ public final class AppModel {
 			return
 		}
 		loadingKnowledge = true
-		defer { loadingKnowledge = false }
+		defer { if self.manager === manager { loadingKnowledge = false } }
 		do {
 			let result = try await manager.request(.knowledgeList)
+			guard self.manager === manager else { return }
 			let parsed = RemoteAPI.readKnowledgeList(result)
 			knowledgeProcessing = parsed.processing
 			knowledgeBases = parsed.bases
 		} catch {
-			reportError(error)
+			if self.manager === manager { reportError(error) }
 		}
 	}
 
@@ -2356,11 +2464,23 @@ public final class AppModel {
 	}
 
 	public func updateTeamMembers(_ draft: TeamMembersDraft) async -> WorkspaceSaveResult {
-		guard let manager, online, link.desktop?.teams == true, link.desktop?.teamMembers == true,
-		      let payload = draft.payload else { return .failed }
-		guard agentTeams.contains(draft.team) else { return .conflict }
+		let management = link.desktop?.teamManagement == true
+		guard management || link.desktop?.teamMembers == true, let payload = draft.payload(management: management) else { return .failed }
+		if let team = draft.team, !agentTeams.contains(team) { return .conflict }
+		return await sendTeamChange(management ? .teamManage : .teamMembersUpdate, payload)
+	}
+
+	public func manageTeam(_ change: TeamChange) async -> WorkspaceSaveResult {
+		guard link.desktop?.teamManagement == true, let payload = change.payload else { return .failed }
+		if let agent = change.profile, !agentProfiles.contains(agent) { return .conflict }
+		if case let .deleteTeam(team) = change, !agentTeams.contains(team) { return .conflict }
+		return await sendTeamChange(.teamManage, payload)
+	}
+
+	private func sendTeamChange(_ method: RemoteRequestMethod, _ payload: JSONValue) async -> WorkspaceSaveResult {
+		guard let manager, online, link.desktop?.teams == true else { return .failed }
 		do {
-			let result = try await manager.request(.teamMembersUpdate, payload: payload)
+			let result = try await manager.request(method, payload: payload)
 			guard self.manager === manager else { return .failed }
 			if result?["conflict"]?.boolValue == true {
 				await refreshTeams()
@@ -2403,15 +2523,30 @@ public final class AppModel {
 		}
 	}
 
-	public func sendTeamMessage(sessionId: String, text: String, targetMemberIds: [String] = []) async -> Bool {
+	public func sendTeamMessage(sessionId: String, text: String, targetMemberIds: [String] = [], memberMentions: [RemoteTeamMessageMention] = [], attachments: [PromptAttachment] = []) async -> Bool {
 		guard link.desktop?.teams == true, let manager = try? requireManager(), online else { return false }
 		do {
 			var dict: [String: JSONValue] = ["sessionId": .string(sessionId), "text": .string(text)]
 			if !targetMemberIds.isEmpty {
 				dict["targetMemberIds"] = .array(targetMemberIds.map(JSONValue.string))
 			}
-			_ = try await manager.request(.teamSessionSend, payload: .object(dict))
-			return true
+			if !memberMentions.isEmpty {
+				dict["memberMentions"] = .array(memberMentions.map { mention in
+				.object([
+					"participantId": .string(mention.participantId),
+					"handle": .string(mention.handle),
+					"start": .number(Double(mention.start)),
+					"end": .number(Double(mention.end)),
+				])
+			})
+			}
+			if !attachments.isEmpty {
+				guard link.desktop?.teamAttachments == true else { return false }
+				dict["attachments"] = .array(try await uploadAttachments(attachments, to: sessionId, using: manager, method: .teamSessionUpload))
+				guard self.manager === manager else { return false }
+			}
+			let response = try await manager.request(.teamSessionSend, payload: .object(dict))
+			return self.manager === manager && response?["accepted"]?.boolValue == true
 		} catch {
 			reportError(error)
 			return false
@@ -2441,11 +2576,56 @@ public final class AppModel {
 		}
 	}
 
+	public func loadBatchOptions(for project: RemoteBatchProjectSummary?) async -> BatchOptions? {
+		guard link.desktop?.batchTasks == true, link.desktop?.batchConfiguration == true, online,
+		      let manager = try? requireManager() else { return nil }
+		do {
+			let result = try await manager.request(.batchOptions, payload: project.map { .object($0.batchRevision) })
+			guard self.manager === manager else { return nil }
+			return BatchOptions(result)
+		} catch {
+			if self.manager === manager { reportError(error) }
+			return nil
+		}
+	}
+
+	public func updateBatchProject(_ project: RemoteBatchProjectSummary, request: RemoteBatchCreateRequest) async -> Bool {
+		guard link.desktop?.batchTasks == true, link.desktop?.batchConfiguration == true, online,
+		      let manager = try? requireManager(), request.isValid(projects: projects, editing: true),
+		      batchProjects.contains(where: { $0.id == project.id && $0.updatedAt == project.updatedAt }) else { return false }
+		do {
+			let result = try await manager.request(.batchUpdate, payload: request.json(editing: project))
+			guard self.manager === manager, result?["projectId"]?.stringValue == project.id,
+			      let revision = result?["updatedAt"]?.numberValue, revision > project.updatedAt else { return false }
+			await refreshBatchProjects()
+			return true
+		} catch {
+			if self.manager === manager { reportError(error) }
+			return false
+		}
+	}
+
+	public func recoverBatch(_ project: RemoteBatchProjectSummary, action: BatchRecovery) async -> Bool {
+		guard link.desktop?.batchTasks == true, link.desktop?.batchConfiguration == true, online,
+		      let manager = try? requireManager(), let (payload, expected) = action.payload(for: project),
+		      batchProjects.contains(where: { $0.id == project.id && $0.updatedAt == project.updatedAt }) else { return false }
+		do {
+			let result = try await manager.request(.batchRecover, payload: payload)
+			guard self.manager === manager else { return false }
+			await refreshBatchProjects()
+			return action.accepts(result, expected: expected)
+		} catch {
+			if self.manager === manager { reportError(error) }
+			return false
+		}
+	}
+
 	public func createBatchProject(_ request: RemoteBatchCreateRequest) async -> BatchCreationResult {
+		guard request.configuration == nil || link.desktop?.batchConfiguration == true else { return .failed }
 		guard link.desktop?.batchTasks == true, link.desktop?.batchCreate == true, online,
 			  let manager = try? requireManager(), request.isValid(projects: projects) else { return .failed }
 		do {
-			let result = try await manager.request(.batchCreate, payload: request.json)
+			let result = try await manager.request(.batchCreate, payload: request.json())
 			guard self.manager === manager else { return .failed }
 			if result?["nameTaken"]?.boolValue == true { return .nameTaken }
 			guard let id = result?["projectId"]?.stringValue, !id.isEmpty else { return .failed }
@@ -2479,7 +2659,7 @@ public final class AppModel {
 			return
 		}
 		loadingArchived = true
-		defer { loadingArchived = false }
+		defer { if self.manager === manager { loadingArchived = false } }
 		do {
 			let result = try await manager.request(.sessionArchivedList)
 			guard self.manager === manager else { return }

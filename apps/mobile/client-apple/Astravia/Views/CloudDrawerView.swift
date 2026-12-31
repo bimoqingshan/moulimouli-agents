@@ -50,6 +50,7 @@ struct CloudDrawerView: View {
 	@Environment(Router.self) private var router
 	@State private var deleting: CloudConversationSummary?
 	@State private var renaming: CloudConversationSummary?
+	@State private var moving: CloudConversationSummary?
 	@State private var renameDraft = ""
 	@State private var renamingDesktop: RemoteSessionSummary?
 	@State private var desktopRenameDraft = ""
@@ -118,9 +119,12 @@ struct CloudDrawerView: View {
 
 			ScrollView {
 				LazyVStack(alignment: .leading, spacing: 2) {
+					let unreadRuns = cloud.scheduleUnread.values.reduce(0, +)
 					navRow(
 						selected: cloud.mode == .cloud,
-						label: L10n.MouliUI.drawerMainChat
+						label: L10n.MouliUI.drawerMainChat,
+						trailing: unreadRuns > 0 ? "\(L10n.CloudSchedules.unread) \(unreadRuns)" : nil,
+						trailingColor: Theme.blue
 					) {
 						MouliBrandAvatar(size: 24, showBackdrop: true)
 					} action: {
@@ -137,6 +141,12 @@ struct CloudDrawerView: View {
 						router.closeDrawer()
 					}
 
+					CloudWorkspaceSelector {
+						cloud.setMode(.cloud)
+						filter = .cloud
+					}
+					.id(cloud.accountSession)
+
 					navRow(
 						selected: cloud.mode == .computer,
 						label: L10n.MouliUI.drawerComputerWorkspace,
@@ -146,7 +156,7 @@ struct CloudDrawerView: View {
 						Image(systemName: "square.and.pencil")
 							.font(.system(size: 18, weight: .medium))
 					} action: {
-						if model.paired { router.startNewSession() } else { cloud.setMode(.computer, persist: false) }
+						if model.paired { router.openComputerWorkspace() } else { cloud.setMode(.computer, persist: false) }
 						router.closeDrawer()
 					}
 
@@ -366,6 +376,7 @@ struct CloudDrawerView: View {
 				cloud.refreshWorkspace()
 				if model.online { await model.refreshSessions(reloadOlder: true) }
 			}
+			.sheet(item: $moving) { chat in CloudMoveSheet(chat: chat) }
 
 			Divider()
 			// Fixed bottom bar: Avatar + Username > | Scan  Bell(dot)  Settings
@@ -434,6 +445,8 @@ struct CloudDrawerView: View {
 						.foregroundStyle(Theme.ink)
 						.frame(width: 38, height: 38)
 				}
+				.accessibilityLabel(L10n.Settings.title)
+				.accessibilityIdentifier("drawer.settings")
 			}
 			.padding(.horizontal, 16)
 			.padding(.vertical, 10)
@@ -510,7 +523,7 @@ struct CloudDrawerView: View {
 	@ViewBuilder
 	private var recentRows: some View {
 		let items = recentItems
-		if items.isEmpty {
+		if items.isEmpty && (filter == .computer || (!cloud.loadingConversations && !cloud.conversationListFailed)) {
 			Text(L10n.Cloud.emptyHistory)
 				.font(.subheadline)
 				.foregroundStyle(Theme.dim)
@@ -553,6 +566,9 @@ struct CloudDrawerView: View {
 								.foregroundStyle(Theme.ink)
 								.lineLimit(1)
 							if case let .desktop(session) = item { SessionWorktreeLabel(session: session) }
+							if case let .cloud(chat) = item, let name = cloud.workspace(chat.workspaceId)?.name {
+								Label(name, systemImage: "folder").lineLimit(1).font(.caption).foregroundStyle(Theme.dim)
+							}
 						}
 						Spacer(minLength: 0)
 						if case let .desktop(session) = item, session.pendingPlanReview == true {
@@ -575,6 +591,10 @@ struct CloudDrawerView: View {
 						}
 						Button(conv.pinned ? L10n.Cloud.unpin : L10n.Cloud.pin, systemImage: "pin") {
 							cloud.pinConversation(conv.id, pinned: !conv.pinned)
+						}
+						if let items = cloud.workspaces, !items.isEmpty || conv.workspaceId != nil {
+							Button(L10n.CloudWorkspace.move, systemImage: "folder") { moving = conv }
+								.disabled(!cloud.canMove(conv))
 						}
 						Button(L10n.Cloud.delete, systemImage: "trash", role: .destructive) {
 							deleting = conv
@@ -613,6 +633,17 @@ struct CloudDrawerView: View {
 						.disabled(!model.online)
 					}
 				}
+			}
+		}
+		if filter != .computer {
+			if cloud.loadingConversations { ProgressView().frame(maxWidth: .infinity).padding() }
+			else if cloud.conversationListFailed {
+				Text(L10n.CloudWorkspace.loadFailed).font(.footnote).foregroundStyle(Theme.red).padding(.horizontal, 12)
+				Button(L10n.Common.retry) { cloud.refreshConversations() }.padding(.horizontal, 12)
+			} else if cloud.hasMoreConversations {
+				Button(L10n.CloudWorkspace.more) { cloud.loadMoreConversations() }
+					.frame(maxWidth: .infinity, minHeight: 44)
+					.accessibilityIdentifier("cloud.workspace.more")
 			}
 		}
 		if filter != .cloud { MoreDesktopSessionsButton() }

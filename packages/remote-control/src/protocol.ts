@@ -23,6 +23,7 @@ const requestMethods = new Set([
 	"session.open",
 	"session.history",
 	"session.search",
+	"session.tags",
 	"session.queue",
 	"session.versions",
 	"session.versions.change",
@@ -54,6 +55,12 @@ const requestMethods = new Set([
 	"knowledge.records",
 	"session.timeline",
 	"session.export",
+	"knowledge.settings",
+	"automation.notifications",
+	"desktop.integrations",
+	"session.terminal",
+	"session.diagnostics",
+	"desktop.ssh",
 	"session.agents",
 	"session.agent.create",
 	"automation.models",
@@ -104,6 +111,8 @@ const requestMethods = new Set([
 	"knowledge.read",
 	"team.catalog",
 	"team.members.update",
+	"team.manage",
+	"team.session.upload",
 	"team.session.get",
 	"team.session.create",
 	"team.session.send",
@@ -112,6 +121,9 @@ const requestMethods = new Set([
 	"team.session.delete",
 	"batch.list",
 	"batch.create",
+	"batch.options",
+	"batch.update",
+	"batch.recover",
 	"batch.action",
 	"session.archive",
 	"session.archived.list",
@@ -249,6 +261,32 @@ function capabilities(value: unknown): RemoteCapabilities {
 			input.sessionTimeline === undefined
 				? undefined
 				: requiredBoolean(input.sessionTimeline, "capabilities.sessionTimeline"),
+		sessionExportHtml:
+			input.sessionExportHtml === undefined
+				? undefined
+				: requiredBoolean(input.sessionExportHtml, "capabilities.sessionExportHtml"),
+		knowledgeSettings:
+			input.knowledgeSettings === undefined
+				? undefined
+				: requiredBoolean(input.knowledgeSettings, "capabilities.knowledgeSettings"),
+		automationNotifications:
+			input.automationNotifications === undefined
+				? undefined
+				: requiredBoolean(input.automationNotifications, "capabilities.automationNotifications"),
+		desktopIntegrations:
+			input.desktopIntegrations === undefined
+				? undefined
+				: requiredBoolean(input.desktopIntegrations, "capabilities.desktopIntegrations"),
+		sessionTerminal:
+			input.sessionTerminal === undefined
+				? undefined
+				: requiredBoolean(input.sessionTerminal, "capabilities.sessionTerminal"),
+		sessionDiagnostics:
+			input.sessionDiagnostics === undefined
+				? undefined
+				: requiredBoolean(input.sessionDiagnostics, "capabilities.sessionDiagnostics"),
+		desktopSsh:
+			input.desktopSsh === undefined ? undefined : requiredBoolean(input.desktopSsh, "capabilities.desktopSsh"),
 		sessionExport:
 			input.sessionExport === undefined
 				? undefined
@@ -313,6 +351,18 @@ function capabilities(value: unknown): RemoteCapabilities {
 				: requiredBoolean(input.queueEditing, "capabilities.queueEditing"),
 		teamMembers:
 			input.teamMembers === undefined ? undefined : requiredBoolean(input.teamMembers, "capabilities.teamMembers"),
+		teamManagement:
+			input.teamManagement === undefined
+				? undefined
+				: requiredBoolean(input.teamManagement, "capabilities.teamManagement"),
+		teamAttachments:
+			input.teamAttachments === undefined
+				? undefined
+				: requiredBoolean(input.teamAttachments, "capabilities.teamAttachments"),
+		batchConfiguration:
+			input.batchConfiguration === undefined
+				? undefined
+				: requiredBoolean(input.batchConfiguration, "capabilities.batchConfiguration"),
 		batchCreate:
 			input.batchCreate === undefined ? undefined : requiredBoolean(input.batchCreate, "capabilities.batchCreate"),
 		automationManagement:
@@ -337,6 +387,12 @@ function capabilities(value: unknown): RemoteCapabilities {
 		teams: input.teams === undefined ? undefined : requiredBoolean(input.teams, "capabilities.teams"),
 		batchTasks:
 			input.batchTasks === undefined ? undefined : requiredBoolean(input.batchTasks, "capabilities.batchTasks"),
+		sessionTags:
+			input.sessionTags === undefined ? undefined : requiredBoolean(input.sessionTags, "capabilities.sessionTags"),
+		advancedSearch:
+			input.advancedSearch === undefined
+				? undefined
+				: requiredBoolean(input.advancedSearch, "capabilities.advancedSearch"),
 		sessionSearch:
 			input.sessionSearch === undefined
 				? undefined

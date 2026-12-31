@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildPortForwardProcessArgv, buildSshArgv } from "./ssh-argv.js";
+import { buildPortForwardArgv, buildPortForwardProcessArgv, buildSshArgv } from "./ssh-argv.js";
 import { normalizeSshHostInput } from "./ssh-host.js";
 
 describe("密码登录", () => {
@@ -25,6 +25,20 @@ describe("密码登录", () => {
 		expect(argv).toContain("PubkeyAuthentication=no");
 		expect(argv).toContain("PreferredAuthentications=password,keyboard-interactive");
 	});
+});
+
+it("explicitly binds both ends to loopback for restricted forwards and uses the identical binding when cancelling", () => {
+	const host = { id: "1", label: "Dev", target: "work", source: "manual" as const };
+	const ports = { localPort: 5173, remotePort: 3000, loopbackOnly: true };
+	const options = { controlPath: "/tmp/test" };
+	for (const argv of [
+		buildPortForwardProcessArgv(host, {}, ports),
+		buildPortForwardArgv(host, options, ports),
+		buildPortForwardArgv(host, options, { ...ports, cancel: true }),
+	]) {
+		expect(argv[argv.indexOf("-L") + 1]).toBe("127.0.0.1:5173:127.0.0.1:3000");
+	}
+	expect(buildPortForwardArgv(host, options, { localPort: 5173, remotePort: 3000 })).toContain("5173:127.0.0.1:3000");
 });
 
 describe("不复用连接（Windows 自带的 OpenSSH 不支持 ControlMaster）", () => {

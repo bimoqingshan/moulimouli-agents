@@ -145,7 +145,16 @@ export interface DesktopRemoteDesktopController {
 	}): Promise<DesktopRemoteDesktopHostHandle>;
 }
 
-type AccessMirror = Pick<DesktopRemoteMirror, "start" | "stop" | "forgetDevice" | "cancelProjectJob" | "handleRequest">;
+type AccessMirror = Pick<
+	DesktopRemoteMirror,
+	| "start"
+	| "stop"
+	| "forgetDevice"
+	| "closeTerminal"
+	| "cancelInteractiveRequests"
+	| "cancelProjectJob"
+	| "handleRequest"
+>;
 
 export interface DesktopRemoteAccessManagerOptions {
 	readonly store: RemoteDeviceStore;
@@ -155,6 +164,7 @@ export interface DesktopRemoteAccessManagerOptions {
 		emit: DesktopRemoteDeviceHub["broadcast"],
 		deviceStatus: (deviceId?: string) => RemoteDeviceStatus,
 		emitTo: DesktopRemoteDeviceHub["emit"],
+		phoneName: (deviceId: string) => string | undefined,
 	) => AccessMirror;
 	readonly notifications: RemoteAccessNotifications;
 	readonly remoteDesktop?: DesktopRemoteDesktopController;
@@ -274,6 +284,7 @@ export class DesktopRemoteAccessManager {
 					void this.handleDeviceOnline(deviceId, link.channel).catch((error: unknown) =>
 						log.warn("remote device online handling failed", { error: describe(error) }),
 					),
+				onLastLinkLost: (deviceId) => this.mirror?.cancelInteractiveRequests(deviceId),
 				onDeviceOffline: (deviceId) => {
 					this.screenShare.forget(deviceId);
 					this.mirror?.forgetDevice(deviceId);
@@ -713,6 +724,7 @@ export class DesktopRemoteAccessManager {
 		if (enabled) {
 			if (this.hub.isOnline(pairingId)) void this.startDesktopHost(pairingId);
 		} else {
+			this.mirror?.closeTerminal(pairingId);
 			this.screenShare.forget(pairingId);
 			await this.desktopHosts
 				.get(pairingId)
@@ -1023,7 +1035,8 @@ export class DesktopRemoteAccessManager {
 			throw new RemoteOperationError("forbidden", "Approvals are disabled for this device");
 		}
 		if (
-			(request.method === "project.catalog" ||
+			(request.method === "desktop.ssh" ||
+				request.method === "project.catalog" ||
 				request.method === "project.manage" ||
 				request.method === "project.git.branches" ||
 				request.method === "project.git.change") &&
@@ -1278,6 +1291,7 @@ export class DesktopRemoteAccessManager {
 				(name, payload, sessionId) => this.hub.broadcast(name, payload, sessionId),
 				(deviceId) => this.deviceStatus(deviceId),
 				(deviceId, name, payload, sessionId) => this.hub.emit(deviceId, name, payload, sessionId),
+				(deviceId) => this.deviceForPairing(deviceId)?.name,
 			);
 			try {
 				await this.mirror.start();
@@ -1435,6 +1449,7 @@ export class DesktopRemoteAccessManager {
 				(name, payload, sessionId) => this.hub.broadcast(name, payload, sessionId),
 				(deviceId) => this.deviceStatus(deviceId),
 				(deviceId, name, payload, sessionId) => this.hub.emit(deviceId, name, payload, sessionId),
+				(deviceId) => this.deviceForPairing(deviceId)?.name,
 			);
 			void this.mirror.start();
 		}
@@ -1472,7 +1487,10 @@ export class DesktopRemoteAccessManager {
 			pluginViews: DESKTOP_REMOTE_CAPABILITIES.pluginViews === true,
 			automations: DESKTOP_REMOTE_CAPABILITIES.automations === true,
 			teamMembers: DESKTOP_REMOTE_CAPABILITIES.teamMembers === true,
+			teamManagement: DESKTOP_REMOTE_CAPABILITIES.teamManagement === true,
+			teamAttachments: DESKTOP_REMOTE_CAPABILITIES.teamAttachments === true,
 			batchCreate: DESKTOP_REMOTE_CAPABILITIES.batchCreate === true,
+			batchConfiguration: DESKTOP_REMOTE_CAPABILITIES.batchConfiguration === true,
 			automationManagement: DESKTOP_REMOTE_CAPABILITIES.automationManagement === true,
 			memory: DESKTOP_REMOTE_CAPABILITIES.memory === true,
 			resources: DESKTOP_REMOTE_CAPABILITIES.resources === true,
@@ -1483,6 +1501,8 @@ export class DesktopRemoteAccessManager {
 			workspaceAdmin: DESKTOP_REMOTE_CAPABILITIES.workspaceAdmin === true,
 			chunkedUploads: DESKTOP_REMOTE_CAPABILITIES.chunkedUploads === true,
 			sessionSearch: DESKTOP_REMOTE_CAPABILITIES.sessionSearch === true,
+			sessionTags: DESKTOP_REMOTE_CAPABILITIES.sessionTags === true,
+			advancedSearch: DESKTOP_REMOTE_CAPABILITIES.advancedSearch === true,
 			sessionQueue: DESKTOP_REMOTE_CAPABILITIES.sessionQueue === true,
 			projectManagement:
 				DESKTOP_REMOTE_CAPABILITIES.projectManagement === true && device?.projectManagement === true,
@@ -1495,6 +1515,24 @@ export class DesktopRemoteAccessManager {
 			messageDeletion: DESKTOP_REMOTE_CAPABILITIES.messageDeletion === true,
 			sessionTimeline: DESKTOP_REMOTE_CAPABILITIES.sessionTimeline === true,
 			sessionExport: DESKTOP_REMOTE_CAPABILITIES.sessionExport === true,
+			sessionExportHtml:
+				DESKTOP_REMOTE_CAPABILITIES.sessionExportHtml === true && Boolean(device?.mobileIdentityKey),
+			knowledgeSettings:
+				DESKTOP_REMOTE_CAPABILITIES.knowledgeSettings === true && Boolean(device?.mobileIdentityKey),
+			automationNotifications:
+				DESKTOP_REMOTE_CAPABILITIES.automationNotifications === true && Boolean(device?.mobileIdentityKey),
+			sessionTerminal:
+				DESKTOP_REMOTE_CAPABILITIES.sessionTerminal === true &&
+				Boolean(device?.mobileIdentityKey) &&
+				device?.desktopControl !== false,
+			sessionDiagnostics:
+				DESKTOP_REMOTE_CAPABILITIES.sessionDiagnostics === true && Boolean(device?.mobileIdentityKey),
+			desktopSsh:
+				DESKTOP_REMOTE_CAPABILITIES.desktopSsh === true &&
+				device?.projectManagement === true &&
+				Boolean(device.mobileIdentityKey),
+			desktopIntegrations:
+				DESKTOP_REMOTE_CAPABILITIES.desktopIntegrations === true && Boolean(device?.mobileIdentityKey),
 			automationBinding: DESKTOP_REMOTE_CAPABILITIES.automationBinding === true,
 			sessionAgents: DESKTOP_REMOTE_CAPABILITIES.sessionAgents === true,
 			automationModels: DESKTOP_REMOTE_CAPABILITIES.automationModels === true,

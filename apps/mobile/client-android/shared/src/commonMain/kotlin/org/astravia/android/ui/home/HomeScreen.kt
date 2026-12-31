@@ -94,6 +94,7 @@ import org.astravia.android.resources.app_name
 import org.astravia.android.resources.cancel
 import org.astravia.android.resources.close
 import org.astravia.android.resources.cloud_chat_switch_cloud
+import org.astravia.android.resources.cloud_schedule_unread
 import org.astravia.android.resources.home_connect_computer
 import org.astravia.android.resources.home_no_results
 import org.astravia.android.resources.home_no_results_hint
@@ -489,8 +490,9 @@ fun connectComputerDetail(paired: Boolean, desktopName: String?): String? =
  * then the computer's screen once it can be reached.
  */
 @Composable
-fun cloudChatEntry(onClick: () -> Unit) =
-    HomeEntry(Icons.Outlined.ChatBubbleOutline, stringResource(Res.string.cloud_chat_switch_cloud), "home.cloudChat", onClick)
+fun cloudChatEntry(onClick: () -> Unit, unread: Int = 0) =
+    HomeEntry(Icons.Outlined.ChatBubbleOutline, stringResource(Res.string.cloud_chat_switch_cloud), "home.cloudChat", onClick,
+        detail = if (unread > 0) stringResource(Res.string.cloud_schedule_unread, unread) else null)
 
 @Composable
 fun homeEntries(
@@ -501,9 +503,10 @@ fun homeEntries(
     onConnect: () -> Unit,
     onRemote: (() -> Unit)?,
     onSwitchToCloud: (() -> Unit)? = null,
+    scheduleUnread: Int = 0,
 ): List<HomeEntry> =
     listOfNotNull(
-        onSwitchToCloud?.let { cloudChatEntry(it) },
+        onSwitchToCloud?.let { cloudChatEntry(it, scheduleUnread) },
         newSessionEntry(projectName, onNewSession),
         taskBoardEntry(onOpenBoard),
         connectComputerEntry(computerName, onConnect),

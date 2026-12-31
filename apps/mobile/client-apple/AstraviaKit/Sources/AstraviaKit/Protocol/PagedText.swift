@@ -3,12 +3,13 @@ import Foundation
 nonisolated enum PagedText {
 	@MainActor static func read(
 		identity: [String: JSONValue] = [:],
+		parameters: [String: JSONValue] = [:],
 		load: (JSONValue) async throws -> JSONValue?
 	) async throws -> String {
 		var text = ""
 		var snapshot: String?
 		var total: Int?
-		var payload = identity
+		var payload = parameters.merging(identity) { _, value in value }
 		var offset = 0
 		while true {
 			try Task.checkCancellation()

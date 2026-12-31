@@ -9,21 +9,17 @@ struct NewSessionView: View {
 	@Environment(\.horizontalSizeClass) private var horizontalSizeClass
 	@Environment(\.slotWidth) private var slotWidth
 	/// `nil` starts in the desktop's conversations.
-	@State private var projectCwd: String?
+	let projectCwd: String?
+	let composer: ComposerController
 	/// Empty keeps the desktop's default model and thinking level.
 	@State private var modelChoice = ModelChoice()
 	@State private var agent: RemoteAgentProfileSummary?
 	@State private var pickingAgent = false
 	@State private var pickingModel = false
 	@State private var pickingProject = false
-	@State private var composer = ComposerController()
 	@State private var pageWidth: CGFloat = 0
 	@State private var showGoal = false
 	@State private var keyboardUp = false
-
-	init(projectCwd: String? = nil) {
-		_projectCwd = State(initialValue: projectCwd)
-	}
 
 	private var offline: Bool { LinkIndicator(model.link) == .offline }
 	private var isRegular: Bool { horizontalSizeClass == .regular }
@@ -65,9 +61,7 @@ struct NewSessionView: View {
 				return
 			}
 			router.failedStart = nil
-			composer.draft = start.draft
 			showGoal = start.asGoal && model.link.desktop?.goalMode == true
-			projectCwd = start.projectCwd
 			agent = start.agent
 			modelChoice = start.modelChoice
 		}
@@ -233,8 +227,7 @@ struct NewSessionView: View {
 		.sheet(isPresented: $pickingProject) {
 			ProjectSheet(selection: projectCwd.map(ProjectScope.project) ?? .conversations) { scope in
 				let next: String? = if case let .project(cwd) = scope { cwd } else { nil }
-				if next != projectCwd { composer.draft.clearReferences() }
-				projectCwd = next
+				router.drafts.selectProject(next)
 			}
 		}
 	}

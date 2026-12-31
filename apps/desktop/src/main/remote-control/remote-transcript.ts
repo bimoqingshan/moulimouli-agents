@@ -15,6 +15,7 @@ import type {
 import { MAX_SEALED_CIPHERTEXT_CHARS, REMOTE_MAX_TOOL_RESULT_CHARS, sha256Hex } from "@astravia/remote-control";
 import type { HistoryEntry } from "@astravia/runtime-core";
 import { RemoteOperationError } from "./remote-error-mapping.js";
+import { historyUserPrompt, presentUserPrompt } from "./remote-user-turn.js";
 
 const PREVIEW_CHARS = 1_200;
 // Base64 expands three bytes to four characters. Reserve space for the request ID, envelope and tag.
@@ -51,7 +52,7 @@ export function toTranscript(
 	const entries: RemoteTranscriptEntry[] = [];
 	let counter = 0;
 	const nextId = (prefix: string): string => `${prefix}-${++counter}`;
-	for (const entry of history) {
+	for (const [position, entry] of history.entries()) {
 		if (entry.type === "compaction") {
 			entries.push({ kind: "marker", id: nextId("m"), text: "context compacted", at: epochMs(entry.timestamp) });
 			continue;
@@ -77,10 +78,13 @@ export function toTranscript(
 		if (entry.type !== "message") continue;
 		const message = entry.message;
 		if (message.role === "user") {
+			const prompt = historyUserPrompt(history, position, message, textOf(message.content));
+			const { display } = presentUserPrompt(prompt);
 			entries.push({
 				kind: "user",
 				id: entry.entryId ?? nextId("u"),
-				text: textOf(message.content),
+				text: display.text,
+				...(detail === "full" ? { materials: display.materials } : {}),
 				at: message.timestamp,
 			});
 			continue;
@@ -174,9 +178,15 @@ export function pageTranscript(
 	return { entries: page, hasMore: start > 0 };
 }
 
-/** Cuts the reply and thinking of an entry too big for any page on its own. */
+/** Keep the material list intact when one user message exceeds a history page. */
 function fitEntry(entry: RemoteTranscriptEntry): RemoteTranscriptEntry {
-	if (entry.kind !== "assistant" || Buffer.byteLength(JSON.stringify(entry)) <= PAGE_BUDGET_BYTES) return entry;
+	if (entry.kind === "marker" || Buffer.byteLength(JSON.stringify(entry)) <= PAGE_BUDGET_BYTES) return entry;
+	if (entry.kind === "user") {
+		const overhead = Buffer.byteLength(JSON.stringify([{ ...entry, text: "…" }]));
+		// One UTF-16 code unit can take six bytes after JSON escaping.
+		const end = Math.max(0, Math.floor((PAGE_BUDGET_BYTES - overhead) / 6));
+		return { ...entry, text: `${entry.text.slice(0, end).replace(/[\uD800-\uDBFF]$/u, "")}…` };
+	}
 	const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max)}…` : text);
 	return {
 		...entry,

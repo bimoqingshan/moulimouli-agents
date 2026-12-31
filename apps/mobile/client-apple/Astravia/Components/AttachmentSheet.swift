@@ -11,7 +11,7 @@ import AstraviaKit
 struct AttachmentSheet: View {
 	@Binding var draft: PromptDraft
 	/// Skills was picked; this sheet closes and the composer opens the skill picker.
-	var onSkills: () -> Void
+	var onSkills: (() -> Void)?
 	var onReferences: (() -> Void)?
 	@Environment(\.dismiss) private var dismiss
 	@State private var recent: [PHAsset] = []
@@ -56,9 +56,11 @@ struct AttachmentSheet: View {
 						dismiss()
 					}
 				}
-				row(symbol: "sparkles", title: L10n.Chat.attachSkills, detail: L10n.Chat.attachSkillsHint, identifier: "attach.skills") {
-					onSkills()
-					dismiss()
+				if let onSkills {
+					row(symbol: "sparkles", title: L10n.Chat.attachSkills, detail: L10n.Chat.attachSkillsHint, identifier: "attach.skills") {
+						onSkills()
+						dismiss()
+					}
 				}
 				#if DEBUG
 				if uiTesting {

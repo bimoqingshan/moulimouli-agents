@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Message } from "@astravia/ai";
 import type { CodingAgentGoalSnapshot, CodingAgentGoalState } from "@astravia/coding-agent/session-extensions";
-import type { RemoteEventName, RemoteRequest } from "@astravia/remote-control";
+import type { RemoteEventName, RemoteRequest, RemoteSessionDiagnostics } from "@astravia/remote-control";
 import type {
 	HistoryEntry,
 	PromptAttachmentRef,
@@ -18,14 +18,17 @@ import {
 	type ConversationDocument,
 	createEmptyConversationDocument,
 	projectConversationDocumentHistory,
+	selectConversationDocumentModelMessages,
 } from "@astravia/runtime-core/conversation";
 import { describe, expect, it, vi } from "vitest";
+import { ATTACHMENT_ONLY_PROMPT_TEXT } from "../../renderer/shared/conversation/attachment-only-text.js";
 import type { DesktopSessionHistoryInfo } from "../../shared/session-access.js";
 import type { DesktopConversationSession } from "../conversations/desktop-conversation-service.js";
 import { DesktopMcpElicitationBroker } from "../conversations/mcp-elicitation-broker.js";
 import { DesktopPlanReviewBroker } from "../conversations/plan-review-broker.js";
 import { DesktopSandboxAuthorizationBroker } from "../conversations/sandbox-authorization-broker.js";
 import { DesktopUserQuestionBroker } from "../conversations/user-question-broker.js";
+import { TerminalService } from "../terminal/terminal-service.js";
 import {
 	DesktopRemoteMirror,
 	type DesktopRemoteMirrorOptions,
@@ -33,8 +36,11 @@ import {
 	type RemoteMirrorRuntime,
 } from "./desktop-remote-mirror.js";
 import { RemoteApprovalInbox } from "./remote-approvals.js";
+import { conversationHtml } from "./remote-conversation-html.js";
 import { RemoteOperationError } from "./remote-error-mapping.js";
 import { RemoteQueueDrafts } from "./remote-queue-drafts.js";
+import { RemoteSessionTagStore } from "./remote-session-tags.js";
+import { RemoteSessionTerminals } from "./remote-session-terminals.js";
 import { keyForPath } from "./remote-transcript.js";
 
 interface Emitted {
@@ -55,6 +61,7 @@ class FakeRuntime implements RemoteMirrorRuntime {
 		rename: true,
 		delete: true,
 	}));
+	readSessionDocument = vi.fn<RemoteMirrorRuntime["readSessionDocument"]>();
 	navigateForEdit = vi.fn<RemoteMirrorRuntime["navigateForEdit"]>(async () => ({ cancelled: false, text: "initial" }));
 	switchBranch = vi.fn<RemoteMirrorRuntime["switchBranch"]>(async (_, leafId) => ({ leafId }));
 	deleteMessage = vi.fn<RemoteMirrorRuntime["deleteMessage"]>();
@@ -194,9 +201,13 @@ function harness(
 		Pick<
 			DesktopRemoteMirrorOptions,
 			| "projectManagement"
+			| "settings"
+			| "terminals"
+			| "exportHtml"
 			| "approvalInbox"
 			| "deviceStatus"
 			| "searchSessions"
+			| "sessionTags"
 			| "automations"
 			| "emitTo"
 			| "memory"
@@ -541,6 +552,281 @@ describe("DesktopRemoteMirror", () => {
 		}
 	});
 
+	it("projects diagnostics for the open branch without prompts, results, paths or other background tasks", async () => {
+		const { mirror, runtime, request } = harness({
+			deviceStatus: () => ({
+				deviceName: "PC",
+				lanEndpoints: [],
+				relayEnabled: false,
+				runningSessionCount: 0,
+				sessionDiagnostics: true,
+			}),
+		});
+		await mirror.start();
+		const sessionId = keyForPath(PROJECT_PATH);
+		await request("session.list");
+		await request("session.open", {}, sessionId);
+		const inspect = (payload: unknown = {}) =>
+			mirror.handleRequest(
+				{ type: "request", requestId: "diag", method: "session.diagnostics", sessionId, payload },
+				"phone",
+			);
+		const assistant: Message = {
+			role: "assistant",
+			model: "chat",
+			provider: "example",
+			api: "openai-responses",
+			usage: {
+				input: 4,
+				output: 2,
+				totalTokens: 6,
+				cacheRead: 0,
+				cacheWrite: 0,
+				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+			},
+			stopReason: "toolUse",
+			timestamp: 10,
+			content: [
+				{ type: "text", text: "private reply" },
+				{ type: "toolCall", id: "a", name: "read", arguments: { text: "private prompt" } },
+				{ type: "toolCall", id: "b", name: "browser", arguments: {} },
+			],
+		};
+		runtime.messages.set("rt-work", [
+			assistant,
+			{
+				role: "toolResult",
+				toolCallId: "a",
+				toolName: "read",
+				timestamp: 15,
+				isError: true,
+				content: [{ type: "text", text: "private output" }],
+			},
+		]);
+		runtime.invokeSessionExtension = async () =>
+			[
+				{
+					id: "wf",
+					agentType: "workflow",
+					status: "running",
+					startedAt: 1,
+					title: "Verify",
+					todoProgress: { done: 1, total: 3 },
+					task: "private",
+					path: "private",
+				},
+				{ id: "private", agentType: "review", status: "running", startedAt: 2 },
+			] as never;
+		const report = await inspect();
+		expect(report).toMatchObject({
+			requestCount: 1,
+			requests: [{ at: 10, model: "chat", inputTokens: 4, stopReason: "toolUse" }],
+			toolCount: 2,
+			tools: [
+				{ id: "b", status: "pending" },
+				{ id: "a", status: "error", durationMs: 5 },
+			],
+			workflowCount: 1,
+			workflowsAvailable: true,
+			workflows: [{ id: "wf", title: "Verify", done: 1, total: 3 }],
+		});
+		expect(JSON.stringify(report)).not.toContain("private");
+		runtime.invokeSessionExtension = undefined;
+		runtime.messages.set(
+			"rt-work",
+			Array.from({ length: 123 }, (_, timestamp) => ({ ...assistant, timestamp })),
+		);
+		const recent = (await inspect()) as RemoteSessionDiagnostics;
+		expect(recent).toMatchObject({ requestCount: 123, toolCount: 246, workflowsAvailable: false });
+		expect(recent.requests).toHaveLength(100);
+		expect(recent.requests[0]?.at).toBe(122);
+		expect(recent.tools).toHaveLength(100);
+		await expect(inspect({ path: "outside" })).rejects.toMatchObject({ code: "invalid_frame" });
+		runtime.resolveSessionAccess.mockResolvedValueOnce(undefined);
+		await expect(inspect()).rejects.toMatchObject({ code: "forbidden" });
+		mirror.stop();
+	});
+
+	it("owns an approved terminal by phone and session and tears it down on loss of permission or connection", async () => {
+		const writes: string[] = [];
+		const kill = vi.fn();
+		const service = new TerminalService({
+			localFactory: {
+				open: async (options) => {
+					expect(options.cwd).toBe(PROJECT_CWD);
+					return {
+						write: (data) => writes.push(data),
+						resize: () => {},
+						kill,
+						foregroundProcess: () => undefined,
+						onData: () => () => {},
+						onExit: () => () => {},
+					};
+				},
+			},
+			readShellPath: () => undefined,
+		});
+		let approved = false;
+		const terminals = new RemoteSessionTerminals(service, async () => approved);
+		const { mirror, request, runtime } = harness({
+			terminals,
+			deviceStatus: () => ({
+				deviceName: "PC",
+				lanEndpoints: [],
+				relayEnabled: false,
+				runningSessionCount: 0,
+				sessionTerminal: true,
+			}),
+		});
+		await mirror.start();
+		await request("session.list");
+		const key = keyForPath(PROJECT_PATH);
+		await request("session.open", {}, key);
+		const terminalId = "b777a2b3-b13f-45b2-a32d-8f5a0538c5fb";
+		const send = (input: Record<string, unknown>, phone = "phone", sessionId = key) =>
+			mirror.handleRequest(
+				{
+					type: "request",
+					requestId: "term",
+					method: "session.terminal",
+					sessionId,
+					payload: { terminalId, ...input },
+				},
+				phone,
+			);
+		const open = { action: "open", cols: 80, rows: 24 };
+		const write = { action: "write", data: "echo ok\r" };
+		await expect(send({ ...open, cwd: "another" })).rejects.toMatchObject({ code: "invalid_frame" });
+		await expect(send(open)).resolves.toEqual({ status: "cancelled" });
+		expect(service.size).toBe(0);
+		approved = true;
+		await expect(send(open)).resolves.toMatchObject({ status: "ready", backend: "local", text: "" });
+		await expect(send(open)).resolves.toMatchObject({ status: "busy" });
+		await expect(send(write, "different")).resolves.toEqual({ status: "closed" });
+		await expect(send(write, "phone", keyForPath(CONVERSATION_PATH))).resolves.toEqual({ status: "closed" });
+		await expect(send({ ...write, data: "x".repeat(4097) })).rejects.toMatchObject({ code: "invalid_frame" });
+		await expect(send(write)).resolves.toMatchObject({ status: "ready" });
+		expect(writes).toEqual([write.data]);
+		runtime.resolveSessionAccess.mockResolvedValueOnce(undefined);
+		await expect(send(write)).resolves.toEqual({ status: "closed" });
+		expect(service.size).toBe(0);
+		await send(open);
+		mirror.forgetDevice("phone");
+		await expect(send(write)).resolves.toEqual({ status: "closed" });
+		await send(open);
+		mirror.closeTerminal("phone");
+		await expect(send(write)).resolves.toEqual({ status: "closed" });
+		await send(open);
+		mirror.stop();
+		expect(service.size).toBe(0);
+		expect(kill).toHaveBeenCalledTimes(4);
+	});
+
+	it("binds HTML exports to this device, branch, format and snapshot without exporting hidden fields", async () => {
+		const { mirror, request, runtime } = harness({
+			exportHtml: (history) => conversationHtml(history, { user: "You", assistant: "MouliMouli", image: "Image" }),
+			deviceStatus: () => ({
+				deviceName: "PC",
+				lanEndpoints: [],
+				relayEnabled: false,
+				runningSessionCount: 0,
+				sessionExportHtml: true,
+			}),
+		});
+		await mirror.start();
+		await request("session.list");
+		const key = keyForPath(PROJECT_PATH);
+		await request("session.open", undefined, key);
+		const message: HistoryEntry = {
+			type: "message",
+			message: {
+				role: "user",
+				timestamp: 1,
+				content: [
+					{ type: "text", text: `<script>unsafe()</script>&${"x".repeat(130 * 1024)}` },
+					{ type: "image", mimeType: "image/png", data: "iVBORw0KGgo=" },
+				],
+			},
+		};
+		const source = vi.spyOn(runtime, "getFullHistory").mockReturnValue([message]);
+		const read = (payload: unknown) =>
+			mirror.handleRequest(
+				{ type: "request", method: "session.export", requestId: "r", sessionId: key, payload },
+				"phone",
+			) as Promise<{ text: string; snapshot: string }>;
+		const first = await read({ format: "html" });
+		expect(first.text).toMatch(/^<!doctype html>/);
+		expect(first.text).toContain("default-src 'none'");
+		expect(first.text).toContain("&lt;script&gt;unsafe()&lt;/script&gt;&amp;");
+		expect(first.text).not.toContain("<script>");
+		const cursor = { snapshot: first.snapshot, offset: first.text.length };
+		await expect(read(cursor)).rejects.toMatchObject({ code: "not_found" });
+		source.mockReturnValue([]);
+		const rest = await read({ ...cursor, format: "html" });
+		expect(rest.text).toContain("data:image/png;base64,iVBORw0KGgo=");
+		expect(rest.text).toMatch(/<\/html>$/);
+		expect((await read({ format: "html" })).text).toBe("");
+		await expect(read({ format: "pdf" })).rejects.toMatchObject({ code: "invalid_frame" });
+		const imageOnly = (mimeType: string, data: string): HistoryEntry => ({
+			type: "message",
+			message: { role: "user", timestamp: 2, content: [{ type: "image", mimeType, data }] },
+		});
+		source.mockReturnValue([imageOnly("image/png", "aW1hZ2U=")]);
+		expect((await read({ format: "html" })).text).toContain('<img src="data:image/png;base64,aW1hZ2U="');
+		for (const image of [imageOnly("image/svg+xml", "PHN2Zz4="), imageOnly("image/jpeg", 'bad"')]) {
+			source.mockReturnValue([image]);
+			await expect(read({ format: "html" })).rejects.toMatchObject({ code: "invalid_frame" });
+		}
+		source.mockReturnValue([imageOnly("image/png", "a".repeat(4 * 1024 * 1024))]);
+		await expect(read({ format: "html" })).rejects.toMatchObject({ code: "too_large" });
+		mirror.stop();
+	});
+
+	it("expires an outstanding settings approval when the phone leaves, including a fast reconnect", async () => {
+		let release!: () => void;
+		const blocked = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		let enabled = true;
+		const saved: string[] = [];
+		const { mirror } = harness({
+			deviceStatus: () => ({
+				deviceName: "PC",
+				lanEndpoints: [],
+				relayEnabled: false,
+				runningSessionCount: 0,
+				desktopIntegrations: enabled,
+			}),
+			settings: {
+				"desktop.integrations": async (_request, allowed, signal) => {
+					await blocked;
+					if (!allowed() || signal.aborted) return { status: "cancelled" };
+					saved.push("changed");
+					return { status: "changed" };
+				},
+			},
+		});
+		await mirror.start();
+		const request: RemoteRequest = {
+			type: "request",
+			method: "desktop.integrations",
+			requestId: "1",
+			payload: { action: "list" },
+		};
+		await expect(mirror.handleRequest(request)).rejects.toMatchObject({ code: "forbidden" });
+		enabled = false;
+		await expect(mirror.handleRequest(request, "phone")).rejects.toMatchObject({ code: "forbidden" });
+		enabled = true;
+		const first = mirror.handleRequest(request, "phone");
+		await expect(mirror.handleRequest(request, "phone")).rejects.toMatchObject({ code: "busy" });
+		mirror.forgetDevice("phone");
+		const next = mirror.handleRequest(request, "phone");
+		release();
+		await expect(first).resolves.toEqual({ status: "cancelled" });
+		await expect(next).resolves.toEqual({ status: "changed" });
+		expect(saved).toEqual(["changed"]);
+	});
+
 	it("exports a complete sealed-page snapshot with a strict cursor, checking the phone and session on every read", async () => {
 		const { mirror, request, runtime } = harness();
 		await mirror.start();
@@ -821,7 +1107,212 @@ describe("DesktopRemoteMirror", () => {
 		mirror.stop();
 	});
 
-	it("does not edit rich messages, cross a queue, interrupt a turn or change a read-only session", async () => {
+	it.each(["prompt_resource_reference", "skill_expansion"])(
+		"branches with chosen materials and %s without exposing paths or retaining discarded context",
+		async (customType) => {
+			const { mirror, request, runtime, promptOutcome } = harness();
+			await mirror.start();
+			await request("session.list");
+			const key = keyForPath(PROJECT_PATH);
+			const image = { type: "image" as const, mimeType: "image/png", data: "aW1hZ2U=" };
+			const timestamp = new Date(1).toISOString();
+			const original: ConversationDocument = {
+				...createEmptyConversationDocument({ sessionId: "rt-work", createdAt: 0 }),
+				activeLeafId: "plain",
+				entries: [
+					{
+						type: "custom_message",
+						id: "context",
+						parentId: null,
+						timestamp,
+						display: false,
+						modelVisible: true,
+						customType: "plugin_prompt_context",
+						content: "keep context",
+					},
+					{
+						type: "custom_message",
+						id: "files",
+						parentId: "context",
+						timestamp,
+						display: false,
+						modelVisible: true,
+						customType: "prompt_attachment_context",
+						content: "/private/a.txt and /private/notes",
+						details: {
+							attachments: [
+								{ kind: "file", path: "/private/a.txt" },
+								{ kind: "directory", path: "/private/notes" },
+							],
+						},
+					},
+					{
+						type: "custom_message",
+						id: "skill",
+						parentId: "files",
+						timestamp,
+						display: false,
+						modelVisible: customType === "skill_expansion",
+						customType,
+						content: "private instruction",
+						details: { promptRef: { kind: "skill", name: "check" } },
+					},
+					{
+						type: "message",
+						id: "u",
+						parentId: "skill",
+						timestamp,
+						message: { role: "user", content: [image, { type: "text", text: "old" }], timestamp: 1 },
+					},
+					{
+						type: "message",
+						id: "plain",
+						parentId: "u",
+						timestamp,
+						message: { role: "user", content: "another turn", timestamp: 2 },
+					},
+				],
+			};
+			let active = original;
+			runtime.readSessionDocument.mockImplementation(() => active);
+			vi.spyOn(runtime, "getFullHistory").mockImplementation(() => projectConversationDocumentHistory(active));
+			runtime.navigateForEdit.mockImplementation(async (_, id) => {
+				const entry = active.entries.find((item) => item.id === id)!;
+				active = applyConversationDocumentCommand(active, {
+					type: "active_leaf.set",
+					entryId: entry.parentId,
+				}).document;
+				return { cancelled: false };
+			});
+			const page = (await request("session.versions", {}, key)) as { version: string; messages: unknown[] };
+			expect(page.messages[0]).toMatchObject({ canEdit: true, materials: [] });
+			expect(page.messages[1]).toMatchObject({
+				canEdit: false,
+				text: "old",
+				materials: [
+					{ kind: "file", name: "a.txt" },
+					{ kind: "directory", name: "notes" },
+					{ kind: "image" },
+					{ kind: "reference", name: "check" },
+				],
+			});
+			expect(JSON.stringify(page)).not.toContain("/private");
+			expect(JSON.stringify(page)).not.toContain(image.data);
+			const edit = (keep: unknown, attachments?: unknown) =>
+				request(
+					"session.versions.change",
+					{
+						entryId: "u",
+						version: page.version,
+						action: "editWithMaterials",
+						text: "new",
+						keep,
+						attachments,
+					},
+					key,
+				);
+			for (const invalid of [[2, 2], [-1], [1.5], ["/private/a.txt"], [4], null]) {
+				await expect(edit(invalid)).rejects.toMatchObject({ code: "invalid_frame" });
+			}
+			await expect(edit([0], ["/private/file"])).rejects.toMatchObject({ code: "not_found" });
+			expect(runtime.navigateForEdit).not.toHaveBeenCalled();
+			const { uploadId } = (await request(
+				"session.upload",
+				{ kind: "file", name: "new.txt", mimeType: "text/plain", data: "YQ==" },
+				key,
+			)) as { uploadId: string };
+			expect(await edit([1, 2, 3], [uploadId])).toEqual({ status: "changed" });
+			expect(promptOutcome).toHaveBeenCalledWith(
+				"rt-work",
+				expect.objectContaining({
+					text: "new",
+					images: [image],
+					promptRef: { kind: "skill", name: "check" },
+					attachments: [
+						{ kind: "directory", path: "/private/notes" },
+						{ kind: "file", path: "/uploads/1/new.txt" },
+					],
+				}),
+			);
+			expect(active.activeLeafId).toBe("context");
+			active = original;
+			expect(await edit([])).toEqual({ status: "changed" });
+			expect(active.activeLeafId).toBe("context");
+			expect(selectConversationDocumentModelMessages(active)).toMatchObject([{ content: "keep context" }]);
+			expect(promptOutcome.mock.lastCall?.[1]).not.toHaveProperty("promptRef");
+			expect(promptOutcome.mock.lastCall?.[1]).not.toHaveProperty("images");
+			expect(promptOutcome.mock.lastCall?.[1]).not.toHaveProperty("attachments");
+			active = original;
+			image.data = "Yg==";
+			expect(await edit([2])).toEqual({ status: "conflict" });
+			mirror.stop();
+		},
+	);
+
+	it("adds a first attachment and revises a material-only prompt without exposing the runtime placeholder", async () => {
+		const { mirror, request, runtime, promptOutcome } = harness();
+		await mirror.start();
+		await request("session.list");
+		const key = keyForPath(PROJECT_PATH);
+		const image = { type: "image" as const, mimeType: "image/png", data: "aW1hZ2U=" };
+		vi.spyOn(runtime, "getFullHistory").mockReturnValue([
+			{ type: "message", entryId: "plain", message: { role: "user", content: "initial", timestamp: 1 } },
+			{
+				type: "message",
+				entryId: "rich",
+				message: {
+					role: "user",
+					content: [image, { type: "text", text: ATTACHMENT_ONLY_PROMPT_TEXT }, image],
+					timestamp: 2,
+				},
+			},
+			{
+				type: "message",
+				entryId: "protected",
+				message: { role: "user", content: "a".repeat(100_001), timestamp: 3 },
+			},
+		]);
+		const page = (await request("session.versions", {}, key)) as { version: string; messages: unknown[] };
+		expect(page.messages[0]).not.toHaveProperty("materials");
+		expect(page.messages[1]).toMatchObject({
+			canEdit: false,
+			text: "",
+			materials: [{ kind: "image" }, { kind: "image" }],
+		});
+		expect(page.messages[2]).toMatchObject({ canEdit: true, text: "initial", materials: [] });
+		const revise = (entryId: string, keep: number[], attachments?: string[]) =>
+			request(
+				"session.versions.change",
+				{
+					entryId,
+					version: page.version,
+					action: "editWithMaterials",
+					text: "",
+					keep,
+					attachments,
+				},
+				key,
+			);
+		for (const id of ["plain", "rich"]) await expect(revise(id, [])).rejects.toMatchObject({ code: "invalid_frame" });
+		const { uploadId } = (await request(
+			"session.upload",
+			{ kind: "file", name: "first.md", mimeType: "text/markdown", data: "YQ==" },
+			key,
+		)) as { uploadId: string };
+		await expect(revise("plain", [0], [uploadId])).rejects.toMatchObject({ code: "invalid_frame" });
+		await expect(revise("protected", [], [uploadId])).rejects.toMatchObject({ code: "invalid_frame" });
+		expect(runtime.navigateForEdit).not.toHaveBeenCalled();
+		expect(await revise("plain", [], [uploadId])).toEqual({ status: "changed" });
+		expect(promptOutcome.mock.lastCall?.[1]).toMatchObject({
+			text: ATTACHMENT_ONLY_PROMPT_TEXT,
+			attachments: [{ kind: "file", path: "/uploads/1/first.md" }],
+		});
+		expect(await revise("rich", [1])).toEqual({ status: "changed" });
+		expect(promptOutcome.mock.lastCall?.[1]).toMatchObject({ text: ATTACHMENT_ONLY_PROMPT_TEXT, images: [image] });
+		mirror.stop();
+	});
+
+	it("does not perform a text-only edit on rich messages, cross a queue, interrupt a turn or change a read-only session", async () => {
 		const { mirror, request, runtime } = harness();
 		await mirror.start();
 		await request("session.list");
@@ -925,6 +1416,60 @@ describe("DesktopRemoteMirror", () => {
 		expect(resolved).toHaveBeenCalledWith({ requestId: "sandbox-1", sessionId: "rt-work" });
 		await expect(send("approval.respond", payload, id)).rejects.toMatchObject({ code: "not_found" });
 	});
+	it("labels a readable conversation, filters by tag and rejects stale, hidden or revoked assignments", async () => {
+		const root = await mkdtemp(join(tmpdir(), "phone-tags-"));
+		const file = join(root, "tags.json");
+		const { mirror, request, runtime } = harness({
+			sessionTags: new RemoteSessionTagStore(file),
+			searchSessions: async (_q, _limit, _signal, visible) => ({
+				results: Array.from(visible, (path) => ({ path, snippet: "" })),
+				limited: false,
+			}),
+		});
+		try {
+			await mirror.start();
+			const id = keyForPath(PROJECT_PATH);
+			const update = (payload: Record<string, unknown>) =>
+				request("session.tags", payload, id) as Promise<{
+					version: string;
+					tags: { id: string; assigned: boolean }[];
+				}>;
+			const initial = await update({ action: "list" });
+			const created = await update({ action: "create", version: initial.version, name: "Ideas", color: "#ABC" });
+			const tagId = created.tags[0].id;
+			expect(created.tags).toMatchObject([{ name: "Ideas", color: "#aabbcc", assigned: true }]);
+			expect(JSON.stringify(created)).not.toContain(PROJECT_PATH);
+			expect(await request("session.search", { query: "", tagId })).toMatchObject({
+				results: [{ session: { id } }],
+			});
+			await expect(update({ action: "delete", version: initial.version, id: tagId })).rejects.toMatchObject({
+				code: "busy",
+			});
+			const edited = await update({
+				action: "update",
+				version: created.version,
+				id: tagId,
+				name: "Sent",
+				color: "#444",
+			});
+			const change = { action: "assign", id: tagId, assigned: false, version: edited.version };
+			await expect(request("session.tags", change, "unknown")).rejects.toMatchObject({ code: "not_found" });
+			runtime.resolveSessionAccess.mockResolvedValueOnce(undefined);
+			await expect(update(change)).rejects.toMatchObject({ code: "forbidden" });
+			await expect(update({ ...change, assigned: "false" })).rejects.toMatchObject({ code: "invalid_frame" });
+			const removed = await update(change);
+			expect(removed.tags).toMatchObject([{ name: "Sent", assigned: false }]);
+			expect(await request("session.search", { query: "", tagId })).toEqual({ results: [], hasMore: false });
+			const restored = await update({ ...change, assigned: true, version: removed.version });
+			expect(await update({ action: "delete", id: tagId, version: restored.version })).toMatchObject({ tags: [] });
+			expect(JSON.parse(await readFile(file, "utf8"))).toMatchObject({ tags: [], assignments: {} });
+			await expect(request("session.search", { query: "", tagId })).rejects.toMatchObject({ code: "not_found" });
+		} finally {
+			mirror.stop();
+			await rm(root, { recursive: true, force: true });
+		}
+	});
+
 	it("returns only live authorized search hits and opens a session outside the first page", async () => {
 		const searchSessions = vi.fn<NonNullable<DesktopRemoteMirrorOptions["searchSessions"]>>(
 			async (_q, _limit, _signal, visible) => ({
@@ -1373,8 +1918,8 @@ describe("DesktopRemoteMirror", () => {
 			turnId: "one",
 		});
 		expect(emitted.filter((e) => e.name === "session.message")).toMatchObject([
-			{ payload: { text: "go" } },
-			{ payload: { text: "go" } },
+			{ payload: { text: "go", materials: [{ kind: "file", name: "one.txt" }] } },
+			{ payload: { text: "go", materials: [] } },
 		]);
 		mirror.stop();
 	});
@@ -1571,6 +2116,54 @@ describe("DesktopRemoteMirror", () => {
 			["对话", "conversation", 1],
 			["project", "project", 1],
 		]);
+		mirror.stop();
+	});
+
+	it("presents the same materials on a committed edit, a desktop replay and reopening history", async () => {
+		const { mirror, request, emitted, runtime } = harness();
+		await mirror.start();
+		await request("session.list");
+		const key = keyForPath(PROJECT_PATH);
+		await request("session.open", undefined, key);
+		const history: HistoryEntry[] = [];
+		vi.spyOn(runtime, "getFullHistory").mockImplementation(() => history);
+		const expected = [];
+		for (const timestamp of [1001, 1002]) {
+			const user = {
+				role: "user" as const,
+				timestamp,
+				content: [
+					{ type: "text" as const, text: ATTACHMENT_ONLY_PROMPT_TEXT },
+					{ type: "image" as const, mimeType: "image/png", data: "secret" },
+				],
+			};
+			const entryId = `user-${timestamp}`;
+			runtime.messages.set("rt-work", [user]);
+			history.push(
+				{
+					type: "prompt_attachments_marker",
+					timestamp: "now",
+					attachments: [{ kind: "file", path: `/private/${timestamp}.md` }],
+				},
+				{ type: "message", entryId, message: user },
+			);
+			if (timestamp === 1002) runtime.emit("rt-work", { type: "session.lifecycle", phase: "agent_start" });
+			runtime.emit("rt-work", {
+				type: "conversation.message.appended",
+				turnId: "t",
+				entryId,
+				messageId: entryId,
+				message: user,
+			});
+			expected.push({
+				kind: "user",
+				text: "",
+				at: timestamp,
+				materials: [{ kind: "file", name: `${timestamp}.md` }, { kind: "image" }],
+			});
+		}
+		expect(emitted.filter((e) => e.name === "session.message").map((e) => e.payload)).toEqual(expected);
+		expect(await request("session.history", { limit: 20 }, key)).toMatchObject({ entries: expected });
 		mirror.stop();
 	});
 
@@ -2842,6 +3435,60 @@ describe("DesktopRemoteMirror", () => {
 		mirror.stop();
 	});
 
+	it("restricts batch configuration and recovery to paired phones, local sources and valid selections", async () => {
+		const updateProject = vi.fn(async () => ({ projectId: "batch", updatedAt: 9 }));
+		const recover = vi.fn(async () => ({ affectedTaskIds: ["t"] }));
+		const { request, mirror } = harness({
+			listProjects: async () => [
+				{ cwd: PROJECT_CWD, name: "One" },
+				{ cwd: CONVERSATION_CWD, name: "Chats" },
+			],
+			batchTasks: { listProjects: async () => [], updateProject, recover, runAction: vi.fn() },
+		});
+		const revision = { projectId: "batch", updatedAt: 8 };
+		const configuration = { skills: ["review"], timeoutMinutes: 30, artifactPatterns: ["*.md"], notifyEnabled: true };
+		const input = {
+			...revision,
+			prompt: "Review",
+			folders: [PROJECT_CWD],
+			concurrency: 2,
+			executionMode: "sandbox",
+			configuration,
+		};
+		const send = (method: "batch.update" | "batch.recover", payload: object) =>
+			mirror.handleRequest({ type: "request", requestId: "batch", method, payload }, "phone");
+		await expect(request("batch.update", input)).rejects.toMatchObject({ code: "forbidden" });
+		for (const folder of [CONVERSATION_CWD, "/unknown", "ssh://example/a"]) {
+			await expect(send("batch.update", { ...input, folders: [folder] })).rejects.toThrow();
+		}
+		for (const bad of [
+			{ skills: ["a", "a"] },
+			{ skills: Array.from({ length: 9 }, (_, i) => String(i)) },
+			{ timeoutMinutes: 10081 },
+			{ notifyEnabled: "yes" },
+			{ artifactPatterns: [null] },
+		]) {
+			await expect(
+				send("batch.update", { ...input, configuration: { ...configuration, ...bad } }),
+			).rejects.toMatchObject({ code: "invalid_frame" });
+		}
+		expect(updateProject).not.toHaveBeenCalled();
+		await expect(send("batch.update", input)).resolves.toEqual({ projectId: "batch", updatedAt: 9 });
+		expect(updateProject).toHaveBeenCalledWith(input);
+		for (const bad of [
+			{ action: "resume", taskId: "t", text: " " },
+			{ action: "retry", taskIds: ["t", "t"] },
+			{ action: "reset", taskIds: [] },
+		]) {
+			await expect(send("batch.recover", { ...revision, ...bad })).rejects.toMatchObject({ code: "invalid_frame" });
+		}
+		expect(recover).not.toHaveBeenCalled();
+		await expect(
+			send("batch.recover", { ...revision, action: "resume", taskId: "t", text: " Review logs " }),
+		).resolves.toEqual({ affectedTaskIds: ["t"] });
+		expect(recover).toHaveBeenCalledWith({ ...revision, action: "resume", taskId: "t", text: "Review logs" });
+	});
+
 	it("creates pending batches only from the selected local projects and never starts them implicitly", async () => {
 		const createProject = vi.fn(async () => ({ projectId: "bp-2" }));
 		const runAction = vi.fn(async () => {});
@@ -3021,6 +3668,8 @@ describe("DesktopRemoteMirror", () => {
 		const spaceAssignments = new Map<string, string>();
 		const uninstalled: string[] = [];
 		const updateMembers = vi.fn(async (_payload: unknown) => ({ saved: true as const }));
+		const sendTeam = vi.fn(async () => {});
+		const manage = vi.fn(async (_payload: unknown) => ({ saved: true as const }));
 		const batchActions: Array<{ action: string; projectId: string; taskId?: string }> = [];
 		const { mirror, runtime, request } = harness({
 			archives: {
@@ -3096,6 +3745,7 @@ describe("DesktopRemoteMirror", () => {
 			},
 			teams: {
 				updateMembers,
+				manage,
 				catalog: async () => ({
 					agents: [{ id: "a1", name: "Planner", role: "Lead", description: "Plans work" }],
 					teams: [
@@ -3133,7 +3783,7 @@ describe("DesktopRemoteMirror", () => {
 					messages: [],
 					activities: [],
 				}),
-				sendMessage: async () => {},
+				sendMessage: sendTeam,
 				abortSession: async () => {},
 			},
 			batchTasks: {
@@ -3232,8 +3882,56 @@ describe("DesktopRemoteMirror", () => {
 		};
 		await expect(request("team.members.update", changes)).resolves.toEqual({ saved: true });
 		expect(updateMembers).toHaveBeenCalledWith(changes);
+		const createAgent = { action: "createAgent", name: "Mobile", mentionHandle: "mobile", description: "Helper" };
+		await expect(request("team.manage", createAgent)).resolves.toEqual({ saved: true });
+		expect(manage).toHaveBeenCalledWith(createAgent);
 		const createdTeam = (await request("team.session.create", { teamId: "t1" })) as { session: { id: string } };
 		expect(createdTeam.session.id).toBe("ts-1");
+		const upload = (await mirror.handleRequest(
+			{
+				type: "request",
+				method: "team.session.upload",
+				sessionId: "ts-1",
+				requestId: "upload",
+				payload: { kind: "file", name: "note.txt", data: Buffer.from("a").toString("base64") },
+			},
+			"phone",
+		)) as { uploadId: string };
+		const send = (deviceId: string, sessionId: string) =>
+			mirror.handleRequest(
+				{
+					type: "request",
+					method: "team.session.send",
+					requestId: "send",
+					payload: {
+						sessionId,
+						text: "Check @planner",
+						targetMemberIds: ["m1"],
+						memberMentions: [{ participantId: "m1", handle: "planner", start: 6, end: 14 }],
+						attachments: [upload.uploadId],
+					},
+				},
+				deviceId,
+			);
+		await expect(send("other", "ts-1")).rejects.toMatchObject({ code: "not_found" });
+		await expect(send("phone", "ts-2")).rejects.toMatchObject({ code: "not_found" });
+		await expect(send("phone", "ts-1")).resolves.toEqual({ accepted: true });
+		expect(sendTeam).toHaveBeenCalledWith(
+			"ts-1",
+			"Check @planner",
+			["m1"],
+			[{ kind: "file", path: "/uploads/1/note.txt" }],
+			[{ participantId: "m1", handle: "planner", start: 6, end: 14 }],
+		);
+		await expect(
+			request("team.session.send", {
+				sessionId: "ts-1",
+				text: "Check @planner",
+				targetMemberIds: ["m1"],
+				memberMentions: [{ participantId: "m1", handle: "planner", start: -1, end: 14 }],
+			}),
+		).rejects.toMatchObject({ code: "invalid_frame" });
+		await expect(send("phone", "ts-1")).rejects.toMatchObject({ code: "not_found" });
 		await expect(request("team.session.send", { sessionId: "ts-1", text: "go" })).resolves.toEqual({
 			accepted: true,
 		});

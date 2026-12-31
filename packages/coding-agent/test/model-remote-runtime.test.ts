@@ -1,5 +1,5 @@
-import type { OAuthProviderInterface } from "@astravia/ai";
-import { describe, expect, test, vi } from "vitest";
+import { type OAuthProviderInterface, streamSimple } from "@astravia/ai";
+import { assert, describe, expect, test, vi } from "vitest";
 import { createCodingAgentModelRuntime, type ModelCredential, type ModelCredentialStore } from "../src/models/index.js";
 
 class EmptyCredentialStore implements ModelCredentialStore {
@@ -84,6 +84,75 @@ describe("remote model runtime", () => {
 		expect(model && (await runtime.getApiKey(model))).toBe("first-token");
 		token = "second-token";
 		expect(model && (await runtime.getApiKey(model))).toBe("second-token");
+	});
+
+	test.each([
+		{ id: "deepseek-v4-flash", baseUrl: "https://models.example.com/llm/v1", upstreamBaseUrl: undefined },
+		{
+			id: "deepseek-v4.1-flash-1214",
+			baseUrl: "https://models.example.com/llm/v1/",
+			upstreamBaseUrl: "https://upstream.example.com",
+		},
+	])(
+		"streams a reply from $id through the shared cloud Messages endpoint",
+		async ({ id, baseUrl, upstreamBaseUrl }) => {
+			const provider = {
+				api: "openai-completions",
+				baseUrl,
+				models: [{ id, api: "anthropic-messages", upstreamBaseUrl }, { id: "chat" }],
+			};
+			const runtime = configuredRuntime(
+				vi
+					.fn<typeof globalThis.fetch>()
+					.mockResolvedValue(jsonResponse({ code: 0, data: { providers: { "moulimouli-cloud": provider } } })),
+				"desktop-jwt",
+			);
+			await runtime.loadRemoteModels();
+			const model = runtime.find("moulimouli-cloud", id);
+			assert.isDefined(model);
+			expect(model.baseUrl).toBe(upstreamBaseUrl ?? baseUrl);
+			const chat = runtime.find("moulimouli-cloud", "chat");
+			expect(chat?.gatewayUrl ?? chat?.baseUrl).toBe(baseUrl);
+
+			const requests: Request[] = [];
+			const reply = await streamSimple(
+				model,
+				{ messages: [{ role: "user", content: "Hello", timestamp: 1 }] },
+				{
+					apiKey: await runtime.getApiKey(model),
+					fetch: async (input, init) => {
+						requests.push(new Request(input, init));
+						return messagesReply();
+					},
+				},
+			).result();
+
+			expect(requests.map((request) => request.url)).toEqual(["https://models.example.com/llm/v1/messages"]);
+			expect(requests[0].method).toBe("POST");
+			expect(requests[0].headers.get("x-api-key")).toBe("desktop-jwt");
+			expect(await requests[0].json()).toMatchObject({ model: id, stream: true });
+			expect(reply.stopReason).toBe("stop");
+			expect(reply.content).toEqual([{ type: "text", text: "Hi" }]);
+		},
+	);
+
+	test("keeps a custom Messages gateway separate from the upstream model URL", async () => {
+		const provider = {
+			api: "anthropic-messages",
+			baseUrl: "https://gateway.example.com/proxy/v1",
+			models: [{ id: "custom", upstreamBaseUrl: "https://upstream.example.com" }],
+		};
+		const runtime = configuredRuntime(
+			vi
+				.fn<typeof globalThis.fetch>()
+				.mockResolvedValue(jsonResponse({ code: 0, data: { providers: { provider } } })),
+			"desktop-jwt",
+		);
+		await runtime.loadRemoteModels();
+		expect(runtime.find("provider", "custom")).toMatchObject({
+			baseUrl: "https://upstream.example.com",
+			gatewayUrl: provider.baseUrl,
+		});
 	});
 
 	test("reports unauthorized responses without mutating the catalog", async () => {
@@ -195,5 +264,22 @@ function jsonResponse(body: unknown): Response {
 	return new Response(JSON.stringify(body), {
 		status: 200,
 		headers: { "Content-Type": "application/json" },
+	});
+}
+
+function messagesReply(): Response {
+	const events = [
+		{
+			type: "message_start",
+			message: { role: "assistant", content: [], usage: { input_tokens: 1, output_tokens: 0 } },
+		},
+		{ type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
+		{ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "Hi" } },
+		{ type: "content_block_stop", index: 0 },
+		{ type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 1 } },
+		{ type: "message_stop" },
+	];
+	return new Response(events.map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join(""), {
+		headers: { "Content-Type": "text/event-stream" },
 	});
 }
